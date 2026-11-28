@@ -1,0 +1,19 @@
+{
+  "name": "multiatende-webhook",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Webhook WhatsApp Business Cloud API ↔ Supabase para o MultiAtende",
+  "type": "module",
+  "main": "server.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --env-file=.env --watch server.js"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.45.0",
+    "fastify": "^5.0.0"
+  }
+}

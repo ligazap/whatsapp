@@ -1,0 +1,195 @@
+/**
+ * utils.js
+ * Funções utilitárias compartilhadas: segurança (escape de HTML), formatação,
+ * ícones SVG, toasts, modais e notificação sonora.
+ */
+
+// ---------------------------------------------------------------------------
+// Ícones (traço 24x24, estilo "lucide")
+// ---------------------------------------------------------------------------
+const ICONES = {
+  mensagem: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+  usuarios: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+  grafico: '<path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/>',
+  ajustes: '<path d="M4 21v-7"/><path d="M4 10V3"/><path d="M12 21v-9"/><path d="M12 8V3"/><path d="M20 21v-5"/><path d="M20 12V3"/><path d="M1 14h6"/><path d="M9 8h6"/><path d="M17 16h6"/>',
+  sair: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/>',
+  mais: '<path d="M12 5v14"/><path d="M5 12h14"/>',
+  busca: '<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>',
+  enviar: '<path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/>',
+  fechar: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+  voltar: '<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',
+  info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
+  assumir: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="m16 11 2 2 4-4"/>',
+  transferir: '<path d="m16 3 4 4-4 4"/><path d="M20 7H4"/><path d="m8 21-4-4 4-4"/><path d="M4 17h16"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  reabrir: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>',
+  caixa: '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
+  telefone: '<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/>',
+  cadeado: '<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+};
+
+export function icone(nome, classe = 'w-5 h-5') {
+  return `<svg class="${classe}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONES[nome] ?? ''}</svg>`;
+}
+
+/** Substitui todo elemento com [data-icone] pelo SVG correspondente. */
+export function hidratarIcones(raiz = document) {
+  raiz.querySelectorAll('[data-icone]').forEach((el) => {
+    el.innerHTML = icone(el.dataset.icone, el.dataset.iconeClasse || 'w-5 h-5');
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Segurança e texto
+// ---------------------------------------------------------------------------
+const MAPA_ESCAPE = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+
+/** Sempre use antes de injetar conteúdo do usuário/cliente via innerHTML. */
+export function escaparHtml(texto = '') {
+  return String(texto ?? '').replace(/[&<>"']/g, (c) => MAPA_ESCAPE[c]);
+}
+
+export function iniciais(nome = '') {
+  const partes = String(nome).trim().split(/\s+/).filter(Boolean);
+  if (!partes.length) return '?';
+  const primeira = partes[0][0] ?? '';
+  const ultima = partes.length > 1 ? partes[partes.length - 1][0] : '';
+  return (primeira + ultima).toUpperCase().replace(/[^\p{L}\p{N}]/gu, '') || '#';
+}
+
+/** Cor de avatar estável derivada do nome. */
+export function corAvatar(texto = '') {
+  let h = 0;
+  for (const c of String(texto)) h = (h * 31 + c.charCodeAt(0)) % 360;
+  return `hsl(${h} 42% 36%)`;
+}
+
+export function formatarTelefone(ddi = '', numero = '') {
+  const n = String(numero ?? '');
+  if (ddi === '55') {
+    if (n.length === 11) return `+55 (${n.slice(0, 2)}) ${n.slice(2, 7)}-${n.slice(7)}`;
+    if (n.length === 10) return `+55 (${n.slice(0, 2)}) ${n.slice(2, 6)}-${n.slice(6)}`;
+  }
+  return `+${ddi} ${n.replace(/(\d{3})(?=\d)/g, '$1 ')}`.trim();
+}
+
+// ---------------------------------------------------------------------------
+// Datas
+// ---------------------------------------------------------------------------
+const mesmoDia = (a, b) => a.toDateString() === b.toDateString();
+const ontemDe = (d) => { const o = new Date(d); o.setDate(o.getDate() - 1); return o; };
+
+export function formatarHora(iso) {
+  if (!iso) return '';
+  return new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+}
+
+/** Horário compacto para a lista: "14:32", "Ontem" ou "21/11". */
+export function formatarHoraLista(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  const hoje = new Date();
+  if (mesmoDia(d, hoje)) return formatarHora(iso);
+  if (mesmoDia(d, ontemDe(hoje))) return 'Ontem';
+  return d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
+}
+
+/** Separador de data no chat: "Hoje", "Ontem" ou "segunda-feira, 24 de novembro". */
+export function formatarSeparador(iso) {
+  const d = new Date(iso);
+  const hoje = new Date();
+  if (mesmoDia(d, hoje)) return 'Hoje';
+  if (mesmoDia(d, ontemDe(hoje))) return 'Ontem';
+  const opcoes = { weekday: 'long', day: '2-digit', month: 'long' };
+  if (d.getFullYear() !== hoje.getFullYear()) opcoes.year = 'numeric';
+  return d.toLocaleDateString('pt-BR', opcoes);
+}
+
+export function formatarDataHora(iso) {
+  if (!iso) return '—';
+  return new Date(iso).toLocaleString('pt-BR', {
+    day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit',
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Diversos
+// ---------------------------------------------------------------------------
+export function debounce(fn, ms = 300) {
+  let t;
+  return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); };
+}
+
+export function toast(mensagem, tipo = 'info', duracao = 4000) {
+  let container = document.getElementById('toasts');
+  if (!container) {
+    container = document.createElement('div');
+    container.id = 'toasts';
+    document.body.appendChild(container);
+  }
+  const el = document.createElement('div');
+  el.className = `toast toast-${tipo}`;
+  el.setAttribute('role', tipo === 'erro' ? 'alert' : 'status');
+  el.textContent = mensagem;
+  container.appendChild(el);
+  setTimeout(() => {
+    el.classList.add('saindo');
+    setTimeout(() => el.remove(), 250);
+  }, duracao);
+}
+
+// ---------------------------------------------------------------------------
+// Modais
+// ---------------------------------------------------------------------------
+export function abrirModal(el) {
+  if (!el) return;
+  el.classList.remove('hidden');
+  requestAnimationFrame(() => el.classList.add('aberto'));
+}
+
+export function fecharModal(el) {
+  if (!el) return;
+  el.classList.remove('aberto');
+  setTimeout(() => el.classList.add('hidden'), 160);
+}
+
+/** Fecha modais por [data-fechar-modal], clique no fundo escuro ou tecla Esc. */
+export function registrarModaisGlobais() {
+  document.addEventListener('click', (ev) => {
+    const botao = ev.target.closest('[data-fechar-modal]');
+    if (botao) return fecharModal(botao.closest('.modal'));
+    if (ev.target.classList?.contains('modal')) fecharModal(ev.target);
+  });
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape') document.querySelectorAll('.modal.aberto').forEach(fecharModal);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Notificação sonora (Web Audio, sem arquivos externos)
+// ---------------------------------------------------------------------------
+let audioCtx = null;
+let ultimoSom = 0;
+
+export function tocarNotificacao() {
+  const agora = Date.now();
+  if (agora - ultimoSom < 1500) return; // evita "metralhadora" de sons
+  ultimoSom = agora;
+  try {
+    audioCtx ??= new (window.AudioContext || window.webkitAudioContext)();
+    const tocar = (freq, inicio, dur) => {
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0.0001, audioCtx.currentTime + inicio);
+      gain.gain.exponentialRampToValueAtTime(0.15, audioCtx.currentTime + inicio + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + inicio + dur);
+      osc.connect(gain).connect(audioCtx.destination);
+      osc.start(audioCtx.currentTime + inicio);
+      osc.stop(audioCtx.currentTime + inicio + dur + 0.05);
+    };
+    tocar(880, 0, 0.12);
+    tocar(1320, 0.12, 0.18);
+  } catch { /* navegador bloqueou áudio antes de interação: ignora */ }
+}

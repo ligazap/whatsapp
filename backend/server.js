@@ -1,0 +1,37 @@
+/**
+ * backend/server.js
+ * Servidor Fastify para Render, Railway, Fly.io ou VPS.
+ * Expõe:  GET/POST /webhook   (Meta + Database Webhook do Supabase)
+ *         GET      /health    (health check)
+ *
+ * Local:  cp .env.example .env  &&  npm install  &&  npm run dev
+ */
+import Fastify from 'fastify';
+import { processarRequisicao } from './webhook.js';
+
+const app = Fastify({ logger: true, bodyLimit: 5 * 1024 * 1024 });
+
+// Mantém o JSON como texto bruto: necessário para validar X-Hub-Signature-256
+app.addContentTypeParser('application/json', { parseAs: 'string' }, (_req, corpo, feito) => feito(null, corpo));
+
+app.get('/health', async () => ({ ok: true, servico: 'multiatende-webhook', hora: new Date().toISOString() }));
+
+app.route({
+  method: ['GET', 'POST'],
+  url: '/webhook',
+  handler: async (req, reply) => {
+    const resultado = await processarRequisicao({
+      method: req.method,
+      query: req.query,
+      headers: req.headers,
+      rawBody: typeof req.body === 'string' ? req.body : '',
+    });
+    return reply.code(resultado.status).send(resultado.body);
+  },
+});
+
+const porta = Number(process.env.PORT) || 3000;
+app.listen({ port: porta, host: '0.0.0.0' }).catch((erro) => {
+  app.log.error(erro);
+  process.exit(1);
+});

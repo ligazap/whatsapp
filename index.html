@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#111b21" />
+  <title>Entrar · MultiAtende</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💬</text></svg>" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="js/tailwind-config.js"></script>
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body class="min-h-screen bg-app text-texto font-sans antialiased">
+  <div class="min-h-screen grid lg:grid-cols-[1.1fr_1fr]">
+
+    <!-- Painel da marca -->
+    <section class="login-marca hidden lg:flex flex-col justify-between p-12 relative overflow-hidden">
+      <div class="flex items-center gap-3 relative z-10">
+        <div class="logo-marca">💬</div>
+        <span class="text-lg font-semibold" data-nome-produto>MultiAtende</span>
+      </div>
+
+      <div class="relative z-10 max-w-lg">
+        <h1 class="text-4xl font-bold leading-tight mb-4">
+          Todo o WhatsApp da sua empresa em <span class="text-destaque">uma só caixa de entrada</span>.
+        </h1>
+        <p class="text-suave mb-8">Vários atendentes, departamentos e números conectados, com fila inteligente, transferências e histórico completo em tempo real.</p>
+
+        <div class="space-y-2.5 max-w-sm" aria-hidden="true">
+          <div class="msg-linha entrada"><div class="bolha bolha-entrada"><div class="bolha-texto">Oi! Vocês fazem entrega hoje? 📦</div><div class="bolha-meta">09:41</div></div></div>
+          <div class="msg-linha saida"><div class="bolha bolha-saida"><div class="bolha-autor">Ana · Comercial</div><div class="bolha-texto">Fazemos sim! Pedidos até 14h saem no mesmo dia.</div><div class="bolha-meta">09:42 <span class="tick text-sky-400">✓✓</span></div></div></div>
+          <div class="msg-sistema"><span>Transferido para Financeiro · 09:44</span></div>
+        </div>
+      </div>
+
+      <p class="text-xs text-suave relative z-10">© <span id="ano"></span> <span data-nome-produto>MultiAtende</span>. Integração oficial com a WhatsApp Business Cloud API.</p>
+    </section>
+
+    <!-- Formulários -->
+    <section class="flex items-center justify-center p-6 sm:p-10">
+      <div class="w-full max-w-sm">
+        <div class="flex items-center gap-3 mb-8 lg:hidden">
+          <div class="logo-marca">💬</div>
+          <span class="text-lg font-semibold" data-nome-produto>MultiAtende</span>
+        </div>
+
+        <div id="aviso-config" class="erro mb-6 hidden">
+          <strong>Supabase não configurado.</strong> Edite <code>js/supabase-client.js</code> com a URL e a chave anon do seu projeto.
+        </div>
+
+        <!-- Login -->
+        <form id="form-login" class="space-y-4" data-tela="login">
+          <div class="mb-6">
+            <h2 class="text-2xl font-semibold">Entrar</h2>
+            <p class="text-sm text-suave mt-1">Acesse o painel de atendimento.</p>
+          </div>
+          <div>
+            <label class="rotulo" for="login-email">E-mail</label>
+            <input id="login-email" type="email" class="campo" autocomplete="email" required placeholder="voce@empresa.com" />
+          </div>
+          <div>
+            <div class="flex items-center justify-between">
+              <label class="rotulo" for="login-senha">Senha</label>
+              <button type="button" class="link text-xs mb-1.5" data-ir="recuperar">Esqueci minha senha</button>
+            </div>
+            <input id="login-senha" type="password" class="campo" autocomplete="current-password" required placeholder="••••••••" />
+          </div>
+          <p class="erro hidden" data-erro></p>
+          <button type="submit" class="btn btn-primario w-full justify-center py-2.5">Entrar</button>
+          <p class="text-sm text-suave text-center">Primeiro acesso? <button type="button" class="link" data-ir="cadastro">Criar conta</button></p>
+        </form>
+
+        <!-- Cadastro -->
+        <form id="form-cadastro" class="space-y-4 hidden" data-tela="cadastro">
+          <div class="mb-6">
+            <h2 class="text-2xl font-semibold">Criar conta</h2>
+            <p class="text-sm text-suave mt-1">A primeira conta criada se torna administradora.</p>
+          </div>
+          <div>
+            <label class="rotulo" for="cad-nome">Nome completo</label>
+            <input id="cad-nome" class="campo" autocomplete="name" required maxlength="120" placeholder="Seu nome" />
+          </div>
+          <div>
+            <label class="rotulo" for="cad-email">E-mail</label>
+            <input id="cad-email" type="email" class="campo" autocomplete="email" required placeholder="voce@empresa.com" />
+          </div>
+          <div>
+            <label class="rotulo" for="cad-senha">Senha</label>
+            <input id="cad-senha" type="password" class="campo" autocomplete="new-password" required minlength="8" placeholder="Mínimo de 8 caracteres" />
+          </div>
+          <p class="erro hidden" data-erro></p>
+          <button type="submit" class="btn btn-primario w-full justify-center py-2.5">Criar conta</button>
+          <p class="text-sm text-suave text-center">Já tem conta? <button type="button" class="link" data-ir="login">Entrar</button></p>
+        </form>
+
+        <!-- Recuperar senha -->
+        <form id="form-recuperar" class="space-y-4 hidden" data-tela="recuperar">
+          <div class="mb-6">
+            <h2 class="text-2xl font-semibold">Recuperar senha</h2>
+            <p class="text-sm text-suave mt-1">Enviaremos um link para você definir uma nova senha.</p>
+          </div>
+          <div>
+            <label class="rotulo" for="rec-email">E-mail</label>
+            <input id="rec-email" type="email" class="campo" autocomplete="email" required placeholder="voce@empresa.com" />
+          </div>
+          <p class="erro hidden" data-erro></p>
+          <button type="submit" class="btn btn-primario w-full justify-center py-2.5">Enviar link</button>
+          <p class="text-sm text-suave text-center"><button type="button" class="link" data-ir="login">Voltar para o login</button></p>
+        </form>
+
+        <!-- Nova senha (após clicar no link do e-mail) -->
+        <form id="form-nova-senha" class="space-y-4 hidden" data-tela="nova-senha">
+          <div class="mb-6">
+            <h2 class="text-2xl font-semibold">Definir nova senha</h2>
+            <p class="text-sm text-suave mt-1">Escolha uma senha forte para sua conta.</p>
+          </div>
+          <div>
+            <label class="rotulo" for="nova-senha">Nova senha</label>
+            <input id="nova-senha" type="password" class="campo" autocomplete="new-password" required minlength="8" placeholder="Mínimo de 8 caracteres" />
+          </div>
+          <p class="erro hidden" data-erro></p>
+          <button type="submit" class="btn btn-primario w-full justify-center py-2.5">Salvar e entrar</button>
+        </form>
+      </div>
+    </section>
+  </div>
+
+  <div id="toasts" aria-live="polite"></div>
+
+  <script type="module">
+    import { login, cadastrar, recuperarSenha, atualizarSenha, redirecionarSeLogado, aoMudarAutenticacao } from './js/auth.js';
+    import { estaConfigurado, NOME_PRODUTO } from './js/supabase-client.js';
+    import { toast } from './js/utils.js';
+
+    document.getElementById('ano').textContent = new Date().getFullYear();
+    document.querySelectorAll('[data-nome-produto]').forEach((el) => { el.textContent = NOME_PRODUTO; });
+    document.title = `Entrar · ${NOME_PRODUTO}`;
+
+    const telas = document.querySelectorAll('[data-tela]');
+    function irPara(nome) {
+      telas.forEach((f) => {
+        f.classList.toggle('hidden', f.dataset.tela !== nome);
+        f.querySelector('[data-erro]')?.classList.add('hidden');
+      });
+      document.querySelector(`[data-tela="${nome}"] input`)?.focus();
+    }
+    document.querySelectorAll('[data-ir]').forEach((b) => b.addEventListener('click', () => irPara(b.dataset.ir)));
+
+    /** Envolve o submit: trava o botão, mostra erro no próprio formulário. */
+    function aoEnviar(form, acao) {
+      form.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const botao = form.querySelector('button[type="submit"]');
+        const erro = form.querySelector('[data-erro]');
+        const texto = botao.textContent;
+        erro.classList.add('hidden');
+        botao.disabled = true;
+        botao.innerHTML = '<span class="spinner spinner-sm"></span> Aguarde…';
+        try {
+          await acao();
+        } catch (e) {
+          erro.textContent = e.message;
+          erro.classList.remove('hidden');
+        } finally {
+          botao.disabled = false;
+          botao.textContent = texto;
+        }
+      });
+    }
+
+    const valor = (id) => document.getElementById(id).value.trim();
+
+    aoEnviar(document.getElementById('form-login'), async () => {
+      await login(valor('login-email'), document.getElementById('login-senha').value);
+      location.replace('dashboard.html');
+    });
+
+    aoEnviar(document.getElementById('form-cadastro'), async () => {
+      const senha = document.getElementById('cad-senha').value;
+      if (senha.length < 8) throw new Error('A senha deve ter pelo menos 8 caracteres.');
+      const dados = await cadastrar(valor('cad-nome'), valor('cad-email'), senha);
+      if (dados.session) return location.replace('dashboard.html');
+      toast('Conta criada! Confirme pelo link enviado ao seu e-mail.', 'sucesso', 7000);
+      irPara('login');
+    });
+
+    aoEnviar(document.getElementById('form-recuperar'), async () => {
+      await recuperarSenha(valor('rec-email'));
+      toast('Se o e-mail estiver cadastrado, você receberá o link em instantes.', 'sucesso', 7000);
+      irPara('login');
+    });
+
+    aoEnviar(document.getElementById('form-nova-senha'), async () => {
+      const senha = document.getElementById('nova-senha').value;
+      if (senha.length < 8) throw new Error('A senha deve ter pelo menos 8 caracteres.');
+      await atualizarSenha(senha);
+      location.replace('dashboard.html');
+    });
+
+    // Fluxo de inicialização
+    const emRecuperacao = new URLSearchParams(location.search).has('recuperar') || location.hash.includes('type=recovery');
+
+    if (!estaConfigurado()) {
+      document.getElementById('aviso-config').classList.remove('hidden');
+    } else if (emRecuperacao) {
+      irPara('nova-senha');
+    } else {
+      redirecionarSeLogado();
+    }
+
+    aoMudarAutenticacao((evento) => { if (evento === 'PASSWORD_RECOVERY') irPara('nova-senha'); });
+  </script>
+</body>
+</html>

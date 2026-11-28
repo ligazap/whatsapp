@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#111b21" />
+  <title>Atendimentos</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💬</text></svg>" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="js/tailwind-config.js"></script>
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body class="h-screen overflow-hidden bg-app text-texto font-sans antialiased">
+
+  <!-- Tela de carregamento -->
+  <div id="carregamento" class="fixed inset-0 z-50 flex items-center justify-center bg-app">
+    <div class="flex flex-col items-center gap-4">
+      <div class="logo-marca">💬</div>
+      <div class="spinner"></div>
+    </div>
+  </div>
+
+  <div class="flex h-full">
+
+    <!-- ================= Barra lateral (rail) ================= -->
+    <nav id="rail" class="w-[68px] shrink-0 bg-painel border-r border-borda flex flex-col items-center py-4 gap-1.5">
+      <div class="logo-marca mb-4" title="MultiAtende" data-nome-produto-title>💬</div>
+
+      <button class="rail-btn ativo" data-view="atendimentos" title="Atendimentos"><span data-icone="mensagem"></span></button>
+      <button class="rail-btn" data-view="contatos" title="Contatos"><span data-icone="usuarios"></span></button>
+      <button class="rail-btn" data-view="relatorios" title="Relatórios"><span data-icone="grafico"></span></button>
+      <button class="rail-btn" data-view="configuracoes" title="Configurações"><span data-icone="ajustes"></span></button>
+
+      <div class="flex-1"></div>
+
+      <button id="btn-status" class="relative rounded-full focus-visible:ring-2 ring-destaque" title="Alterar status">
+        <div id="rail-avatar" class="avatar avatar-sm">--</div>
+        <span id="rail-status-dot" class="status-dot offline"></span>
+      </button>
+      <button id="btn-sair" class="rail-btn mt-1" title="Sair"><span data-icone="sair"></span></button>
+    </nav>
+
+    <!-- ================= Lista de atendimentos ================= -->
+    <aside id="painel-lista" class="w-full md:w-[360px] shrink-0 bg-painel border-r border-borda flex flex-col min-h-0">
+      <header class="px-4 pt-4 pb-3 flex items-center justify-between gap-3">
+        <div class="min-w-0">
+          <h1 class="text-lg font-semibold leading-tight">Atendimentos</h1>
+          <p id="perfil-resumo" class="text-xs text-suave truncate">—</p>
+        </div>
+        <div class="flex items-center gap-1">
+          <button id="btn-novo-atendimento" class="btn btn-primario btn-sm" title="Criar atendimento">
+            <span data-icone="mais" data-icone-classe="w-4 h-4"></span><span>Novo</span>
+          </button>
+          <button id="btn-sair-mobile" class="btn-icone md:hidden" title="Sair"><span data-icone="sair"></span></button>
+        </div>
+      </header>
+
+      <div class="px-4 pb-3">
+        <label class="campo-busca">
+          <span data-icone="busca" data-icone-classe="w-4 h-4 text-suave"></span>
+          <input id="busca" type="search" placeholder="Buscar nome, número ou ticket  (Ctrl+K)" autocomplete="off" />
+        </label>
+      </div>
+
+      <div id="abas" class="abas px-2" role="tablist">
+        <button class="aba ativa" data-aba="meus" role="tab">Meus <span id="cont-meus" class="aba-contador hidden">0</span></button>
+        <button class="aba" data-aba="fila" role="tab">Fila <span id="cont-fila" class="aba-contador hidden">0</span></button>
+        <button id="aba-todos" class="aba hidden" data-aba="todos" role="tab">Todos <span id="cont-todos" class="aba-contador hidden">0</span></button>
+        <button class="aba" data-aba="encerrados" role="tab">Encerrados <span id="cont-encerrados" class="aba-contador hidden">0</span></button>
+      </div>
+
+      <div class="px-4 py-2.5 flex gap-2 border-b border-borda">
+        <select id="filtro-departamento" class="campo campo-sm flex-1 min-w-0" aria-label="Filtrar por departamento"></select>
+        <select id="filtro-canal" class="campo campo-sm flex-1 min-w-0" aria-label="Filtrar por canal"></select>
+      </div>
+
+      <div id="lista-atendimentos" class="flex-1 overflow-y-auto"></div>
+
+      <footer class="px-4 py-2 border-t border-borda text-[11px] text-suave flex items-center gap-2">
+        <span id="indicador-conexao" class="status-dot-inline alerta"></span>
+        <span id="texto-conexao">Conectando ao tempo real…</span>
+      </footer>
+    </aside>
+
+    <!-- ================= Chat ================= -->
+    <main id="painel-chat" class="flex-1 min-w-0 flex flex-col bg-app">
+
+      <div id="chat-vazio" class="flex-1 flex flex-col items-center justify-center text-center px-6 chat-fundo">
+        <div class="w-20 h-20 rounded-full bg-painel border border-borda flex items-center justify-center text-destaque mb-5">
+          <span data-icone="mensagem" data-icone-classe="w-9 h-9"></span>
+        </div>
+        <h2 class="text-xl font-semibold mb-1"><span data-nome-produto>MultiAtende</span></h2>
+        <p class="text-sm text-suave max-w-sm">Selecione uma conversa na lista ao lado ou crie um novo atendimento para começar.</p>
+        <p class="text-xs text-suave mt-6 flex items-center gap-1.5">
+          <span data-icone="cadeado" data-icone-classe="w-3.5 h-3.5"></span>
+          Acesso protegido por políticas de segurança por linha (RLS)
+        </p>
+      </div>
+
+      <section id="chat-ativo" class="hidden flex-1 flex flex-col min-h-0">
+        <header class="chat-cabecalho">
+          <button id="btn-voltar" class="btn-icone md:hidden" title="Voltar"><span data-icone="voltar"></span></button>
+          <div id="chat-avatar" class="avatar"></div>
+          <div class="min-w-0 flex-1">
+            <h2 id="chat-nome" class="font-semibold truncate leading-tight"></h2>
+            <p id="chat-sub" class="text-xs text-suave truncate"></p>
+          </div>
+          <div id="chat-chips" class="hidden lg:flex items-center gap-2"></div>
+          <div class="flex items-center gap-1 shrink-0">
+            <button id="btn-assumir" class="btn btn-primario btn-sm hidden" title="Assumir atendimento">
+              <span data-icone="assumir" data-icone-classe="w-4 h-4"></span><span class="hidden sm:inline">Assumir</span>
+            </button>
+            <button id="btn-transferir" class="btn-icone hidden" title="Transferir"><span data-icone="transferir"></span></button>
+            <button id="btn-encerrar" class="btn btn-secundario btn-sm hidden" title="Encerrar atendimento">
+              <span data-icone="check" data-icone-classe="w-4 h-4"></span><span class="hidden sm:inline">Encerrar</span>
+            </button>
+            <button id="btn-reabrir" class="btn btn-secundario btn-sm hidden" title="Reabrir atendimento">
+              <span data-icone="reabrir" data-icone-classe="w-4 h-4"></span><span class="hidden sm:inline">Reabrir</span>
+            </button>
+            <button id="btn-detalhes" class="btn-icone" title="Detalhes do contato"><span data-icone="info"></span></button>
+          </div>
+        </header>
+
+        <div id="chat-mensagens" class="chat-fundo flex-1 overflow-y-auto px-3 sm:px-8 lg:px-14 py-4 flex flex-col"></div>
+
+        <footer class="chat-rodape">
+          <form id="form-mensagem" class="flex items-end gap-2">
+            <textarea id="input-mensagem" rows="1" class="campo campo-mensagem flex-1"
+              placeholder="Digite uma mensagem  ·  Enter envia, Shift+Enter quebra linha"></textarea>
+            <button id="btn-enviar" type="submit" class="btn-enviar" title="Enviar"><span data-icone="enviar"></span></button>
+          </form>
+          <div id="chat-rodape-aviso" class="hidden flex flex-wrap items-center justify-center gap-3 text-sm text-suave py-1.5">
+            <span id="aviso-texto"></span>
+            <button id="btn-assumir-rodape" class="btn btn-primario btn-sm hidden">
+              <span data-icone="assumir" data-icone-classe="w-4 h-4"></span>Assumir atendimento
+            </button>
+          </div>
+        </footer>
+      </section>
+    </main>
+
+    <!-- ================= Detalhes do contato ================= -->
+    <aside id="painel-detalhes" class="hidden w-80 shrink-0 bg-painel border-l border-borda flex flex-col min-h-0">
+      <header class="h-[60px] px-4 flex items-center justify-between border-b border-borda shrink-0">
+        <h3 class="font-semibold text-sm">Detalhes</h3>
+        <button id="btn-fechar-detalhes" class="btn-icone" title="Fechar"><span data-icone="fechar"></span></button>
+      </header>
+      <div class="flex-1 overflow-y-auto">
+        <div class="flex flex-col items-center text-center px-4 py-6 border-b border-borda">
+          <div id="det-avatar" class="avatar avatar-lg mb-3"></div>
+          <p id="det-nome-titulo" class="font-semibold"></p>
+          <p id="det-telefone" class="text-xs text-suave mt-0.5 flex items-center gap-1"></p>
+        </div>
+
+        <form id="form-contato" class="px-4 py-4 space-y-3 border-b border-borda">
+          <p class="secao-titulo">Contato</p>
+          <div>
+            <label class="rotulo" for="det-nome">Nome</label>
+            <input id="det-nome" class="campo campo-sm" maxlength="120" />
+          </div>
+          <div>
+            <label class="rotulo" for="det-email">E-mail</label>
+            <input id="det-email" type="email" class="campo campo-sm" maxlength="160" placeholder="cliente@email.com" />
+          </div>
+          <div>
+            <label class="rotulo" for="det-observacoes">Observações</label>
+            <textarea id="det-observacoes" rows="3" class="campo campo-sm resize-none" placeholder="Anotações internas sobre o contato"></textarea>
+          </div>
+          <button id="btn-salvar-contato" type="submit" class="btn btn-secundario btn-sm w-full justify-center">Salvar contato</button>
+        </form>
+
+        <div class="px-4 py-4">
+          <p class="secao-titulo mb-1">Atendimento</p>
+          <div id="det-info"></div>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- ================= Modal: Criar atendimento ================= -->
+  <div id="modal-atendimento" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="titulo-modal-atendimento">
+    <div class="modal-caixa max-w-lg">
+      <header class="modal-cabecalho">
+        <div>
+          <h3 id="titulo-modal-atendimento" class="text-base font-semibold">Criar atendimento</h3>
+          <p class="text-xs text-suave mt-0.5">Inicie uma conversa ativa com um contato pelo WhatsApp.</p>
+        </div>
+        <button type="button" class="btn-icone -mr-2 -mt-1" data-fechar-modal title="Fechar"><span data-icone="fechar"></span></button>
+      </header>
+
+      <form id="form-atendimento" class="modal-corpo space-y-4" novalidate>
+        <div>
+          <label class="rotulo" for="campo-numero">Número do contato</label>
+          <div class="flex gap-2">
+            <select id="campo-ddi" class="campo w-[112px] shrink-0" aria-label="DDI"></select>
+            <input id="campo-numero" class="campo flex-1 min-w-0" inputmode="tel" autocomplete="off" placeholder="(85) 99999-9999" />
+          </div>
+          <p id="dica-contato" class="dica">&nbsp;</p>
+        </div>
+
+        <div class="grid sm:grid-cols-2 gap-4">
+          <div>
+            <label class="rotulo" for="campo-canal">Canal</label>
+            <select id="campo-canal" class="campo"></select>
+          </div>
+          <div>
+            <label class="rotulo" for="campo-departamento">Departamento</label>
+            <select id="campo-departamento" class="campo"></select>
+          </div>
+        </div>
+
+        <div>
+          <div class="flex items-center justify-between">
+            <label class="rotulo" for="campo-mensagem">Mensagem inicial</label>
+            <span id="contador-mensagem" class="text-[11px] text-suave mb-1.5">0/4096</span>
+          </div>
+          <textarea id="campo-mensagem" rows="4" maxlength="4096" class="campo resize-none"
+            placeholder="Olá! Aqui é da equipe de atendimento. Como podemos ajudar?"></textarea>
+          <p class="dica">Fora da janela de 24h desde a última mensagem do cliente, a Meta exige um template aprovado.</p>
+        </div>
+
+        <p id="erro-atendimento" class="erro hidden" role="alert"></p>
+
+        <footer class="flex justify-end gap-2 pt-1">
+          <button type="button" class="btn btn-secundario" data-fechar-modal>Cancelar</button>
+          <button id="btn-criar-atendimento" type="submit" class="btn btn-primario">
+            <span data-icone="enviar" data-icone-classe="w-4 h-4"></span>Criar atendimento
+          </button>
+        </footer>
+      </form>
+    </div>
+  </div>
+
+  <!-- ================= Modal: Transferir ================= -->
+  <div id="modal-transferir" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="titulo-modal-transferir">
+    <div class="modal-caixa max-w-md">
+      <header class="modal-cabecalho">
+        <div>
+          <h3 id="titulo-modal-transferir" class="text-base font-semibold">Transferir atendimento</h3>
+          <p id="transf-ticket" class="text-xs text-suave mt-0.5"></p>
+        </div>
+        <button type="button" class="btn-icone -mr-2 -mt-1" data-fechar-modal title="Fechar"><span data-icone="fechar"></span></button>
+      </header>
+      <form id="form-transferir" class="modal-corpo space-y-4">
+        <div>
+          <label class="rotulo" for="transf-departamento">Departamento de destino</label>
+          <select id="transf-departamento" class="campo"></select>
+        </div>
+        <div>
+          <label class="rotulo" for="transf-usuario">Atendente (opcional)</label>
+          <select id="transf-usuario" class="campo"></select>
+          <p class="dica">Sem atendente, o ticket volta para a fila do departamento escolhido.</p>
+        </div>
+        <footer class="flex justify-end gap-2 pt-1">
+          <button type="button" class="btn btn-secundario" data-fechar-modal>Cancelar</button>
+          <button id="btn-confirmar-transferencia" type="submit" class="btn btn-primario">Transferir</button>
+        </footer>
+      </form>
+    </div>
+  </div>
+
+  <div id="toasts" aria-live="polite"></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

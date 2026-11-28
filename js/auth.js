@@ -1,0 +1,115 @@
+/**
+ * auth.js
+ * Fluxos de autenticação: login, cadastro, recuperação de senha, logout,
+ * verificação de sessão e leitura do perfil (tabela public.usuarios).
+ */
+import { supabase } from './supabase-client.js';
+
+/** URL da pasta atual — funciona em domínio próprio e em usuario.github.io/repositorio/. */
+function urlBase() {
+  return location.origin + location.pathname.replace(/[^/]*$/, '');
+}
+
+const TRADUCOES = {
+  'Invalid login credentials': 'E-mail ou senha incorretos.',
+  'Email not confirmed': 'Confirme seu e-mail antes de entrar (verifique a caixa de entrada).',
+  'User already registered': 'Este e-mail já está cadastrado.',
+  'Password should be at least 6 characters': 'A senha deve ter pelo menos 6 caracteres.',
+  'Unable to validate email address: invalid format': 'Formato de e-mail inválido.',
+  'Email rate limit exceeded': 'Muitas tentativas. Aguarde alguns minutos e tente novamente.',
+  'New password should be different from the old password.': 'A nova senha deve ser diferente da anterior.',
+};
+
+function traduzirErro(error) {
+  const msg = error?.message ?? String(error);
+  const conhecida = Object.keys(TRADUCOES).find((k) => msg.includes(k));
+  return new Error(conhecida ? TRADUCOES[conhecida] : msg);
+}
+
+export async function login(email, senha) {
+  const { data, error } = await supabase.auth.signInWithPassword({ email, password: senha });
+  if (error) throw traduzirErro(error);
+  return data;
+}
+
+export async function cadastrar(nome, email, senha) {
+  const { data, error } = await supabase.auth.signUp({
+    email,
+    password: senha,
+    options: {
+      data: { nome },
+      emailRedirectTo: `${urlBase()}dashboard.html`,
+    },
+  });
+  if (error) throw traduzirErro(error);
+  return data; // data.session é null quando a confirmação de e-mail está ativa
+}
+
+export async function recuperarSenha(email) {
+  const { error } = await supabase.auth.resetPasswordForEmail(email, {
+    redirectTo: `${urlBase()}index.html?recuperar=1`,
+  });
+  if (error) throw traduzirErro(error);
+}
+
+export async function atualizarSenha(novaSenha) {
+  const { error } = await supabase.auth.updateUser({ password: novaSenha });
+  if (error) throw traduzirErro(error);
+}
+
+export async function obterSessao() {
+  const { data, error } = await supabase.auth.getSession();
+  if (error) return null;
+  return data.session;
+}
+
+/** Use nas páginas protegidas: redireciona para o login se não houver sessão. */
+export async function exigirSessao() {
+  const sessao = await obterSessao();
+  if (!sessao) {
+    location.replace('index.html');
+    return null;
+  }
+  return sessao;
+}
+
+/** Use na tela de login: se já estiver logado, vai direto para o painel. */
+export async function redirecionarSeLogado() {
+  const sessao = await obterSessao();
+  if (sessao) location.replace('dashboard.html');
+}
+
+/** Perfil de negócio do usuário logado (nome, função, status…). */
+export async function obterPerfil() {
+  const { data: { user }, error: erroUser } = await supabase.auth.getUser();
+  if (erroUser || !user) throw erroUser ?? new Error('Sessão inválida.');
+
+  const { data, error } = await supabase
+    .from('usuarios')
+    .select('id, nome, email, funcao, avatar_url, status_online')
+    .eq('supabase_auth_id', user.id)
+    .single();
+  if (error) throw error;
+  return data;
+}
+
+export async function definirStatusOnline(online) {
+  const sessao = await obterSessao();
+  if (!sessao) return;
+  const { error } = await supabase
+    .from('usuarios')
+    .update({ status_online: online })
+    .eq('supabase_auth_id', sessao.user.id);
+  if (error) throw error;
+}
+
+export async function logout() {
+  try { await definirStatusOnline(false); } catch { /* segue mesmo assim */ }
+  await supabase.auth.signOut();
+  location.replace('index.html');
+}
+
+export function aoMudarAutenticacao(callback) {
+  const { data } = supabase.auth.onAuthStateChange((evento, sessao) => callback(evento, sessao));
+  return () => data.subscription.unsubscribe();
+}
