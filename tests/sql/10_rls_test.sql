@@ -1,0 +1,257 @@
+-- =============================================================================
+--  Ligazap — testes de segurança (RLS, grants, RPCs) num Postgres local.
+--  Rode com: tests/sql/run.sh   (cria um banco descartável, aplica o stub,
+--  o schema, o seed e este arquivo). Cada verificação grava em teste.resultados.
+-- =============================================================================
+\set ON_ERROR_STOP 1
+\o /dev/null
+set client_min_messages = warning;
+
+create schema teste;
+grant usage on schema teste to public;
+create table teste.resultados (n serial primary key, nome text, ok boolean, detalhe text);
+grant insert, select on teste.resultados to public;
+grant usage on sequence teste.resultados_n_seq to public;
+
+-- id do auth.users a partir do e-mail
+create function teste.uid(p_email text) returns text language sql security definer as
+$$ select id::text from auth.users where email = p_email $$;
+grant execute on function teste.uid(text) to public;
+
+create function teste.ok(p_nome text, p_cond boolean, p_detalhe text default null) returns void
+language sql as $$ insert into teste.resultados (nome, ok, detalhe) values (p_nome, coalesce(p_cond, false), p_detalhe) $$;
+grant execute on function teste.ok(text, boolean, text) to public;
+
+-- Espera que o comando FALHE com uma mensagem contendo p_trecho
+create function teste.falha(p_nome text, p_sql text, p_trecho text) returns void
+language plpgsql as $$
+begin
+  execute p_sql;
+  perform teste.ok(p_nome, false, 'executou sem erro');
+exception when others then
+  perform teste.ok(p_nome, position(lower(p_trecho) in lower(sqlerrm)) > 0, sqlerrm);
+end $$;
+grant execute on function teste.falha(text, text, text) to public;
+
+-- Espera que o comando FUNCIONE
+create function teste.passa(p_nome text, p_sql text) returns void
+language plpgsql as $$
+begin
+  execute p_sql;
+  perform teste.ok(p_nome, true);
+exception when others then
+  perform teste.ok(p_nome, false, sqlerrm);
+end $$;
+grant execute on function teste.passa(text, text) to public;
+
+-- -----------------------------------------------------------------------------
+-- Cadastros
+-- -----------------------------------------------------------------------------
+insert into auth.users (email, raw_user_meta_data) values
+  ('ana@loja-a.com', '{"nome":"Ana Admin","empresa":"Loja A"}'),
+  ('bruno@loja-b.com', '{"nome":"Bruno B","empresa":"Loja B"}');
+
+select teste.ok('cadastro sem convite cria empresa própria e vira admin',
+  (select count(distinct empresa_id) = 2 and bool_and(funcao = 'admin') from public.usuarios));
+select teste.ok('nome da empresa vem do cadastro',
+  exists (select 1 from public.empresas where nome = 'Loja A'));
+
+\i sql/seed.sql
+
+-- Admin A convida a atendente Bia
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select public.criar_convite('bia@loja-a.com', 'atendente') as token_bia \gset
+select public.criar_convite('sergio@loja-a.com', 'supervisor') as token_sergio \gset
+select teste.falha('convite para e-mail que já tem conta é recusado',
+  $$select public.criar_convite('bruno@loja-b.com')$$, 'já possui uma conta');
+reset role;
+
+select teste.falha('convite com e-mail diferente do convidado é recusado',
+  format($$insert into auth.users (email, raw_user_meta_data) values ('intruso@x.com', '{"convite":"%s"}')$$, :'token_bia'),
+  'CONVITE_INVALIDO');
+select teste.falha('convite com token falso é recusado',
+  $$insert into auth.users (email, raw_user_meta_data) values ('bia@loja-a.com', '{"convite":"abc"}')$$,
+  'CONVITE_INVALIDO');
+
+insert into auth.users (email, raw_user_meta_data)
+values ('bia@loja-a.com', jsonb_build_object('nome', 'Bia Atendente', 'convite', :'token_bia')),
+       ('sergio@loja-a.com', jsonb_build_object('nome', 'Sérgio Sup', 'convite', :'token_sergio'));
+
+select teste.ok('convite válido entra na empresa certa com a função certa',
+  (select u.funcao = 'atendente' and u.empresa_id = (select empresa_id from public.usuarios where email = 'ana@loja-a.com')
+   from public.usuarios u where email = 'bia@loja-a.com'));
+select teste.falha('convite não pode ser reutilizado',
+  format($$insert into auth.users (email, raw_user_meta_data) values ('bia@loja-a.com', '{"convite":"%s"}')$$, :'token_bia'),
+  'CONVITE_INVALIDO');
+
+-- -----------------------------------------------------------------------------
+-- Visitante anônimo
+-- -----------------------------------------------------------------------------
+select set_config('request.jwt.claim.sub', '', false);
+set role anon;
+select teste.falha('anon não lê atendimentos', 'select * from public.atendimentos', 'permission denied');
+select teste.falha('anon não lê contatos', 'select * from public.contatos', 'permission denied');
+select teste.falha('anon não executa funções auxiliares',
+  $$select public.fn_pode_ver_atendimento(gen_random_uuid())$$, 'permission denied');
+select teste.falha('anon não chama RPCs', $$select public.criar_convite('x@x.com')$$, 'permission denied');
+reset role;
+
+-- -----------------------------------------------------------------------------
+-- Atendente Bia (sem departamentos vinculados)
+-- -----------------------------------------------------------------------------
+select set_config('request.jwt.claim.sub', teste.uid('bia@loja-a.com'), false);
+set role authenticated;
+
+select teste.ok('atendente vê só a fila geral (sem departamento)',
+  (select count(*) = 1 and bool_and(status = 'pendente' and departamento_id is null) from public.atendimentos),
+  (select count(*)::text from public.atendimentos));
+select teste.ok('atendente não vê contatos de outra empresa',
+  not exists (select 1 from public.contatos c join public.empresas e on e.id = c.empresa_id where e.nome = 'Loja B')
+  and (select count(*) from public.empresas) = 1);
+select teste.ok('atendente não vê usuários de outra empresa',
+  not exists (select 1 from public.usuarios where email = 'bruno@loja-b.com'));
+
+select teste.falha('atendente não altera o telefone de um contato',
+  $$update public.contatos set numero_telefone = '11999999999'$$, 'permission denied');
+select teste.passa('atendente edita nome/e-mail/observações do contato',
+  $$update public.contatos set observacoes = 'ok' where nome = 'Juliana Castro'$$);
+select teste.falha('atendente não altera atendimentos diretamente',
+  $$update public.atendimentos set usuario_id = null$$, 'permission denied');
+select teste.falha('atendente não cria atendimentos diretamente',
+  $$insert into public.atendimentos (contato_id, canal_id) select contato_id, canal_id from public.atendimentos limit 1$$,
+  'permission denied');
+select teste.falha('atendente não lê tokens da Meta',
+  'select * from public.canais_segredos', 'permission denied');
+select teste.falha('atendente não se promove a admin',
+  $$update public.usuarios set funcao = 'admin' where email = 'bia@loja-a.com'$$, 'Apenas administradores');
+select teste.falha('atendente não convida pessoas',
+  $$select public.criar_convite('novo@loja-a.com')$$, 'Apenas administradores');
+
+select id as fila_geral from public.atendimentos limit 1 \gset
+select teste.falha('atendente não responde ticket da fila sem assumir',
+  format($$insert into public.mensagens (atendimento_id, conteudo) values (%L, 'oi')$$, :'fila_geral'),
+  'row-level security');
+select teste.falha('atendente não forja remetente nem status',
+  format($$insert into public.mensagens (atendimento_id, conteudo, remetente_nome, status_leitura) values (%L, 'oi', 'Ana Admin', 'lida')$$, :'fila_geral'),
+  'permission denied');
+select teste.falha('atendente não altera status de mensagens',
+  $$update public.mensagens set status_leitura = 'lida'$$, 'permission denied');
+
+select teste.passa('atendente assume ticket da fila', format('select public.assumir_atendimento(%L)', :'fila_geral'));
+select teste.falha('assumir duas vezes é recusado',
+  format('select public.assumir_atendimento(%L)', :'fila_geral'), 'antes de você');
+select teste.passa('atendente responde ticket assumido',
+  format($$insert into public.mensagens (atendimento_id, conteudo) values (%L, '  Olá, tudo bem?  ')$$, :'fila_geral'));
+select teste.ok('servidor define remetente, status e apara o texto',
+  exists (select 1 from public.mensagens
+          where atendimento_id = :'fila_geral' and remetente_tipo = 'atendente'
+            and remetente_nome = 'Bia Atendente' and status_leitura = 'pendente' and conteudo = 'Olá, tudo bem?'));
+select teste.ok('histórico registra quem assumiu',
+  exists (select 1 from public.mensagens where atendimento_id = :'fila_geral'
+          and remetente_tipo = 'sistema' and conteudo = 'Bia Atendente assumiu o atendimento'));
+select teste.falha('mensagem vazia é recusada',
+  format($$insert into public.mensagens (atendimento_id, conteudo) values (%L, '   ')$$, :'fila_geral'), 'entre 1 e 4096');
+
+select teste.passa('responsável marca como lido', format('select public.marcar_como_lido(%L)', :'fila_geral'));
+select teste.ok('contador de não lidas zerado',
+  (select nao_lidas = 0 from public.atendimentos where id = :'fila_geral'));
+
+select teste.passa('atendente transfere o próprio ticket para a fila do Suporte',
+  format($$select public.transferir_atendimento(%L, (select id from public.departamentos where nome = 'Suporte'), null)$$, :'fila_geral'));
+select teste.ok('após transferir para fila de outro departamento, atendente deixa de ver',
+  not exists (select 1 from public.atendimentos where id = :'fila_geral'));
+reset role;
+
+-- -----------------------------------------------------------------------------
+-- Supervisor Sérgio: vê tudo da empresa, nada da outra
+-- -----------------------------------------------------------------------------
+select set_config('request.jwt.claim.sub', teste.uid('sergio@loja-a.com'), false);
+set role authenticated;
+select teste.ok('supervisor vê todos os atendimentos da empresa',
+  (select count(*) = 7 from public.atendimentos), (select count(*)::text from public.atendimentos));
+select teste.falha('supervisor não cria canais (só admin)',
+  $$insert into public.canais (nome, numero_whatsapp) values ('Hack', '0')$$, 'row-level security');
+update public.usuarios set funcao = 'admin' where email = 'bia@loja-a.com';
+select teste.ok('supervisor não muda função de ninguém (0 linhas afetadas)',
+  (select funcao = 'atendente' from public.usuarios where email = 'bia@loja-a.com'));
+reset role;
+
+-- -----------------------------------------------------------------------------
+-- Admin da empresa B tentando acessar a empresa A
+-- -----------------------------------------------------------------------------
+select id as ticket_a from public.atendimentos a
+where a.empresa_id = (select empresa_id from public.usuarios where email = 'ana@loja-a.com') and status = 'pendente' limit 1 \gset
+select id as canal_a from public.canais limit 1 \gset
+
+select set_config('request.jwt.claim.sub', teste.uid('bruno@loja-b.com'), false);
+set role authenticated;
+select teste.ok('admin de outra empresa não vê nenhum atendimento de A',
+  (select count(*) = 0 from public.atendimentos));
+select teste.falha('admin de outra empresa não assume ticket de A',
+  format('select public.assumir_atendimento(%L)', :'ticket_a'), 'não encontrado');
+select teste.falha('admin de outra empresa não transfere ticket de A',
+  format('select public.transferir_atendimento(%L, null, null)', :'ticket_a'), 'não encontrado');
+select teste.falha('admin de outra empresa não usa canal de A',
+  format($$select public.criar_atendimento('55', '85900000001', %L, null, 'oi')$$, :'canal_a'), 'Canal inválido');
+select teste.falha('admin de outra empresa não grava token em canal de A',
+  format($$select public.definir_token_canal(%L, 'EAAGxxxxxxxxxxxxxxxxxxxxxxxx')$$, :'canal_a'), 'Canal inválido');
+select teste.passa('admin B cria canal na própria empresa (empresa forçada pelo servidor)',
+  format($$insert into public.canais (nome, numero_whatsapp, phone_number_id_meta) values ('Canal B', '+55 11 4000-0000', 'PNID_B')$$));
+select teste.ok('canal criado ficou na empresa B',
+  (select e.nome = 'Loja B' from public.canais c join public.empresas e on e.id = c.empresa_id where c.nome = 'Canal B'));
+reset role;
+
+-- -----------------------------------------------------------------------------
+-- Admin A: fluxo completo de criar / encerrar / reabrir
+-- -----------------------------------------------------------------------------
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select (public.criar_atendimento('55', '(85) 98000-0099', :'canal_a',
+        (select id from public.departamentos where nome = 'Comercial'), 'Olá! Tudo bem?') ->> 'id') as novo \gset
+select teste.ok('criar_atendimento cria contato, ticket ativo e mensagem pendente',
+  exists (select 1 from public.atendimentos a join public.contatos c on c.id = a.contato_id
+          where a.id = :'novo' and a.status = 'ativo' and c.numero_telefone = '85980000099')
+  and exists (select 1 from public.mensagens where atendimento_id = :'novo' and status_leitura = 'pendente'));
+select teste.ok('segunda chamada reaproveita o mesmo ticket',
+  (public.criar_atendimento('55', '85980000099', :'canal_a', null, 'Oi de novo') ->> 'existente')::boolean);
+select teste.ok('número sem o nono dígito acha o mesmo contato',
+  (public.criar_atendimento('55', '8580000099', :'canal_a', null, 'Teste 9º dígito') ->> 'id') = :'novo');
+select teste.passa('admin encerra', format('select public.encerrar_atendimento(%L)', :'novo'));
+select teste.passa('admin reabre', format('select public.reabrir_atendimento(%L)', :'novo'));
+select teste.falha('admin não rebaixa a si mesmo',
+  $$update public.usuarios set funcao = 'atendente' where email = 'ana@loja-a.com'$$, 'própria função');
+select teste.passa('admin desativa a atendente',
+  $$update public.usuarios set ativo = false where email = 'bia@loja-a.com'$$);
+reset role;
+
+select set_config('request.jwt.claim.sub', teste.uid('bia@loja-a.com'), false);
+set role authenticated;
+select teste.ok('usuário desativado perde todo o acesso',
+  (select count(*) = 0 from public.atendimentos) and (select count(*) = 0 from public.contatos));
+reset role;
+
+-- -----------------------------------------------------------------------------
+-- Backend (service_role): mensagem do cliente herda a empresa do ticket
+-- -----------------------------------------------------------------------------
+set role service_role;
+insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, conteudo, status_leitura, wa_message_id)
+values (:'novo', 'cliente', 'Cliente', 'Recebido!', 'entregue', 'wamid.TESTE1');
+select teste.ok('backend grava mensagem do cliente com empresa correta e incrementa não lidas',
+  (select m.empresa_id = a.empresa_id and a.nao_lidas = 1
+   from public.mensagens m join public.atendimentos a on a.id = m.atendimento_id
+   where m.wa_message_id = 'wamid.TESTE1'));
+reset role;
+
+-- -----------------------------------------------------------------------------
+-- Relatório
+-- -----------------------------------------------------------------------------
+\o
+\pset footer off
+select case when ok then '✅' else '❌' end as " ", nome as teste,
+       case when ok then '' else coalesce(detalhe, '') end as detalhe
+from teste.resultados order by n;
+select count(*) filter (where ok) || ' de ' || count(*) || ' testes passaram' as resumo from teste.resultados;
+do $$ begin
+  if exists (select 1 from teste.resultados where not ok) then raise exception 'HÁ TESTES FALHANDO'; end if;
+end $$;

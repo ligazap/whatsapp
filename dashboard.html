@@ -27,12 +27,12 @@
 
     <!-- ================= Barra lateral (rail) ================= -->
     <nav id="rail" class="w-[68px] shrink-0 bg-painel border-r border-borda flex flex-col items-center py-4 gap-1.5">
-      <div class="logo-marca mb-4" title="MultiAtende" data-nome-produto-title>💬</div>
+      <div class="logo-marca mb-4" title="Ligazap" data-nome-produto-title>💬</div>
 
       <button class="rail-btn ativo" data-view="atendimentos" title="Atendimentos"><span data-icone="mensagem"></span></button>
       <button class="rail-btn" data-view="contatos" title="Contatos"><span data-icone="usuarios"></span></button>
       <button class="rail-btn" data-view="relatorios" title="Relatórios"><span data-icone="grafico"></span></button>
-      <button class="rail-btn" data-view="configuracoes" title="Configurações"><span data-icone="ajustes"></span></button>
+      <button class="rail-btn" data-view="configuracoes" title="Configurações e equipe"><span data-icone="ajustes"></span></button>
 
       <div class="flex-1"></div>
 
@@ -92,7 +92,7 @@
         <div class="w-20 h-20 rounded-full bg-painel border border-borda flex items-center justify-center text-destaque mb-5">
           <span data-icone="mensagem" data-icone-classe="w-9 h-9"></span>
         </div>
-        <h2 class="text-xl font-semibold mb-1"><span data-nome-produto>MultiAtende</span></h2>
+        <h2 class="text-xl font-semibold mb-1"><span data-nome-produto>Ligazap</span></h2>
         <p class="text-sm text-suave max-w-sm">Selecione uma conversa na lista ao lado ou crie um novo atendimento para começar.</p>
         <p class="text-xs text-suave mt-6 flex items-center gap-1.5">
           <span data-icone="cadeado" data-icone-classe="w-3.5 h-3.5"></span>
@@ -257,6 +257,46 @@
         <footer class="flex justify-end gap-2 pt-1">
           <button type="button" class="btn btn-secundario" data-fechar-modal>Cancelar</button>
           <button id="btn-confirmar-transferencia" type="submit" class="btn btn-primario">Transferir</button>
+        </footer>
+      </form>
+    </div>
+  </div>
+
+  <!-- ================= Modal: Convidar pessoa (admin) ================= -->
+  <div id="modal-convite" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="titulo-modal-convite">
+    <div class="modal-caixa max-w-md">
+      <header class="modal-cabecalho">
+        <div>
+          <h3 id="titulo-modal-convite" class="text-base font-semibold">Convidar para a equipe</h3>
+          <p class="text-xs text-suave mt-0.5">Gere um link de cadastro que entra direto na sua empresa.</p>
+        </div>
+        <button type="button" class="btn-icone -mr-2 -mt-1" data-fechar-modal title="Fechar"><span data-icone="fechar"></span></button>
+      </header>
+      <form id="form-convite" class="modal-corpo space-y-4">
+        <div>
+          <label class="rotulo" for="convite-email">E-mail da pessoa</label>
+          <input id="convite-email" type="email" class="campo" required maxlength="160" placeholder="pessoa@empresa.com" />
+        </div>
+        <div>
+          <label class="rotulo" for="convite-funcao">Função</label>
+          <select id="convite-funcao" class="campo">
+            <option value="atendente">Atendente: seus atendimentos e a fila dos departamentos</option>
+            <option value="supervisor">Supervisor: vê todos os atendimentos</option>
+            <option value="admin">Administrador: acesso total</option>
+          </select>
+        </div>
+        <p id="erro-convite" class="erro hidden" role="alert"></p>
+        <div id="convite-resultado" class="hidden space-y-2">
+          <label class="rotulo" for="convite-link">Link do convite (válido por 7 dias, uso único)</label>
+          <div class="flex gap-2">
+            <input id="convite-link" class="campo campo-sm flex-1 min-w-0 font-mono" readonly />
+            <button id="btn-copiar-convite" type="button" class="btn btn-secundario btn-sm">Copiar</button>
+          </div>
+          <p class="dica">Envie o link só para a pessoa convidada. Ele só funciona com o e-mail informado acima.</p>
+        </div>
+        <footer class="flex justify-end gap-2 pt-1">
+          <button type="button" class="btn btn-secundario" data-fechar-modal>Fechar</button>
+          <button id="btn-gerar-convite" type="submit" class="btn btn-primario">Gerar link</button>
         </footer>
       </form>
     </div>

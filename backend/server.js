@@ -14,7 +14,7 @@ const app = Fastify({ logger: true, bodyLimit: 5 * 1024 * 1024 });
 // Mantém o JSON como texto bruto: necessário para validar X-Hub-Signature-256
 app.addContentTypeParser('application/json', { parseAs: 'string' }, (_req, corpo, feito) => feito(null, corpo));
 
-app.get('/health', async () => ({ ok: true, servico: 'multiatende-webhook', hora: new Date().toISOString() }));
+app.get('/health', async () => ({ ok: true, servico: 'ligazap-webhook', hora: new Date().toISOString() }));
 
 app.route({
   method: ['GET', 'POST'],

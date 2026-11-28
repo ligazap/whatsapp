@@ -5,3 +5,7 @@ node_modules/
 .vercel/
 .DS_Store
 *.log
+# Nunca versionar segredos
+*.pem
+*.key
+service-account*.json

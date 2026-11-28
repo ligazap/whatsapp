@@ -1,10 +1,18 @@
 -- =============================================================================
---  MultiAtende — Schema do banco de dados (Supabase / PostgreSQL)
+--  Ligazap — Schema do banco de dados (Supabase / PostgreSQL 15+)
 --  Execute este arquivo inteiro no Supabase: Dashboard → SQL Editor → New query.
---  O script é idempotente: pode ser executado mais de uma vez sem quebrar.
+--
+--  Modelo multiempresa (SaaS):
+--    • Cada cadastro novo (sem convite) cria a sua própria EMPRESA e vira admin dela.
+--    • A equipe entra por CONVITE (link com token secreto gerado por um admin).
+--    • Toda linha de negócio tem empresa_id; a RLS isola uma empresa da outra.
+--    • O front-end NUNCA altera atendimentos diretamente: usa funções RPC
+--      (assumir, transferir, encerrar…) que validam a regra de negócio e rodam
+--      numa única transação.
+--
+--  O script é reexecutável (idempotente) para funções, triggers, grants e
+--  políticas. Mudanças de ESTRUTURA de tabela em produção devem virar migrações.
 -- =============================================================================
-
-create extension if not exists pgcrypto;
 
 -- -----------------------------------------------------------------------------
 -- 1. TIPOS ENUMERADOS
@@ -25,67 +33,101 @@ do $$ begin
   create type public.status_canal as enum ('ativo', 'inativo', 'desconectado');
 exception when duplicate_object then null; end $$;
 
--- pendente  → atendente gravou, backend ainda não enviou à Meta
+-- pendente  → atendente gravou, backend ainda não pegou
+-- enviando  → backend reservou a mensagem e está chamando a Meta (evita envio duplo)
 -- enviada   → aceita pela Meta | entregue → chegou no aparelho | lida → visualizada
 -- erro      → falha no envio (ver mensagens.erro_detalhe)
 do $$ begin
-  create type public.status_leitura as enum ('pendente', 'enviada', 'entregue', 'lida', 'erro');
+  create type public.status_leitura as enum ('pendente', 'enviando', 'enviada', 'entregue', 'lida', 'erro');
 exception when duplicate_object then null; end $$;
+alter type public.status_leitura add value if not exists 'enviando' after 'pendente';
 
 -- -----------------------------------------------------------------------------
 -- 2. TABELAS
+--    Chaves estrangeiras compostas (id, empresa_id) garantem NO BANCO que um
+--    atendimento nunca aponte para contato/canal/usuário de outra empresa.
 -- -----------------------------------------------------------------------------
+
+-- Empresas (clientes do SaaS)
+create table if not exists public.empresas (
+  id        uuid primary key default gen_random_uuid(),
+  nome      text not null check (char_length(nome) between 1 and 120),
+  plano     text not null default 'teste',
+  ativa     boolean not null default true,   -- false = empresa suspensa (ninguém acessa)
+  criado_em timestamptz not null default now()
+);
 
 -- Usuários da plataforma (espelho de auth.users com dados de negócio)
 create table if not exists public.usuarios (
   id               uuid primary key default gen_random_uuid(),
+  empresa_id       uuid not null references public.empresas (id) on delete cascade,
   supabase_auth_id uuid unique references auth.users (id) on delete cascade,
-  nome             text not null,
+  nome             text not null check (char_length(nome) between 1 and 120),
   email            text not null unique,
   funcao           public.funcao_usuario not null default 'atendente',
   avatar_url       text,
   status_online    boolean not null default false,
-  criado_em        timestamptz not null default now()
+  ativo            boolean not null default true,  -- false = acesso revogado
+  criado_em        timestamptz not null default now(),
+  unique (id, empresa_id)
 );
+create index if not exists usuarios_empresa_idx on public.usuarios (empresa_id);
 
 -- Departamentos / setores (Comercial, Suporte, Financeiro…)
 create table if not exists public.departamentos (
   id                uuid primary key default gen_random_uuid(),
-  nome              text not null unique,
+  empresa_id        uuid not null references public.empresas (id) on delete cascade,
+  nome              text not null check (char_length(nome) between 1 and 60),
   cor_identificacao text not null default '#00a884'
                     check (cor_identificacao ~ '^#[0-9a-fA-F]{6}$'),
-  criado_em         timestamptz not null default now()
+  criado_em         timestamptz not null default now(),
+  unique (empresa_id, nome),
+  unique (id, empresa_id)
 );
 
 -- Quais departamentos cada atendente atende (controla a visibilidade da fila)
 create table if not exists public.usuario_departamentos (
-  usuario_id      uuid not null references public.usuarios (id) on delete cascade,
-  departamento_id uuid not null references public.departamentos (id) on delete cascade,
-  primary key (usuario_id, departamento_id)
+  usuario_id      uuid not null,
+  departamento_id uuid not null,
+  empresa_id      uuid not null references public.empresas (id) on delete cascade,
+  primary key (usuario_id, departamento_id),
+  foreign key (usuario_id, empresa_id) references public.usuarios (id, empresa_id) on delete cascade,
+  foreign key (departamento_id, empresa_id) references public.departamentos (id, empresa_id) on delete cascade
 );
 
 -- Números de WhatsApp conectados (WhatsApp Business Cloud API)
 create table if not exists public.canais (
   id                   uuid primary key default gen_random_uuid(),
-  nome                 text not null,
+  empresa_id           uuid not null references public.empresas (id) on delete cascade,
+  nome                 text not null check (char_length(nome) between 1 and 80),
   numero_whatsapp      text not null,
   phone_number_id_meta text unique,            -- "Phone number ID" do painel da Meta
-  token_meta           text,                   -- Token permanente (NUNCA exposto ao front-end)
   status               public.status_canal not null default 'ativo',
-  criado_em            timestamptz not null default now()
+  criado_em            timestamptz not null default now(),
+  unique (id, empresa_id)
 );
 
--- Contatos (clientes finais)
+-- Token da Meta em tabela separada, SEM nenhum privilégio para o front-end.
+-- Só o backend (service_role) lê. Admins gravam pela RPC definir_token_canal().
+create table if not exists public.canais_segredos (
+  canal_id      uuid primary key references public.canais (id) on delete cascade,
+  token_meta    text not null,
+  atualizado_em timestamptz not null default now()
+);
+
+-- Contatos (clientes finais de cada empresa)
 create table if not exists public.contatos (
   id              uuid primary key default gen_random_uuid(),
-  nome            text not null,
+  empresa_id      uuid not null references public.empresas (id) on delete cascade,
+  nome            text not null check (char_length(nome) between 1 and 120),
   ddi             text not null default '55' check (ddi ~ '^[0-9]{1,4}$'),
   numero_telefone text not null check (numero_telefone ~ '^[0-9]{4,15}$'),
   email           text,
   observacoes     text,
   criado_em       timestamptz not null default now(),
   atualizado_em   timestamptz not null default now(),
-  unique (ddi, numero_telefone)
+  unique (empresa_id, ddi, numero_telefone),
+  unique (id, empresa_id)
 );
 
 -- Sequência para o código legível do ticket (#1000, #1001…)
@@ -94,12 +136,13 @@ create sequence if not exists public.atendimentos_codigo_seq start 1000;
 -- Atendimentos (tickets)
 create table if not exists public.atendimentos (
   id                 uuid primary key default gen_random_uuid(),
-  codigo_ticket      text not null unique
+  empresa_id         uuid not null references public.empresas (id) on delete cascade,
+  codigo_ticket      text not null
                      default ('#' || nextval('public.atendimentos_codigo_seq')::text),
-  contato_id         uuid not null references public.contatos (id) on delete cascade,
-  canal_id           uuid not null references public.canais (id) on delete restrict,
-  departamento_id    uuid references public.departamentos (id) on delete set null,
-  usuario_id         uuid references public.usuarios (id) on delete set null,
+  contato_id         uuid not null,
+  canal_id           uuid not null,
+  departamento_id    uuid,
+  usuario_id         uuid,
   status             public.status_atendimento not null default 'pendente',
   -- Campos desnormalizados para a caixa de entrada carregar rápido (mantidos por trigger)
   ultima_mensagem    text,
@@ -107,10 +150,18 @@ create table if not exists public.atendimentos (
   nao_lidas          integer not null default 0,
   criado_em          timestamptz not null default now(),
   atualizado_em      timestamptz not null default now(),
-  encerrado_em       timestamptz
+  encerrado_em       timestamptz,
+  unique (empresa_id, codigo_ticket),
+  unique (id, empresa_id),
+  foreign key (contato_id, empresa_id) references public.contatos (id, empresa_id) on delete cascade,
+  foreign key (canal_id, empresa_id) references public.canais (id, empresa_id),
+  foreign key (departamento_id, empresa_id)
+    references public.departamentos (id, empresa_id) on delete set null (departamento_id),
+  foreign key (usuario_id, empresa_id)
+    references public.usuarios (id, empresa_id) on delete set null (usuario_id)
 );
 
-create index if not exists atendimentos_status_idx       on public.atendimentos (status);
+create index if not exists atendimentos_empresa_status_idx on public.atendimentos (empresa_id, status);
 create index if not exists atendimentos_usuario_idx      on public.atendimentos (usuario_id);
 create index if not exists atendimentos_departamento_idx on public.atendimentos (departamento_id);
 create index if not exists atendimentos_ultima_msg_idx   on public.atendimentos (ultima_mensagem_em desc);
@@ -123,7 +174,8 @@ create unique index if not exists atendimentos_um_aberto_por_contato
 -- Mensagens
 create table if not exists public.mensagens (
   id                   uuid primary key default gen_random_uuid(),
-  atendimento_id       uuid not null references public.atendimentos (id) on delete cascade,
+  empresa_id           uuid not null references public.empresas (id) on delete cascade,
+  atendimento_id       uuid not null,
   remetente_tipo       public.tipo_remetente not null,
   remetente_nome       text,
   remetente_usuario_id uuid references public.usuarios (id) on delete set null,
@@ -132,54 +184,88 @@ create table if not exists public.mensagens (
   status_leitura       public.status_leitura not null default 'pendente',
   wa_message_id        text unique,                        -- ID "wamid." da Meta (deduplicação)
   erro_detalhe         text,
-  enviado_em           timestamptz not null default now()
+  enviado_em           timestamptz not null default now(),
+  foreign key (atendimento_id, empresa_id)
+    references public.atendimentos (id, empresa_id) on delete cascade
 );
 
 create index if not exists mensagens_atendimento_idx
   on public.mensagens (atendimento_id, enviado_em desc);
+-- Usado pela varredura de mensagens que ficaram sem envio
+create index if not exists mensagens_fila_envio_idx
+  on public.mensagens (enviado_em) where status_leitura in ('pendente', 'enviando');
+
+-- Convites para entrar numa empresa (o token em si nunca é gravado, só o hash)
+create table if not exists public.convites (
+  id          uuid primary key default gen_random_uuid(),
+  empresa_id  uuid not null references public.empresas (id) on delete cascade,
+  email       text not null,
+  funcao      public.funcao_usuario not null default 'atendente',
+  token_hash  text not null unique,
+  criado_por  uuid references public.usuarios (id) on delete set null,
+  criado_em   timestamptz not null default now(),
+  expira_em   timestamptz not null default now() + interval '7 days',
+  usado_em    timestamptz
+);
+create index if not exists convites_empresa_idx on public.convites (empresa_id);
 
 -- -----------------------------------------------------------------------------
--- 3. FUNÇÕES AUXILIARES DE SEGURANÇA (usadas pelas políticas RLS)
+-- 3. FUNÇÕES AUXILIARES DE SEGURANÇA (usadas pelas políticas RLS e pelas RPCs)
 --    SECURITY DEFINER evita recursão de RLS ao consultar "usuarios".
+--    search_path vazio: todo nome é qualificado (proteção contra sequestro).
+--    Usuário desativado ou empresa suspensa = sem identidade = sem acesso.
 -- -----------------------------------------------------------------------------
 create or replace function public.fn_usuario_atual_id()
-returns uuid language sql stable security definer set search_path = public as $$
-  select id from public.usuarios where supabase_auth_id = auth.uid()
+returns uuid language sql stable security definer set search_path = '' as $$
+  select u.id
+  from public.usuarios u
+  join public.empresas e on e.id = u.empresa_id
+  where u.supabase_auth_id = auth.uid() and u.ativo and e.ativa
 $$;
 
-create or replace function public.fn_funcao_atual()
-returns public.funcao_usuario language sql stable security definer set search_path = public as $$
-  select funcao from public.usuarios where supabase_auth_id = auth.uid()
+create or replace function public.fn_empresa_atual()
+returns uuid language sql stable security definer set search_path = '' as $$
+  select u.empresa_id
+  from public.usuarios u
+  join public.empresas e on e.id = u.empresa_id
+  where u.supabase_auth_id = auth.uid() and u.ativo and e.ativa
 $$;
 
 create or replace function public.fn_is_admin()
-returns boolean language sql stable security definer set search_path = public as $$
-  select coalesce((select funcao = 'admin' from public.usuarios where supabase_auth_id = auth.uid()), false)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select coalesce((
+    select u.funcao = 'admin'
+    from public.usuarios u join public.empresas e on e.id = u.empresa_id
+    where u.supabase_auth_id = auth.uid() and u.ativo and e.ativa
+  ), false)
 $$;
 
 create or replace function public.fn_is_gestor()
-returns boolean language sql stable security definer set search_path = public as $$
-  select coalesce((select funcao in ('admin', 'supervisor')
-                   from public.usuarios where supabase_auth_id = auth.uid()), false)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select coalesce((
+    select u.funcao in ('admin', 'supervisor')
+    from public.usuarios u join public.empresas e on e.id = u.empresa_id
+    where u.supabase_auth_id = auth.uid() and u.ativo and e.ativa
+  ), false)
 $$;
 
 create or replace function public.fn_meus_departamentos()
-returns setof uuid language sql stable security definer set search_path = public as $$
+returns setof uuid language sql stable security definer set search_path = '' as $$
   select ud.departamento_id
   from public.usuario_departamentos ud
-  join public.usuarios u on u.id = ud.usuario_id
-  where u.supabase_auth_id = auth.uid()
+  where ud.usuario_id = public.fn_usuario_atual_id()
 $$;
 
--- Regra central de visibilidade de um atendimento:
---   • admin/supervisor veem tudo;
+-- Regra central de visibilidade de um atendimento (sempre dentro da empresa):
+--   • admin/supervisor veem tudo da empresa;
 --   • atendente vê os atendimentos atribuídos a ele (inclusive encerrados);
---   • atendente vê a FILA (pendentes) dos seus departamentos e a fila geral (sem departamento).
+--   • atendente vê a FILA (pendentes) dos seus departamentos e a fila geral.
 create or replace function public.fn_pode_ver_atendimento(p_atendimento_id uuid)
-returns boolean language sql stable security definer set search_path = public as $$
+returns boolean language sql stable security definer set search_path = '' as $$
   select exists (
     select 1 from public.atendimentos a
     where a.id = p_atendimento_id
+      and a.empresa_id = public.fn_empresa_atual()
       and (
         public.fn_is_gestor()
         or a.usuario_id = public.fn_usuario_atual_id()
@@ -190,13 +276,29 @@ returns boolean language sql stable security definer set search_path = public as
   )
 $$;
 
+-- Pode ESCREVER para o cliente: ticket ativo e (responsável ou gestor)
+create or replace function public.fn_pode_responder(p_atendimento_id uuid)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (
+    select 1 from public.atendimentos a
+    where a.id = p_atendimento_id
+      and a.empresa_id = public.fn_empresa_atual()
+      and a.status = 'ativo'
+      and (a.usuario_id = public.fn_usuario_atual_id() or public.fn_is_gestor())
+  )
+$$;
+
 -- -----------------------------------------------------------------------------
 -- 4. TRIGGERS
+--    "current_user = 'authenticated'" identifica chamadas vindas do front-end
+--    (PostgREST). Dentro das RPCs SECURITY DEFINER, current_user é o dono da
+--    função; no backend é service_role. Assim as regras de "não confie no
+--    cliente" valem só para o front-end.
 -- -----------------------------------------------------------------------------
 
 -- 4.1 Atualiza "atualizado_em" automaticamente
 create or replace function public.fn_tocar_atualizado_em()
-returns trigger language plpgsql as $$
+returns trigger language plpgsql set search_path = '' as $$
 begin
   new.atualizado_em := now();
   return new;
@@ -214,7 +316,7 @@ create trigger trg_contatos_atualizado
 
 -- 4.2 Controla "encerrado_em" conforme o status
 create or replace function public.fn_atendimento_status()
-returns trigger language plpgsql as $$
+returns trigger language plpgsql set search_path = '' as $$
 begin
   if new.status = 'encerrado' and (tg_op = 'INSERT' or old.status is distinct from 'encerrado') then
     new.encerrado_em := now();
@@ -230,9 +332,65 @@ create trigger trg_atendimentos_status
   before insert or update of status on public.atendimentos
   for each row execute function public.fn_atendimento_status();
 
--- 4.3 Ao inserir mensagem: atualiza prévia, horário e contador de não lidas do ticket
+-- 4.3 O front-end nunca escolhe a empresa: ela vem sempre da sessão
+create or replace function public.fn_forcar_empresa()
+returns trigger language plpgsql set search_path = '' as $$
+begin
+  if current_user = 'authenticated' then
+    new.empresa_id := public.fn_empresa_atual();
+    if new.empresa_id is null then
+      raise exception 'Sessão sem empresa ativa.' using errcode = '42501';
+    end if;
+  end if;
+  return new;
+end $$;
+
+do $$
+declare t text;
+begin
+  foreach t in array array['departamentos', 'usuario_departamentos', 'canais', 'contatos'] loop
+    execute format('drop trigger if exists trg_%s_empresa on public.%I', t, t);
+    execute format('create trigger trg_%s_empresa before insert on public.%I
+                    for each row execute function public.fn_forcar_empresa()', t, t);
+  end loop;
+end $$;
+
+-- 4.4 Mensagens: empresa herdada do ticket; campos sensíveis definidos pelo servidor
+--     (NÃO é security definer: precisa enxergar o current_user real de quem insere)
+create or replace function public.fn_mensagem_antes_inserir()
+returns trigger language plpgsql set search_path = '' as $$
+begin
+  select a.empresa_id into new.empresa_id
+  from public.atendimentos a where a.id = new.atendimento_id;
+  if new.empresa_id is null then
+    raise exception 'Atendimento inexistente.' using errcode = '23503';
+  end if;
+
+  if current_user = 'authenticated' then
+    new.conteudo := btrim(new.conteudo);
+    if char_length(new.conteudo) not between 1 and 4096 then
+      raise exception 'A mensagem deve ter entre 1 e 4096 caracteres.' using errcode = '22023';
+    end if;
+    new.remetente_tipo       := 'atendente';
+    new.remetente_usuario_id := public.fn_usuario_atual_id();
+    new.remetente_nome       := (select u.nome from public.usuarios u where u.id = new.remetente_usuario_id);
+    new.tipo                 := 'text';
+    new.status_leitura       := 'pendente';
+    new.wa_message_id        := null;
+    new.erro_detalhe         := null;
+    new.enviado_em           := now();
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists trg_mensagens_antes_inserir on public.mensagens;
+create trigger trg_mensagens_antes_inserir
+  before insert on public.mensagens
+  for each row execute function public.fn_mensagem_antes_inserir();
+
+-- 4.5 Ao inserir mensagem: atualiza prévia, horário e contador de não lidas do ticket
 create or replace function public.fn_mensagem_apos_inserir()
-returns trigger language plpgsql security definer set search_path = public as $$
+returns trigger language plpgsql security definer set search_path = '' as $$
 begin
   if new.remetente_tipo in ('cliente', 'atendente') then
     update public.atendimentos set
@@ -249,20 +407,44 @@ create trigger trg_mensagens_apos_inserir
   after insert on public.mensagens
   for each row execute function public.fn_mensagem_apos_inserir();
 
--- 4.4 Cria o perfil em "usuarios" quando alguém se cadastra no Supabase Auth.
---     O PRIMEIRO usuário cadastrado vira admin automaticamente.
+-- 4.6 Cadastro no Supabase Auth → perfil em "usuarios"
+--     • Com convite válido (token + mesmo e-mail): entra na empresa do convite.
+--     • Sem convite: cria uma empresa nova e vira admin dela.
+--     Nunca "adota" um perfil existente pelo e-mail (evita sequestro de conta).
 create or replace function public.fn_handle_novo_usuario()
-returns trigger language plpgsql security definer set search_path = public as $$
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare
+  v_meta    jsonb := coalesce(new.raw_user_meta_data, '{}'::jsonb);
+  v_token   text  := nullif(btrim(v_meta ->> 'convite'), '');
+  v_nome    text  := left(coalesce(nullif(btrim(v_meta ->> 'nome'), ''), split_part(new.email, '@', 1)), 120);
+  v_convite public.convites;
+  v_empresa uuid;
 begin
-  insert into public.usuarios (supabase_auth_id, nome, email, funcao)
-  values (
-    new.id,
-    coalesce(nullif(new.raw_user_meta_data ->> 'nome', ''), split_part(new.email, '@', 1)),
-    new.email,
-    case when exists (select 1 from public.usuarios) then 'atendente'::public.funcao_usuario
-         else 'admin'::public.funcao_usuario end
-  )
-  on conflict (email) do update set supabase_auth_id = excluded.supabase_auth_id;
+  if v_token is not null then
+    select * into v_convite
+    from public.convites c
+    where c.token_hash = encode(sha256(convert_to(v_token, 'UTF8')), 'hex')
+      and c.usado_em is null
+      and c.expira_em > now()
+      and lower(c.email) = lower(new.email)
+    for update;
+
+    if not found then
+      raise exception 'LIGAZAP_CONVITE_INVALIDO' using errcode = '22023';
+    end if;
+
+    insert into public.usuarios (empresa_id, supabase_auth_id, nome, email, funcao)
+    values (v_convite.empresa_id, new.id, v_nome, lower(new.email), v_convite.funcao);
+
+    update public.convites set usado_em = now() where id = v_convite.id;
+  else
+    insert into public.empresas (nome)
+    values (left(coalesce(nullif(btrim(v_meta ->> 'empresa'), ''), 'Empresa de ' || v_nome), 120))
+    returning id into v_empresa;
+
+    insert into public.usuarios (empresa_id, supabase_auth_id, nome, email, funcao)
+    values (v_empresa, new.id, v_nome, lower(new.email), 'admin');
+  end if;
   return new;
 end $$;
 
@@ -271,16 +453,19 @@ create trigger trg_auth_novo_usuario
   after insert on auth.users
   for each row execute function public.fn_handle_novo_usuario();
 
--- 4.5 Impede que um usuário comum altere a própria função (escalada de privilégio)
+-- 4.7 Usuários: só admin muda função/ativo, e nunca de si mesmo
+--     (impede escalada de privilégio e que a empresa fique sem admin)
 create or replace function public.fn_usuarios_proteger()
-returns trigger language plpgsql security definer set search_path = public as $$
+returns trigger language plpgsql set search_path = '' as $$
 begin
-  if auth.uid() is not null  -- chamadas via SQL Editor/service_role não têm auth.uid()
-     and not public.fn_is_admin()
-     and (new.funcao is distinct from old.funcao
-          or new.email is distinct from old.email
-          or new.supabase_auth_id is distinct from old.supabase_auth_id) then
-    raise exception 'Apenas administradores podem alterar função, e-mail ou vínculo de login.';
+  if current_user = 'authenticated'
+     and (new.funcao is distinct from old.funcao or new.ativo is distinct from old.ativo) then
+    if not public.fn_is_admin() then
+      raise exception 'Apenas administradores podem alterar função ou acesso.' using errcode = '42501';
+    end if;
+    if old.id = public.fn_usuario_atual_id() then
+      raise exception 'Você não pode alterar a sua própria função ou acesso.' using errcode = '42501';
+    end if;
   end if;
   return new;
 end $$;
@@ -291,39 +476,346 @@ create trigger trg_usuarios_proteger
   for each row execute function public.fn_usuarios_proteger();
 
 -- -----------------------------------------------------------------------------
--- 5. PRIVILÉGIOS (camada extra além da RLS)
+-- 5. FUNÇÕES RPC (chamadas pelo front-end com supabase.rpc)
+--    Cada uma valida permissão + regra de negócio e roda numa transação.
+--    Erros usam mensagens em português, exibidas diretamente na interface.
 -- -----------------------------------------------------------------------------
--- Visitantes anônimos não acessam nada.
-revoke all on all tables in schema public from anon;
 
-grant select, insert, update, delete on
-  public.usuarios, public.departamentos, public.usuario_departamentos,
-  public.contatos, public.atendimentos
+-- Helper interno: mensagem de sistema no histórico do ticket
+create or replace function public.fn_registrar_sistema(p_atendimento_id uuid, p_texto text)
+returns void language sql security definer set search_path = '' as $$
+  insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, conteudo, status_leitura)
+  values (p_atendimento_id, 'sistema', 'Sistema', p_texto, 'lida');
+$$;
+
+-- Helper interno: exige sessão válida e devolve o perfil
+create or replace function public.fn_exigir_usuario()
+returns public.usuarios language plpgsql stable security definer set search_path = '' as $$
+declare v public.usuarios;
+begin
+  select * into v from public.usuarios where id = public.fn_usuario_atual_id();
+  if not found then
+    raise exception 'Sessão inválida ou acesso desativado.' using errcode = '42501';
+  end if;
+  return v;
+end $$;
+
+-- 5.1 Criar atendimento ativo (modal "Novo atendimento")
+create or replace function public.criar_atendimento(
+  p_ddi text, p_numero text, p_canal_id uuid, p_departamento_id uuid, p_mensagem text
+) returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_eu        public.usuarios := public.fn_exigir_usuario();
+  v_numero    text := regexp_replace(coalesce(p_numero, ''), '\D', '', 'g');
+  v_ddi       text := regexp_replace(coalesce(p_ddi, ''), '\D', '', 'g');
+  v_msg       text := btrim(coalesce(p_mensagem, ''));
+  v_variantes text[];
+  v_canal     public.canais;
+  v_contato   uuid;
+  v_at        public.atendimentos;
+  v_existente boolean := false;
+begin
+  if v_ddi !~ '^[0-9]{1,4}$' or v_numero !~ '^[0-9]{4,15}$' then
+    raise exception 'Número de telefone inválido.' using errcode = '22023';
+  end if;
+  if char_length(v_msg) not between 1 and 4096 then
+    raise exception 'A mensagem inicial deve ter entre 1 e 4096 caracteres.' using errcode = '22023';
+  end if;
+
+  select * into v_canal from public.canais
+  where id = p_canal_id and empresa_id = v_eu.empresa_id;
+  if not found then raise exception 'Canal inválido.' using errcode = '22023'; end if;
+  if v_canal.status = 'inativo' then raise exception 'Este canal está inativo.' using errcode = '22023'; end if;
+
+  if p_departamento_id is not null and not exists (
+    select 1 from public.departamentos where id = p_departamento_id and empresa_id = v_eu.empresa_id
+  ) then
+    raise exception 'Departamento inválido.' using errcode = '22023';
+  end if;
+
+  -- Celular BR com e sem o nono dígito (a Meta às vezes envia sem)
+  v_variantes := array[v_numero];
+  if v_ddi = '55' and length(v_numero) = 11 and substr(v_numero, 3, 1) = '9' then
+    v_variantes := v_variantes || (substr(v_numero, 1, 2) || substr(v_numero, 4));
+  elsif v_ddi = '55' and length(v_numero) = 10 and substr(v_numero, 3, 1) ~ '[6-9]' then
+    v_variantes := v_variantes || (substr(v_numero, 1, 2) || '9' || substr(v_numero, 3));
+  end if;
+
+  select id into v_contato from public.contatos
+  where empresa_id = v_eu.empresa_id and ddi = v_ddi and numero_telefone = any (v_variantes)
+  order by (numero_telefone = v_numero) desc
+  limit 1;
+
+  if v_contato is null then
+    insert into public.contatos (empresa_id, nome, ddi, numero_telefone)
+    values (v_eu.empresa_id, '+' || v_ddi || ' ' || v_numero, v_ddi, v_numero)
+    on conflict (empresa_id, ddi, numero_telefone) do nothing
+    returning id into v_contato;
+    if v_contato is null then  -- corrida: outro atendente criou no mesmo instante
+      select id into v_contato from public.contatos
+      where empresa_id = v_eu.empresa_id and ddi = v_ddi and numero_telefone = v_numero;
+    end if;
+  end if;
+
+  select * into v_at from public.atendimentos
+  where contato_id = v_contato and canal_id = p_canal_id and status in ('pendente', 'ativo')
+  for update;
+
+  if found then
+    v_existente := true;
+    if v_at.status = 'pendente' then
+      update public.atendimentos
+      set usuario_id = v_eu.id, status = 'ativo',
+          departamento_id = coalesce(p_departamento_id, departamento_id)
+      where id = v_at.id;
+      perform public.fn_registrar_sistema(v_at.id, v_eu.nome || ' assumiu o atendimento');
+    elsif v_at.usuario_id is distinct from v_eu.id then
+      raise exception 'Este contato já está em atendimento (%) com outro atendente neste canal.', v_at.codigo_ticket
+        using errcode = '23505';
+    end if;
+  else
+    begin
+      insert into public.atendimentos (empresa_id, contato_id, canal_id, departamento_id, usuario_id, status)
+      values (v_eu.empresa_id, v_contato, p_canal_id, p_departamento_id, v_eu.id, 'ativo')
+      returning * into v_at;
+    exception when unique_violation then
+      raise exception 'Outro atendente abriu um atendimento para este contato agora mesmo. Tente novamente.'
+        using errcode = '23505';
+    end;
+    perform public.fn_registrar_sistema(v_at.id, 'Atendimento iniciado por ' || v_eu.nome);
+  end if;
+
+  -- Mensagem inicial: "pendente" → o backend envia pela Cloud API
+  insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, remetente_usuario_id, conteudo, status_leitura)
+  values (v_at.id, 'atendente', v_eu.nome, v_eu.id, v_msg, 'pendente');
+
+  return jsonb_build_object('id', v_at.id, 'codigo', v_at.codigo_ticket, 'existente', v_existente);
+end $$;
+
+-- 5.2 Assumir da fila (atômico: dois atendentes nunca assumem o mesmo ticket)
+create or replace function public.assumir_atendimento(p_atendimento_id uuid)
+returns void language plpgsql security definer set search_path = '' as $$
+declare v_eu public.usuarios := public.fn_exigir_usuario();
+begin
+  if not public.fn_pode_ver_atendimento(p_atendimento_id) then
+    raise exception 'Atendimento não encontrado.' using errcode = '42501';
+  end if;
+  update public.atendimentos set usuario_id = v_eu.id, status = 'ativo'
+  where id = p_atendimento_id and status = 'pendente';
+  if not found then
+    raise exception 'Outro atendente assumiu este atendimento antes de você.' using errcode = '40001';
+  end if;
+  perform public.fn_registrar_sistema(p_atendimento_id, v_eu.nome || ' assumiu o atendimento');
+end $$;
+
+-- 5.3 Transferir para departamento e/ou atendente
+create or replace function public.transferir_atendimento(
+  p_atendimento_id uuid, p_departamento_id uuid, p_usuario_id uuid
+) returns void language plpgsql security definer set search_path = '' as $$
+declare
+  v_eu      public.usuarios := public.fn_exigir_usuario();
+  v_at      public.atendimentos;
+  v_dep     text;
+  v_destino text;
+begin
+  select * into v_at from public.atendimentos where id = p_atendimento_id for update;
+  if not found or not public.fn_pode_ver_atendimento(p_atendimento_id) then
+    raise exception 'Atendimento não encontrado.' using errcode = '42501';
+  end if;
+  if v_at.status = 'encerrado' then
+    raise exception 'Reabra o atendimento antes de transferir.' using errcode = '22023';
+  end if;
+  if v_at.status = 'ativo' and v_at.usuario_id is distinct from v_eu.id and not public.fn_is_gestor() then
+    raise exception 'Apenas o responsável ou um gestor pode transferir este atendimento.' using errcode = '42501';
+  end if;
+
+  if p_departamento_id is not null then
+    select nome into v_dep from public.departamentos
+    where id = p_departamento_id and empresa_id = v_at.empresa_id;
+    if not found then raise exception 'Departamento inválido.' using errcode = '22023'; end if;
+  end if;
+
+  if p_usuario_id is not null then
+    select nome into v_destino from public.usuarios
+    where id = p_usuario_id and empresa_id = v_at.empresa_id and ativo;
+    if not found then raise exception 'Atendente de destino inválido.' using errcode = '22023'; end if;
+  end if;
+
+  perform public.fn_registrar_sistema(p_atendimento_id,
+    v_eu.nome || ' transferiu para ' || coalesce(v_dep, 'Fila geral') || coalesce(' → ' || v_destino, ''));
+
+  update public.atendimentos
+  set departamento_id = p_departamento_id,
+      usuario_id      = p_usuario_id,
+      status          = case when p_usuario_id is null then 'pendente' else 'ativo' end::public.status_atendimento
+  where id = p_atendimento_id;
+end $$;
+
+-- 5.4 Encerrar
+create or replace function public.encerrar_atendimento(p_atendimento_id uuid)
+returns void language plpgsql security definer set search_path = '' as $$
+declare v_eu public.usuarios := public.fn_exigir_usuario(); v_at public.atendimentos;
+begin
+  select * into v_at from public.atendimentos
+  where id = p_atendimento_id and empresa_id = v_eu.empresa_id for update;
+  if not found or v_at.status <> 'ativo'
+     or (v_at.usuario_id is distinct from v_eu.id and not public.fn_is_gestor()) then
+    raise exception 'Você não pode encerrar este atendimento.' using errcode = '42501';
+  end if;
+  perform public.fn_registrar_sistema(p_atendimento_id, 'Atendimento encerrado por ' || v_eu.nome);
+  update public.atendimentos set status = 'encerrado' where id = p_atendimento_id;
+end $$;
+
+-- 5.5 Reabrir (volta para quem reabriu)
+create or replace function public.reabrir_atendimento(p_atendimento_id uuid)
+returns void language plpgsql security definer set search_path = '' as $$
+declare v_eu public.usuarios := public.fn_exigir_usuario(); v_at public.atendimentos;
+begin
+  select * into v_at from public.atendimentos
+  where id = p_atendimento_id and empresa_id = v_eu.empresa_id for update;
+  if not found or v_at.status <> 'encerrado'
+     or (v_at.usuario_id is distinct from v_eu.id and not public.fn_is_gestor()) then
+    raise exception 'Você não pode reabrir este atendimento.' using errcode = '42501';
+  end if;
+  begin
+    update public.atendimentos set status = 'ativo', usuario_id = v_eu.id where id = p_atendimento_id;
+  exception when unique_violation then
+    raise exception 'Já existe outro atendimento aberto para este contato neste canal.' using errcode = '23505';
+  end;
+  perform public.fn_registrar_sistema(p_atendimento_id, 'Atendimento reaberto por ' || v_eu.nome);
+end $$;
+
+-- 5.6 Marcar como lido — só o responsável (espiar a fila não zera o contador)
+create or replace function public.marcar_como_lido(p_atendimento_id uuid)
+returns void language plpgsql security definer set search_path = '' as $$
+declare v_eu public.usuarios := public.fn_exigir_usuario();
+begin
+  update public.atendimentos set nao_lidas = 0
+  where id = p_atendimento_id and usuario_id = v_eu.id and status = 'ativo' and nao_lidas > 0;
+  if found then
+    update public.mensagens set status_leitura = 'lida'
+    where atendimento_id = p_atendimento_id and remetente_tipo = 'cliente' and status_leitura <> 'lida';
+  end if;
+end $$;
+
+-- 5.7 Convidar alguém para a empresa (admin). Devolve o token UMA vez.
+create or replace function public.criar_convite(p_email text, p_funcao public.funcao_usuario default 'atendente')
+returns text language plpgsql security definer set search_path = '' as $$
+declare
+  v_eu    public.usuarios := public.fn_exigir_usuario();
+  v_email text := lower(btrim(coalesce(p_email, '')));
+  v_token text := replace(gen_random_uuid()::text, '-', '') || replace(gen_random_uuid()::text, '-', '');
+begin
+  if v_eu.funcao <> 'admin' then
+    raise exception 'Apenas administradores podem convidar pessoas.' using errcode = '42501';
+  end if;
+  if v_email !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' then
+    raise exception 'E-mail inválido.' using errcode = '22023';
+  end if;
+  if exists (select 1 from public.usuarios where email = v_email) then
+    raise exception 'Este e-mail já possui uma conta no Ligazap.' using errcode = '23505';
+  end if;
+
+  delete from public.convites where empresa_id = v_eu.empresa_id and email = v_email and usado_em is null;
+  insert into public.convites (empresa_id, email, funcao, token_hash, criado_por)
+  values (v_eu.empresa_id, v_email, coalesce(p_funcao, 'atendente'),
+          encode(sha256(convert_to(v_token, 'UTF8')), 'hex'), v_eu.id);
+  return v_token;
+end $$;
+
+-- 5.8 Gravar/trocar o token da Meta de um canal (admin). O token nunca volta ao front.
+create or replace function public.definir_token_canal(p_canal_id uuid, p_token text)
+returns void language plpgsql security definer set search_path = '' as $$
+declare v_eu public.usuarios := public.fn_exigir_usuario();
+begin
+  if v_eu.funcao <> 'admin' then
+    raise exception 'Apenas administradores podem configurar canais.' using errcode = '42501';
+  end if;
+  if not exists (select 1 from public.canais where id = p_canal_id and empresa_id = v_eu.empresa_id) then
+    raise exception 'Canal inválido.' using errcode = '22023';
+  end if;
+  if char_length(btrim(coalesce(p_token, ''))) < 20 then
+    raise exception 'Token inválido.' using errcode = '22023';
+  end if;
+  insert into public.canais_segredos (canal_id, token_meta) values (p_canal_id, btrim(p_token))
+  on conflict (canal_id) do update set token_meta = excluded.token_meta, atualizado_em = now();
+end $$;
+
+-- -----------------------------------------------------------------------------
+-- 6. PRIVILÉGIOS (camada extra além da RLS)
+--    Começa do zero e libera só o necessário, coluna a coluna.
+-- -----------------------------------------------------------------------------
+revoke all on all tables    in schema public from anon, authenticated;
+revoke all on all sequences in schema public from anon, authenticated;
+revoke all on all functions in schema public from public, anon, authenticated;
+
+grant select                        on public.empresas to authenticated;
+grant update (nome)                 on public.empresas to authenticated;
+
+grant select, delete                on public.usuarios to authenticated;
+grant update (nome, avatar_url, status_online, funcao, ativo) on public.usuarios to authenticated;
+
+grant select, delete                on public.departamentos to authenticated;
+grant insert (nome, cor_identificacao), update (nome, cor_identificacao) on public.departamentos to authenticated;
+
+grant select, delete                on public.usuario_departamentos to authenticated;
+grant insert (usuario_id, departamento_id) on public.usuario_departamentos to authenticated;
+
+grant select, delete                on public.canais to authenticated;
+grant insert (nome, numero_whatsapp, phone_number_id_meta, status),
+      update (nome, numero_whatsapp, phone_number_id_meta, status) on public.canais to authenticated;
+-- canais_segredos: NENHUM privilégio para o front-end (de propósito)
+
+grant select, delete                on public.contatos to authenticated;
+grant insert (nome, ddi, numero_telefone, email, observacoes) on public.contatos to authenticated;
+-- Telefone NÃO é editável pelo front: trocar o número desviaria as respostas do ticket
+grant update (nome, email, observacoes) on public.contatos to authenticated;
+
+-- Atendimentos: só leitura (e exclusão por admin). Mudanças apenas via RPC.
+grant select, delete                on public.atendimentos to authenticated;
+
+-- Mensagens: o front só informa o ticket e o texto; o resto é definido pelo trigger
+grant select                        on public.mensagens to authenticated;
+grant insert (atendimento_id, conteudo) on public.mensagens to authenticated;
+
+grant select, delete                on public.convites to authenticated;
+
+-- Funções usadas pelas políticas RLS (precisam ser executáveis pelo usuário logado)
+grant execute on function
+  public.fn_usuario_atual_id(), public.fn_empresa_atual(), public.fn_is_admin(),
+  public.fn_is_gestor(), public.fn_meus_departamentos(),
+  public.fn_pode_ver_atendimento(uuid), public.fn_pode_responder(uuid)
 to authenticated;
 
--- Canais: o front-end NUNCA lê o token_meta (privilégio por coluna).
-revoke all on public.canais from authenticated;
-grant select (id, nome, numero_whatsapp, phone_number_id_meta, status, criado_em)
-  on public.canais to authenticated;
-grant insert, update, delete on public.canais to authenticated;
+-- RPCs públicas da aplicação
+grant execute on function
+  public.criar_atendimento(text, text, uuid, uuid, text),
+  public.assumir_atendimento(uuid),
+  public.transferir_atendimento(uuid, uuid, uuid),
+  public.encerrar_atendimento(uuid),
+  public.reabrir_atendimento(uuid),
+  public.marcar_como_lido(uuid),
+  public.criar_convite(text, public.funcao_usuario),
+  public.definir_token_canal(uuid, text)
+to authenticated;
 
--- Mensagens: o front-end pode ler e inserir; atualizar apenas o status de leitura.
-revoke all on public.mensagens from authenticated;
-grant select, insert on public.mensagens to authenticated;
-grant update (status_leitura) on public.mensagens to authenticated;
-
-grant usage, select on sequence public.atendimentos_codigo_seq to authenticated;
+-- O backend (service_role) precisa de acesso total às tabelas
+grant all on all tables    in schema public to service_role;
+grant all on all sequences in schema public to service_role;
 
 -- -----------------------------------------------------------------------------
--- 6. ROW LEVEL SECURITY
+-- 7. ROW LEVEL SECURITY
 -- -----------------------------------------------------------------------------
+alter table public.empresas              enable row level security;
 alter table public.usuarios              enable row level security;
 alter table public.departamentos         enable row level security;
 alter table public.usuario_departamentos enable row level security;
 alter table public.canais                enable row level security;
+alter table public.canais_segredos       enable row level security;
 alter table public.contatos              enable row level security;
 alter table public.atendimentos          enable row level security;
 alter table public.mensagens             enable row level security;
+alter table public.convites              enable row level security;
 
 -- Remove políticas antigas (permite reexecutar o script)
 do $$
@@ -331,104 +823,106 @@ declare p record;
 begin
   for p in select policyname, tablename from pg_policies
            where schemaname = 'public'
-             and tablename in ('usuarios','departamentos','usuario_departamentos','canais',
-                               'contatos','atendimentos','mensagens')
+             and tablename in ('empresas','usuarios','departamentos','usuario_departamentos','canais',
+                               'canais_segredos','contatos','atendimentos','mensagens','convites')
   loop
     execute format('drop policy if exists %I on public.%I', p.policyname, p.tablename);
   end loop;
 end $$;
 
--- USUÁRIOS: todos da equipe se enxergam (necessário para transferências e presença)
-create policy usuarios_select on public.usuarios for select to authenticated using (true);
-create policy usuarios_insert on public.usuarios for insert to authenticated
-  with check ((select public.fn_is_admin()));
+-- EMPRESAS: cada um vê só a própria; admin renomeia
+create policy empresas_select on public.empresas for select to authenticated
+  using (id = (select public.fn_empresa_atual()));
+create policy empresas_update on public.empresas for update to authenticated
+  using (id = (select public.fn_empresa_atual()) and (select public.fn_is_admin()))
+  with check (id = (select public.fn_empresa_atual()));
+
+-- USUÁRIOS: a equipe da empresa se enxerga (transferências e presença)
+create policy usuarios_select on public.usuarios for select to authenticated
+  using (empresa_id = (select public.fn_empresa_atual()));
 create policy usuarios_update on public.usuarios for update to authenticated
-  using (supabase_auth_id = (select auth.uid()) or (select public.fn_is_admin()))
-  with check (supabase_auth_id = (select auth.uid()) or (select public.fn_is_admin()));
+  using (empresa_id = (select public.fn_empresa_atual())
+         and (supabase_auth_id = (select auth.uid()) or (select public.fn_is_admin())))
+  with check (empresa_id = (select public.fn_empresa_atual()));
 create policy usuarios_delete on public.usuarios for delete to authenticated
-  using ((select public.fn_is_admin()));
+  using (empresa_id = (select public.fn_empresa_atual())
+         and (select public.fn_is_admin())
+         and id <> (select public.fn_usuario_atual_id()));
 
--- DEPARTAMENTOS: leitura para todos; escrita só admin
-create policy departamentos_select on public.departamentos for select to authenticated using (true);
+-- DEPARTAMENTOS: leitura para a empresa; escrita só admin
+create policy departamentos_select on public.departamentos for select to authenticated
+  using (empresa_id = (select public.fn_empresa_atual()));
 create policy departamentos_insert on public.departamentos for insert to authenticated
-  with check ((select public.fn_is_admin()));
+  with check (empresa_id = (select public.fn_empresa_atual()) and (select public.fn_is_admin()));
 create policy departamentos_update on public.departamentos for update to authenticated
-  using ((select public.fn_is_admin())) with check ((select public.fn_is_admin()));
+  using (empresa_id = (select public.fn_empresa_atual()) and (select public.fn_is_admin()))
+  with check (empresa_id = (select public.fn_empresa_atual()));
 create policy departamentos_delete on public.departamentos for delete to authenticated
-  using ((select public.fn_is_admin()));
+  using (empresa_id = (select public.fn_empresa_atual()) and (select public.fn_is_admin()));
 
--- USUÁRIO × DEPARTAMENTO: leitura para todos; escrita por admin/supervisor
-create policy usuario_dep_select on public.usuario_departamentos for select to authenticated using (true);
+-- USUÁRIO × DEPARTAMENTO: leitura para a empresa; escrita por admin/supervisor
+create policy usuario_dep_select on public.usuario_departamentos for select to authenticated
+  using (empresa_id = (select public.fn_empresa_atual()));
 create policy usuario_dep_insert on public.usuario_departamentos for insert to authenticated
-  with check ((select public.fn_is_gestor()));
+  with check (empresa_id = (select public.fn_empresa_atual()) and (select public.fn_is_gestor()));
 create policy usuario_dep_delete on public.usuario_departamentos for delete to authenticated
-  using ((select public.fn_is_gestor()));
+  using (empresa_id = (select public.fn_empresa_atual()) and (select public.fn_is_gestor()));
 
--- CANAIS: leitura para todos (sem token, ver privilégios); escrita só admin
-create policy canais_select on public.canais for select to authenticated using (true);
+-- CANAIS: leitura para a empresa; escrita só admin
+create policy canais_select on public.canais for select to authenticated
+  using (empresa_id = (select public.fn_empresa_atual()));
 create policy canais_insert on public.canais for insert to authenticated
-  with check ((select public.fn_is_admin()));
+  with check (empresa_id = (select public.fn_empresa_atual()) and (select public.fn_is_admin()));
 create policy canais_update on public.canais for update to authenticated
-  using ((select public.fn_is_admin())) with check ((select public.fn_is_admin()));
+  using (empresa_id = (select public.fn_empresa_atual()) and (select public.fn_is_admin()))
+  with check (empresa_id = (select public.fn_empresa_atual()));
 create policy canais_delete on public.canais for delete to authenticated
-  using ((select public.fn_is_admin()));
+  using (empresa_id = (select public.fn_empresa_atual()) and (select public.fn_is_admin()));
 
--- CONTATOS: a agenda é compartilhada pela equipe; exclusão só por gestores
-create policy contatos_select on public.contatos for select to authenticated using (true);
-create policy contatos_insert on public.contatos for insert to authenticated with check (true);
-create policy contatos_update on public.contatos for update to authenticated using (true) with check (true);
+-- CANAIS_SEGREDOS: RLS ligada e nenhuma política → front-end não acessa nada
+
+-- CONTATOS: agenda compartilhada pela equipe da empresa; exclusão só por gestores
+create policy contatos_select on public.contatos for select to authenticated
+  using (empresa_id = (select public.fn_empresa_atual()));
+create policy contatos_insert on public.contatos for insert to authenticated
+  with check (empresa_id = (select public.fn_empresa_atual()));
+create policy contatos_update on public.contatos for update to authenticated
+  using (empresa_id = (select public.fn_empresa_atual()))
+  with check (empresa_id = (select public.fn_empresa_atual()));
 create policy contatos_delete on public.contatos for delete to authenticated
-  using ((select public.fn_is_gestor()));
+  using (empresa_id = (select public.fn_empresa_atual()) and (select public.fn_is_gestor()));
 
--- ATENDIMENTOS
+-- ATENDIMENTOS: leitura conforme a regra de visibilidade; alterações só via RPC
 create policy atendimentos_select on public.atendimentos for select to authenticated
   using (
-    (select public.fn_is_gestor())
-    or usuario_id = (select public.fn_usuario_atual_id())
-    or (status = 'pendente'
-        and (departamento_id is null
-             or departamento_id in (select public.fn_meus_departamentos())))
+    empresa_id = (select public.fn_empresa_atual())
+    and (
+      (select public.fn_is_gestor())
+      or usuario_id = (select public.fn_usuario_atual_id())
+      or (status = 'pendente'
+          and (departamento_id is null
+               or departamento_id in (select public.fn_meus_departamentos())))
+    )
   );
-
-create policy atendimentos_insert on public.atendimentos for insert to authenticated
-  with check (
-    (select public.fn_is_gestor())
-    or usuario_id is null
-    or usuario_id = (select public.fn_usuario_atual_id())
-  );
-
--- Quem enxerga pode agir (assumir da fila, transferir, encerrar).
--- WITH CHECK (true) permite transferir o ticket para outra pessoa/departamento.
-create policy atendimentos_update on public.atendimentos for update to authenticated
-  using (
-    (select public.fn_is_gestor())
-    or usuario_id = (select public.fn_usuario_atual_id())
-    or (status = 'pendente'
-        and (departamento_id is null
-             or departamento_id in (select public.fn_meus_departamentos())))
-  )
-  with check (true);
-
 create policy atendimentos_delete on public.atendimentos for delete to authenticated
-  using ((select public.fn_is_admin()));
+  using (empresa_id = (select public.fn_empresa_atual()) and (select public.fn_is_admin()));
 
 -- MENSAGENS: herdam a visibilidade do atendimento
 create policy mensagens_select on public.mensagens for select to authenticated
-  using (public.fn_pode_ver_atendimento(atendimento_id));
-
--- O front-end nunca insere mensagens "de cliente" (só o webhook, via service_role)
+  using (empresa_id = (select public.fn_empresa_atual())
+         and public.fn_pode_ver_atendimento(atendimento_id));
+-- Só responde quem é responsável pelo ticket ativo (ou gestor)
 create policy mensagens_insert on public.mensagens for insert to authenticated
-  with check (
-    remetente_tipo in ('atendente', 'sistema')
-    and public.fn_pode_ver_atendimento(atendimento_id)
-  );
+  with check (remetente_tipo = 'atendente' and public.fn_pode_responder(atendimento_id));
 
-create policy mensagens_update on public.mensagens for update to authenticated
-  using (public.fn_pode_ver_atendimento(atendimento_id))
-  with check (public.fn_pode_ver_atendimento(atendimento_id));
+-- CONVITES: só admin da empresa vê e revoga
+create policy convites_select on public.convites for select to authenticated
+  using (empresa_id = (select public.fn_empresa_atual()) and (select public.fn_is_admin()));
+create policy convites_delete on public.convites for delete to authenticated
+  using (empresa_id = (select public.fn_empresa_atual()) and (select public.fn_is_admin()));
 
 -- -----------------------------------------------------------------------------
--- 7. REALTIME — publica as tabelas no canal de WebSockets do Supabase
+-- 8. REALTIME — publica as tabelas no canal de WebSockets do Supabase
 --    (o Realtime respeita as políticas RLS acima)
 -- -----------------------------------------------------------------------------
 do $$ begin
@@ -445,6 +939,6 @@ exception when duplicate_object then null; when undefined_object then null; end 
 
 -- =============================================================================
 -- Fim do schema. Próximos passos:
---   1) Crie sua conta pela tela de login (o 1º usuário vira admin);
---   2) Rode sql/seed.sql para popular dados de teste.
+--   1) Crie sua conta pela tela de login (ela cria a sua empresa e você vira admin);
+--   2) Rode sql/seed.sql para popular dados de teste na sua empresa.
 -- =============================================================================

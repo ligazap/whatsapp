@@ -108,12 +108,20 @@ function segredoIgual(recebido, esperado) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-/** Valida o cabeçalho X-Hub-Signature-256 com o App Secret da Meta. */
+/**
+ * Valida o cabeçalho X-Hub-Signature-256 com o App Secret da Meta.
+ * Sem META_APP_SECRET, RECUSA tudo — a menos que META_PERMITIR_SEM_ASSINATURA=1
+ * (somente para testes locais; nunca em produção).
+ */
 function assinaturaMetaValida(rawBody, assinatura) {
   const segredo = process.env.META_APP_SECRET;
   if (!segredo) {
-    console.warn('[meta] META_APP_SECRET não definido: assinatura NÃO verificada (apenas para testes).');
-    return true;
+    if (process.env.META_PERMITIR_SEM_ASSINATURA === '1') {
+      console.warn('[meta] META_APP_SECRET ausente: assinatura NÃO verificada (modo de teste).');
+      return true;
+    }
+    console.error('[meta] META_APP_SECRET não definido: evento recusado.');
+    return false;
   }
   const esperada = 'sha256=' + crypto.createHmac('sha256', segredo).update(rawBody, 'utf8').digest('hex');
   return segredoIgual(assinatura, esperada);
@@ -149,7 +157,7 @@ async function processarEventoMeta(corpo) {
 async function buscarCanal(phoneNumberId) {
   if (!phoneNumberId) return null;
   const { data, error } = await db()
-    .from('canais').select('id, nome, status')
+    .from('canais').select('id, empresa_id, nome, status')
     .eq('phone_number_id_meta', phoneNumberId)
     .maybeSingle();
   if (error) throw error;
@@ -160,9 +168,10 @@ async function registrarMensagemEntrada(canal, msg, nomePerfil) {
   if (msg.type === 'reaction' && !msg.reaction?.emoji) return; // reação removida
 
   const { ddi, numero } = separarTelefone(msg.from);
-  const contato = await obterOuCriarContato(ddi, numero, nomePerfil);
-  const atendimentoId = await obterOuCriarAtendimento(contato.id, canal.id);
+  const contato = await obterOuCriarContato(canal.empresa_id, ddi, numero, nomePerfil);
+  const atendimentoId = await obterOuCriarAtendimento(canal.empresa_id, contato.id, canal.id);
 
+  // empresa_id da mensagem é preenchido pelo trigger a partir do atendimento
   const { error } = await db().from('mensagens').insert({
     atendimento_id: atendimentoId,
     remetente_tipo: 'cliente',
@@ -178,7 +187,15 @@ async function registrarMensagemEntrada(canal, msg, nomePerfil) {
 }
 
 // DDIs mais comuns, do mais longo para o mais curto (para casar o prefixo certo)
-const DDIS_CONHECIDOS = ['351', '598', '595', '244', '258', '55', '54', '56', '57', '51', '52', '34', '44', '49', '33', '39', '1'];
+const DDIS_CONHECIDOS = [
+  '351', '352', '353', '354', '355', '356', '357', '358', '359', '370', '371', '372', '373', '380', '385', '386',
+  '420', '421', '502', '503', '504', '505', '506', '507', '591', '593', '595', '598', '238', '239', '244', '245',
+  '258', '971', '972', '974', '966', '852', '886', '880',
+  '55', '54', '56', '57', '58', '51', '52', '53', '30', '31', '32', '33', '34', '36', '39', '40', '41', '43',
+  '44', '45', '46', '47', '48', '49', '60', '61', '62', '63', '64', '65', '66', '81', '82', '84', '86', '90',
+  '91', '92', '27', '20',
+  '1', '7',
+];
 
 /**
  * Separa o wa_id ("5585988887777") em DDI + número nacional.
@@ -195,7 +212,7 @@ export function separarTelefone(waId) {
   return { ddi, numero };
 }
 
-async function obterOuCriarContato(ddi, numero, nomePerfil) {
+async function obterOuCriarContato(empresaId, ddi, numero, nomePerfil) {
   // Variantes do número BR (com e sem nono dígito) para achar cadastros antigos
   const variantes = [numero];
   if (ddi === '55' && numero.length === 11 && numero[2] === '9') variantes.push(numero.slice(0, 2) + numero.slice(3));
@@ -203,7 +220,7 @@ async function obterOuCriarContato(ddi, numero, nomePerfil) {
   const buscar = async () => {
     const { data, error } = await db()
       .from('contatos').select('id, nome, numero_telefone')
-      .eq('ddi', ddi).in('numero_telefone', variantes)
+      .eq('empresa_id', empresaId).eq('ddi', ddi).in('numero_telefone', variantes)
       .limit(1).maybeSingle();
     if (error) throw error;
     return data;
@@ -222,7 +239,7 @@ async function obterOuCriarContato(ddi, numero, nomePerfil) {
 
   const { data, error } = await db()
     .from('contatos')
-    .insert({ nome: nomePerfil || `+${ddi} ${numero}`, ddi, numero_telefone: numero })
+    .insert({ empresa_id: empresaId, nome: nomePerfil || `+${ddi} ${numero}`, ddi, numero_telefone: numero })
     .select('id, nome')
     .single();
   if (error?.code === '23505') return buscar(); // corrida entre duas mensagens simultâneas
@@ -230,7 +247,7 @@ async function obterOuCriarContato(ddi, numero, nomePerfil) {
   return data;
 }
 
-async function obterOuCriarAtendimento(contatoId, canalId) {
+async function obterOuCriarAtendimento(empresaId, contatoId, canalId) {
   const buscarAberto = async () => {
     const { data, error } = await db()
       .from('atendimentos').select('id')
@@ -247,7 +264,7 @@ async function obterOuCriarAtendimento(contatoId, canalId) {
   // Novo ticket entra na fila geral (sem departamento) como "pendente"
   const { data, error } = await db()
     .from('atendimentos')
-    .insert({ contato_id: contatoId, canal_id: canalId, status: 'pendente' })
+    .insert({ empresa_id: empresaId, contato_id: contatoId, canal_id: canalId, status: 'pendente' })
     .select('id')
     .single();
   if (error?.code === '23505') return (await buscarAberto()).id; // índice único: já foi criado
@@ -289,10 +306,10 @@ async function atualizarStatusEnvio(st) {
 
   // Nunca "regride" o status (a Meta pode entregar eventos fora de ordem)
   const anteriores = {
-    enviada: ['pendente'],
-    entregue: ['pendente', 'enviada'],
-    lida: ['pendente', 'enviada', 'entregue'],
-    erro: ['pendente', 'enviada'],
+    enviada: ['pendente', 'enviando'],
+    entregue: ['pendente', 'enviando', 'enviada'],
+    lida: ['pendente', 'enviando', 'enviada', 'entregue'],
+    erro: ['pendente', 'enviando', 'enviada'],
   }[novo];
 
   const atualizacao = { status_leitura: novo };
@@ -312,52 +329,80 @@ async function atualizarStatusEnvio(st) {
 // Saída: Supabase → Meta
 // ===========================================================================
 async function enviarMensagemSaida(registro) {
-  if (!registro || registro.remetente_tipo !== 'atendente') return { ok: true, ignorado: 'não é mensagem de atendente' };
-  if (registro.status_leitura !== 'pendente' || registro.wa_message_id) return { ok: true, ignorado: 'já processada' };
+  if (!registro?.id || registro.remetente_tipo !== 'atendente') {
+    return { ok: true, ignorado: 'não é mensagem de atendente' };
+  }
 
-  const { data: at, error } = await db()
-    .from('atendimentos')
-    .select('id, contato:contatos(ddi, numero_telefone), canal:canais(phone_number_id_meta, token_meta, status)')
-    .eq('id', registro.atendimento_id)
-    .single();
-  if (error) throw error;
+  // Reserva atômica: só quem trocar "pendente" → "enviando" envia.
+  // Reentregas do Database Webhook (ou duas instâncias do backend) não duplicam o envio,
+  // e o conteúdo enviado é o do banco, não o do payload.
+  const { data: msg, error: erroReserva } = await db()
+    .from('mensagens')
+    .update({ status_leitura: 'enviando' })
+    .eq('id', registro.id)
+    .eq('status_leitura', 'pendente')
+    .eq('remetente_tipo', 'atendente')
+    .is('wa_message_id', null)
+    .select('id, atendimento_id, conteudo')
+    .maybeSingle();
+  if (erroReserva) throw erroReserva;
+  if (!msg) return { ok: true, ignorado: 'já processada' };
 
   const falhar = async (detalhe) => {
-    await db().from('mensagens').update({ status_leitura: 'erro', erro_detalhe: detalhe }).eq('id', registro.id);
+    await db().from('mensagens').update({ status_leitura: 'erro', erro_detalhe: detalhe }).eq('id', msg.id);
     return { ok: false, erro: detalhe };
   };
 
-  if (!at.canal?.phone_number_id_meta || !at.canal?.token_meta) return falhar('Canal sem phone_number_id ou token configurado.');
-  if (at.canal.status === 'inativo') return falhar('Canal inativo.');
+  try {
+    const { data: at, error } = await db()
+      .from('atendimentos')
+      .select('id, canal_id, contato:contatos(ddi, numero_telefone), canal:canais(phone_number_id_meta, status)')
+      .eq('id', msg.atendimento_id)
+      .single();
+    if (error) throw error;
 
-  const resposta = await fetch(
-    `https://graph.facebook.com/${GRAPH_API_VERSION}/${at.canal.phone_number_id_meta}/messages`,
-    {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${at.canal.token_meta}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        messaging_product: 'whatsapp',
-        recipient_type: 'individual',
-        to: `${at.contato.ddi}${at.contato.numero_telefone}`,
-        type: 'text',
-        text: { preview_url: true, body: registro.conteudo },
-      }),
-    },
-  );
+    const { data: segredo, error: erroSegredo } = await db()
+      .from('canais_segredos').select('token_meta').eq('canal_id', at.canal_id).maybeSingle();
+    if (erroSegredo) throw erroSegredo;
 
-  const json = await resposta.json().catch(() => ({}));
-  if (!resposta.ok) {
-    const e = json.error ?? {};
-    // 131047 = fora da janela de 24h → é preciso usar template aprovado
-    const dica = e.code === 131047 ? ' — fora da janela de 24h, use um template aprovado.' : '';
-    return falhar(`${e.code ?? resposta.status} – ${e.message ?? 'Erro na Cloud API'}${dica}`);
+    if (!at.canal?.phone_number_id_meta || !segredo?.token_meta) return falhar('Canal sem phone_number_id ou token configurado.');
+    if (at.canal.status === 'inativo') return falhar('Canal inativo.');
+
+    const resposta = await fetch(
+      `https://graph.facebook.com/${GRAPH_API_VERSION}/${encodeURIComponent(at.canal.phone_number_id_meta)}/messages`,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${segredo.token_meta}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          messaging_product: 'whatsapp',
+          recipient_type: 'individual',
+          to: `${at.contato.ddi}${at.contato.numero_telefone}`,
+          type: 'text',
+          text: { preview_url: true, body: msg.conteudo },
+        }),
+        signal: AbortSignal.timeout(15000),
+      },
+    );
+
+    const json = await resposta.json().catch(() => ({}));
+    if (!resposta.ok) {
+      const e = json.error ?? {};
+      // 131047 = fora da janela de 24h → é preciso usar template aprovado
+      const dica = e.code === 131047 ? ' — fora da janela de 24h, use um template aprovado.' : '';
+      return falhar(`${e.code ?? resposta.status} – ${e.message ?? 'Erro na Cloud API'}${dica}`);
+    }
+
+    const waId = json.messages?.[0]?.id;
+    const { error: erroFinal } = await db().from('mensagens')
+      .update({ status_leitura: 'enviada', wa_message_id: waId, erro_detalhe: null })
+      .eq('id', msg.id)
+      .eq('status_leitura', 'enviando'); // não sobrescreve "entregue"/"lida" que já tenham chegado
+    if (erroFinal) throw erroFinal;
+    return { ok: true, wa_message_id: waId };
+  } catch (e) {
+    console.error('[saida] falha ao enviar:', e);
+    return falhar(`Falha ao contatar a Meta: ${e.message ?? e}`);
   }
-
-  const waId = json.messages?.[0]?.id;
-  await db().from('mensagens')
-    .update({ status_leitura: 'enviada', wa_message_id: waId, erro_detalhe: null })
-    .eq('id', registro.id);
-  return { ok: true, wa_message_id: waId };
 }
 
 // ===========================================================================

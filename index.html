@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#111b21" />
-  <title>Entrar · MultiAtende</title>
+  <title>Entrar · Ligazap</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💬</text></svg>" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -20,7 +20,7 @@
     <section class="login-marca hidden lg:flex flex-col justify-between p-12 relative overflow-hidden">
       <div class="flex items-center gap-3 relative z-10">
         <div class="logo-marca">💬</div>
-        <span class="text-lg font-semibold" data-nome-produto>MultiAtende</span>
+        <span class="text-lg font-semibold" data-nome-produto>Ligazap</span>
       </div>
 
       <div class="relative z-10 max-w-lg">
@@ -36,7 +36,7 @@
         </div>
       </div>
 
-      <p class="text-xs text-suave relative z-10">© <span id="ano"></span> <span data-nome-produto>MultiAtende</span>. Integração oficial com a WhatsApp Business Cloud API.</p>
+      <p class="text-xs text-suave relative z-10">© <span id="ano"></span> <span data-nome-produto>Ligazap</span>. Integração oficial com a WhatsApp Business Cloud API.</p>
     </section>
 
     <!-- Formulários -->
@@ -44,7 +44,7 @@
       <div class="w-full max-w-sm">
         <div class="flex items-center gap-3 mb-8 lg:hidden">
           <div class="logo-marca">💬</div>
-          <span class="text-lg font-semibold" data-nome-produto>MultiAtende</span>
+          <span class="text-lg font-semibold" data-nome-produto>Ligazap</span>
         </div>
 
         <div id="aviso-config" class="erro mb-6 hidden">
@@ -77,7 +77,11 @@
         <form id="form-cadastro" class="space-y-4 hidden" data-tela="cadastro">
           <div class="mb-6">
             <h2 class="text-2xl font-semibold">Criar conta</h2>
-            <p class="text-sm text-suave mt-1">A primeira conta criada se torna administradora.</p>
+            <p id="cad-subtitulo" class="text-sm text-suave mt-1">Cadastre sua empresa. Você será o administrador e poderá convidar sua equipe.</p>
+          </div>
+          <div id="cad-bloco-empresa">
+            <label class="rotulo" for="cad-empresa">Nome da empresa</label>
+            <input id="cad-empresa" class="campo" autocomplete="organization" maxlength="120" placeholder="Sua empresa" />
           </div>
           <div>
             <label class="rotulo" for="cad-nome">Nome completo</label>
@@ -178,10 +182,23 @@
       location.replace('dashboard.html');
     });
 
+    // Link de convite: index.html?convite=TOKEN&email=pessoa@empresa.com
+    const parametros = new URLSearchParams(location.search);
+    const convite = parametros.get('convite') ?? '';
+    if (convite) {
+      document.getElementById('cad-bloco-empresa').classList.add('hidden');
+      document.getElementById('cad-subtitulo').textContent =
+        'Você foi convidado para uma equipe. Use o mesmo e-mail que recebeu o convite.';
+      const emailConvite = parametros.get('email');
+      if (emailConvite) document.getElementById('cad-email').value = emailConvite;
+    }
+
     aoEnviar(document.getElementById('form-cadastro'), async () => {
       const senha = document.getElementById('cad-senha').value;
       if (senha.length < 8) throw new Error('A senha deve ter pelo menos 8 caracteres.');
-      const dados = await cadastrar(valor('cad-nome'), valor('cad-email'), senha);
+      const empresa = valor('cad-empresa');
+      if (!convite && !empresa) throw new Error('Informe o nome da sua empresa.');
+      const dados = await cadastrar(valor('cad-nome'), valor('cad-email'), senha, { empresa, convite });
       if (dados.session) return location.replace('dashboard.html');
       toast('Conta criada! Confirme pelo link enviado ao seu e-mail.', 'sucesso', 7000);
       irPara('login');
@@ -207,6 +224,8 @@
       document.getElementById('aviso-config').classList.remove('hidden');
     } else if (emRecuperacao) {
       irPara('nova-senha');
+    } else if (convite) {
+      irPara('cadastro');
     } else {
       redirecionarSeLogado();
     }

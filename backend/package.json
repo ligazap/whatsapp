@@ -1,8 +1,8 @@
 {
-  "name": "multiatende-webhook",
+  "name": "ligazap-webhook",
   "version": "1.0.0",
   "private": true,
-  "description": "Webhook WhatsApp Business Cloud API ↔ Supabase para o MultiAtende",
+  "description": "Webhook WhatsApp Business Cloud API ↔ Supabase para o Ligazap",
   "type": "module",
   "main": "server.js",
   "engines": {

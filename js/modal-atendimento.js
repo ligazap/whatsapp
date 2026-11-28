@@ -3,9 +3,10 @@
  * Modal "Criar atendimento": DDI + número do contato, Canal, Departamento e
  * Mensagem inicial. Cria (ou reaproveita) o contato, abre o ticket atribuído
  * ao atendente logado e grava a mensagem inicial — que o backend envia à Meta.
+ * A regra de negócio roda no banco (RPC criar_atendimento, ver sql/schema.sql).
  */
 import { supabase } from './supabase-client.js';
-import { toast, abrirModal, fecharModal, escaparHtml, debounce, formatarTelefone } from './utils.js';
+import { toast, abrirModal, fecharModal, escaparHtml, debounce } from './utils.js';
 
 /** DDIs disponíveis. min/max = quantidade de dígitos do número nacional. */
 export const DDIS = [
@@ -36,7 +37,6 @@ let ctx = null;
  * @param {object} opcoes
  * @param {() => Array} opcoes.obterCanais
  * @param {() => Array} opcoes.obterDepartamentos
- * @param {() => object} opcoes.obterPerfil
  * @param {(id: string) => Promise<void>} opcoes.onCriado
  */
 export function inicializarModalAtendimento(opcoes) {
@@ -188,7 +188,7 @@ async function enviarFormulario(ev) {
   botao.innerHTML = '<span class="spinner spinner-sm"></span> Criando…';
 
   try {
-    const r = await criarAtendimento(dados, ctx.obterPerfil());
+    const r = await criarAtendimento(dados);
     fecharModal($('modal-atendimento'));
     toast(
       r.existente
@@ -208,105 +208,17 @@ async function enviarFormulario(ev) {
 
 // ---------------------------------------------------------------------------
 // Regra de negócio (exportada para reuso, ex.: botão "iniciar conversa" na agenda)
+// Tudo acontece numa única transação no banco (RPC criar_atendimento):
+// contato, ticket, mensagem de sistema e mensagem inicial.
 // ---------------------------------------------------------------------------
-export async function criarAtendimento({ ddi, numero, canalId, departamentoId, mensagem }, perfil) {
-  // 1) Contato: reaproveita se existir, senão cria
-  const contato = await obterOuCriarContato(ddi, numero);
-
-  // 2) Já existe atendimento aberto para este contato neste canal?
-  const { data: aberto, error: erroAberto } = await supabase
-    .from('atendimentos')
-    .select('id, codigo_ticket, status, usuario_id')
-    .eq('contato_id', contato.id)
-    .eq('canal_id', canalId)
-    .in('status', ['pendente', 'ativo'])
-    .maybeSingle();
-  if (erroAberto) throw erroAberto;
-
-  let atendimento;
-  let existente = false;
-
-  if (aberto) {
-    existente = true;
-    if (aberto.status === 'pendente') {
-      // Estava na fila: o atendente assume
-      const { error } = await supabase
-        .from('atendimentos')
-        .update({ usuario_id: perfil.id, status: 'ativo', departamento_id: departamentoId })
-        .eq('id', aberto.id);
-      if (error) throw error;
-      await registrarSistema(aberto.id, `${perfil.nome} assumiu o atendimento`);
-    } else if (aberto.usuario_id !== perfil.id) {
-      throw new Error(`Este contato já está em atendimento (${aberto.codigo_ticket}) com outro atendente neste canal.`);
-    }
-    atendimento = aberto;
-  } else {
-    const { data, error } = await supabase
-      .from('atendimentos')
-      .insert({
-        contato_id: contato.id,
-        canal_id: canalId,
-        departamento_id: departamentoId,
-        usuario_id: perfil.id,
-        status: 'ativo',
-      })
-      .select('id, codigo_ticket')
-      .single();
-    if (error) {
-      if (error.code === '23505') {
-        throw new Error('Já existe um atendimento aberto para este contato neste canal, com outro atendente.');
-      }
-      throw error;
-    }
-    atendimento = data;
-    await registrarSistema(atendimento.id, `Atendimento iniciado por ${perfil.nome}`);
-  }
-
-  // 3) Mensagem inicial (status "pendente" → o backend envia pela Cloud API)
-  const { error: erroMsg } = await supabase.from('mensagens').insert({
-    atendimento_id: atendimento.id,
-    remetente_tipo: 'atendente',
-    remetente_nome: perfil.nome,
-    remetente_usuario_id: perfil.id,
-    conteudo: mensagem,
-    status_leitura: 'pendente',
+export async function criarAtendimento({ ddi, numero, canalId, departamentoId, mensagem }) {
+  const { data, error } = await supabase.rpc('criar_atendimento', {
+    p_ddi: ddi,
+    p_numero: numero,
+    p_canal_id: canalId,
+    p_departamento_id: departamentoId || null,
+    p_mensagem: mensagem,
   });
-  if (erroMsg) throw erroMsg;
-
-  return { id: atendimento.id, codigo: atendimento.codigo_ticket, existente };
-}
-
-async function obterOuCriarContato(ddi, numero) {
-  const buscar = () => supabase
-    .from('contatos').select('id, nome')
-    .eq('ddi', ddi).eq('numero_telefone', numero)
-    .maybeSingle();
-
-  const { data: existente, error } = await buscar();
   if (error) throw error;
-  if (existente) return existente;
-
-  const { data, error: erroInsert } = await supabase
-    .from('contatos')
-    .insert({ nome: formatarTelefone(ddi, numero), ddi, numero_telefone: numero })
-    .select('id, nome')
-    .single();
-
-  if (erroInsert?.code === '23505') {
-    const { data: criadoPorOutro } = await buscar(); // corrida com outro atendente
-    return criadoPorOutro;
-  }
-  if (erroInsert) throw erroInsert;
-  return data;
-}
-
-async function registrarSistema(atendimentoId, texto) {
-  const { error } = await supabase.from('mensagens').insert({
-    atendimento_id: atendimentoId,
-    remetente_tipo: 'sistema',
-    remetente_nome: 'Sistema',
-    conteudo: texto,
-    status_leitura: 'lida',
-  });
-  if (error) console.warn('Falha ao registrar mensagem de sistema:', error);
+  return data; // { id, codigo, existente }
 }

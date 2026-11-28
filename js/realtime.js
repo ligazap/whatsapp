@@ -7,6 +7,7 @@
 import { supabase } from './supabase-client.js';
 
 let canal = null;
+let pararEscutaToken = null;
 
 /**
  * @param {object} handlers
@@ -35,9 +36,13 @@ export function iniciarRealtime({ onAtendimento, onMensagem, onUsuario, onStatus
     });
 
   // Mantém o token do WebSocket atualizado após o refresh automático da sessão
-  supabase.auth.onAuthStateChange((evento, sessao) => {
-    if (evento === 'TOKEN_REFRESHED' && sessao) supabase.realtime.setAuth(sessao.access_token);
-  });
+  // (registrado uma única vez, mesmo que iniciarRealtime seja chamado de novo)
+  if (!pararEscutaToken) {
+    const { data } = supabase.auth.onAuthStateChange((evento, sessao) => {
+      if (evento === 'TOKEN_REFRESHED' && sessao) supabase.realtime.setAuth(sessao.access_token);
+    });
+    pararEscutaToken = () => data.subscription.unsubscribe();
+  }
 
   return pararRealtime;
 }

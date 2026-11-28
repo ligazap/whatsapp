@@ -5,7 +5,7 @@
  * reabrir), painel de detalhes do contato e integração com o Realtime.
  */
 import { supabase, NOME_PRODUTO } from './supabase-client.js';
-import { exigirSessao, obterPerfil, logout, definirStatusOnline, aoMudarAutenticacao } from './auth.js';
+import { exigirSessao, obterPerfil, logout, definirStatusOnline, aoMudarAutenticacao, urlBase } from './auth.js';
 import { iniciarRealtime } from './realtime.js';
 import { inicializarModalAtendimento, abrirModalAtendimento } from './modal-atendimento.js';
 import {
@@ -90,7 +90,6 @@ async function iniciar() {
   inicializarModalAtendimento({
     obterCanais: () => estado.canais,
     obterDepartamentos: () => estado.departamentos,
-    obterPerfil: () => estado.perfil,
     onCriado: async (id) => {
       await recarregarAtendimento(id);
       trocarAba('meus');
@@ -129,7 +128,8 @@ function renderizarPerfil() {
   av.textContent = iniciais(p.nome);
   av.style.background = corAvatar(p.nome);
   $('btn-status').title = `${p.nome} — clique para alterar seu status`;
-  $('perfil-resumo').textContent = `${p.nome} · ${ROTULO_FUNCAO[p.funcao] ?? p.funcao}`;
+  $('perfil-resumo').textContent =
+    `${p.nome} · ${ROTULO_FUNCAO[p.funcao] ?? p.funcao}${p.empresa?.nome ? ` · ${p.empresa.nome}` : ''}`;
   mostrar('aba-todos', ehGestor());
   atualizarStatusUI(p.status_online);
 }
@@ -437,7 +437,8 @@ function htmlMensagem(m) {
 
 function htmlStatusEnvio(m) {
   const mapa = {
-    pendente: ['🕓', 'Enviando…', 'opacity-70'],
+    pendente: ['🕓', 'Aguardando envio…', 'opacity-70'],
+    enviando: ['🕓', 'Enviando…', 'opacity-70'],
     enviada: ['✓', 'Enviada', ''],
     entregue: ['✓✓', 'Entregue', ''],
     lida: ['✓✓', 'Lida', 'text-sky-400'],
@@ -506,33 +507,25 @@ async function comTrava(fn) {
   finally { estado.acaoEmAndamento = false; }
 }
 
-async function registrarSistema(atendimentoId, texto) {
-  const { error } = await supabase.from('mensagens').insert({
-    atendimento_id: atendimentoId,
-    remetente_tipo: 'sistema',
-    remetente_nome: 'Sistema',
-    conteudo: texto,
-    status_leitura: 'lida',
-  });
-  if (error) console.warn('Mensagem de sistema não registrada:', error.message);
+/**
+ * Ações do ticket rodam no banco (RPCs em sql/schema.sql): validam permissão,
+ * gravam a mensagem de sistema e alteram o ticket numa única transação.
+ */
+async function rpc(nome, parametros) {
+  const { error } = await supabase.rpc(nome, parametros);
+  if (error) throw error;
 }
 
 const acaoAssumir = () => comTrava(async () => {
   const a = atual();
   if (!a) return;
-  const { data, error } = await supabase
-    .from('atendimentos')
-    .update({ usuario_id: estado.perfil.id, status: 'ativo' })
-    .eq('id', a.id)
-    .eq('status', 'pendente') // evita que dois atendentes assumam ao mesmo tempo
-    .select('id');
-  if (error) throw error;
-  if (!data.length) {
-    toast('Outro atendente assumiu este atendimento antes de você.', 'aviso');
+  try {
+    await rpc('assumir_atendimento', { p_atendimento_id: a.id });
+  } catch (e) {
+    toast(e.message, 'aviso');
     await recarregarAtendimento(a.id);
     return;
   }
-  await registrarSistema(a.id, `${estado.perfil.nome} assumiu o atendimento`);
   await recarregarAtendimento(a.id);
   trocarAba('meus');
   $('input-mensagem').focus();
@@ -541,10 +534,7 @@ const acaoAssumir = () => comTrava(async () => {
 const acaoEncerrar = () => comTrava(async () => {
   const a = atual();
   if (!a || !confirm(`Encerrar o atendimento ${a.codigo_ticket} de ${a.contato?.nome}?`)) return;
-  // A mensagem de sistema vem ANTES: depois de encerrado, o atendente pode perder o acesso de escrita
-  await registrarSistema(a.id, `Atendimento encerrado por ${estado.perfil.nome}`);
-  const { error } = await supabase.from('atendimentos').update({ status: 'encerrado' }).eq('id', a.id);
-  if (error) throw error;
+  await rpc('encerrar_atendimento', { p_atendimento_id: a.id });
   toast(`Atendimento ${a.codigo_ticket} encerrado.`, 'sucesso');
   await recarregarAtendimento(a.id);
 });
@@ -552,15 +542,7 @@ const acaoEncerrar = () => comTrava(async () => {
 const acaoReabrir = () => comTrava(async () => {
   const a = atual();
   if (!a) return;
-  const { error } = await supabase
-    .from('atendimentos')
-    .update({ status: 'ativo', usuario_id: estado.perfil.id })
-    .eq('id', a.id);
-  if (error) {
-    if (error.code === '23505') throw new Error('Já existe outro atendimento aberto para este contato neste canal.');
-    throw error;
-  }
-  await registrarSistema(a.id, `Atendimento reaberto por ${estado.perfil.nome}`);
+  await rpc('reabrir_atendimento', { p_atendimento_id: a.id });
   await recarregarAtendimento(a.id);
   trocarAba('meus');
 });
@@ -594,13 +576,9 @@ const confirmarTransferencia = (ev) => { ev.preventDefault(); return comTrava(as
   const botao = $('btn-confirmar-transferencia');
   botao.disabled = true;
   try {
-    // Mensagem de sistema primeiro: após transferir, o atendente pode deixar de ver o ticket
-    await registrarSistema(a.id, `${estado.perfil.nome} transferiu para ${destino}`);
-    const { error } = await supabase
-      .from('atendimentos')
-      .update({ departamento_id: depId, usuario_id: usuarioId, status: usuarioId ? 'ativo' : 'pendente' })
-      .eq('id', a.id);
-    if (error) throw error;
+    await rpc('transferir_atendimento', {
+      p_atendimento_id: a.id, p_departamento_id: depId, p_usuario_id: usuarioId,
+    });
     fecharModal($('modal-transferir'));
     toast(`Transferido para ${destino}.`, 'sucesso');
     await recarregarAtendimento(a.id);
@@ -621,14 +599,9 @@ async function enviarMensagem(ev) {
 
   const { data, error } = await supabase
     .from('mensagens')
-    .insert({
-      atendimento_id: a.id,
-      remetente_tipo: 'atendente',
-      remetente_nome: estado.perfil.nome,
-      remetente_usuario_id: estado.perfil.id,
-      conteudo: texto,
-      status_leitura: 'pendente', // o backend envia à Meta e atualiza o status
-    })
+    // Remetente, status "pendente" e horário são definidos pelo banco (trigger);
+    // o backend envia à Meta e atualiza o status.
+    .insert({ atendimento_id: a.id, conteudo: texto })
     .select()
     .single();
 
@@ -641,16 +614,14 @@ async function enviarMensagem(ev) {
   upsertMensagem(data, true);
 }
 
+/** Só o responsável zera o contador: espiar a fila não esconde mensagens novas da equipe. */
 async function marcarComoLido(a) {
   if (!a || !a.nao_lidas || document.hidden) return;
+  if (a.status !== 'ativo' || a.usuario_id !== estado.perfil.id) return;
   a.nao_lidas = 0;
   renderizarLista();
-  const [r1, r2] = await Promise.all([
-    supabase.from('atendimentos').update({ nao_lidas: 0 }).eq('id', a.id),
-    supabase.from('mensagens').update({ status_leitura: 'lida' })
-      .eq('atendimento_id', a.id).eq('remetente_tipo', 'cliente').neq('status_leitura', 'lida'),
-  ]);
-  if (r1.error || r2.error) console.warn('Falha ao marcar como lido', r1.error ?? r2.error);
+  const { error } = await supabase.rpc('marcar_como_lido', { p_atendimento_id: a.id });
+  if (error) console.warn('Falha ao marcar como lido', error);
 }
 
 // ---------------------------------------------------------------------------
@@ -714,6 +685,48 @@ async function salvarContato(ev) {
   renderizarCabecalho();
   renderizarDetalhesContato();
   toast('Contato atualizado.', 'sucesso');
+}
+
+// ---------------------------------------------------------------------------
+// Convites (admin): gera um link de cadastro que entra direto na empresa
+// ---------------------------------------------------------------------------
+function abrirConvite() {
+  $('form-convite').reset();
+  $('convite-resultado').classList.add('hidden');
+  $('erro-convite').classList.add('hidden');
+  abrirModal($('modal-convite'));
+  setTimeout(() => $('convite-email').focus(), 60);
+}
+
+async function enviarConvite(ev) {
+  ev.preventDefault();
+  const email = $('convite-email').value.trim().toLowerCase();
+  const funcao = $('convite-funcao').value;
+  const erro = $('erro-convite');
+  erro.classList.add('hidden');
+  const botao = $('btn-gerar-convite');
+  botao.disabled = true;
+  const { data: token, error } = await supabase.rpc('criar_convite', { p_email: email, p_funcao: funcao });
+  botao.disabled = false;
+  if (error) {
+    erro.textContent = error.message;
+    erro.classList.remove('hidden');
+    return;
+  }
+  const params = new URLSearchParams({ convite: token, email });
+  $('convite-link').value = `${urlBase()}index.html?${params}`;
+  $('convite-resultado').classList.remove('hidden');
+  $('convite-link').select();
+}
+
+async function copiarConvite() {
+  try {
+    await navigator.clipboard.writeText($('convite-link').value);
+    toast('Link copiado. Envie para a pessoa convidada.', 'sucesso');
+  } catch {
+    $('convite-link').select();
+    toast('Selecione o link e copie com Ctrl+C.', 'info');
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -835,8 +848,12 @@ function vincularEventos() {
   $('btn-sair-mobile').addEventListener('click', logout);
 
   document.querySelectorAll('.rail-btn[data-view]').forEach((b) => b.addEventListener('click', () => {
-    if (b.dataset.view !== 'atendimentos') toast(`O módulo "${b.title}" chega na próxima etapa do projeto.`, 'info');
+    if (b.dataset.view === 'atendimentos') return;
+    if (b.dataset.view === 'configuracoes' && estado.perfil.funcao === 'admin') return abrirConvite();
+    toast(`O módulo "${b.title}" chega na próxima etapa do projeto.`, 'info');
   }));
+  $('form-convite').addEventListener('submit', enviarConvite);
+  $('btn-copiar-convite').addEventListener('click', copiarConvite);
 
   document.addEventListener('visibilitychange', () => { if (!document.hidden) marcarComoLido(atual()); });
   window.addEventListener('pagehide', () => { definirStatusOnline(false).catch(() => {}); });

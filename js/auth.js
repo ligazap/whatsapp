@@ -6,7 +6,7 @@
 import { supabase } from './supabase-client.js';
 
 /** URL da pasta atual — funciona em domínio próprio e em usuario.github.io/repositorio/. */
-function urlBase() {
+export function urlBase() {
   return location.origin + location.pathname.replace(/[^/]*$/, '');
 }
 
@@ -18,6 +18,8 @@ const TRADUCOES = {
   'Unable to validate email address: invalid format': 'Formato de e-mail inválido.',
   'Email rate limit exceeded': 'Muitas tentativas. Aguarde alguns minutos e tente novamente.',
   'New password should be different from the old password.': 'A nova senha deve ser diferente da anterior.',
+  // O trigger de cadastro recusa convites inválidos; o Supabase Auth devolve esta mensagem genérica
+  'Database error saving new user': 'Não foi possível concluir o cadastro. Se você recebeu um convite, confira se o link está completo, se ainda é válido (7 dias) e se o e-mail é o mesmo do convite.',
 };
 
 function traduzirErro(error) {
@@ -32,12 +34,16 @@ export async function login(email, senha) {
   return data;
 }
 
-export async function cadastrar(nome, email, senha) {
+/**
+ * Cadastro. Sem convite → cria uma empresa nova (a pessoa vira admin).
+ * Com convite → entra na empresa de quem convidou (o banco valida token + e-mail).
+ */
+export async function cadastrar(nome, email, senha, { empresa = '', convite = '' } = {}) {
   const { data, error } = await supabase.auth.signUp({
     email,
     password: senha,
     options: {
-      data: { nome },
+      data: convite ? { nome, convite } : { nome, empresa },
       emailRedirectTo: `${urlBase()}dashboard.html`,
     },
   });
@@ -86,7 +92,7 @@ export async function obterPerfil() {
 
   const { data, error } = await supabase
     .from('usuarios')
-    .select('id, nome, email, funcao, avatar_url, status_online')
+    .select('id, empresa_id, nome, email, funcao, avatar_url, status_online, empresa:empresas ( id, nome )')
     .eq('supabase_auth_id', user.id)
     .single();
   if (error) throw error;
