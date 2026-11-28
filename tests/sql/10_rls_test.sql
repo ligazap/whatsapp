@@ -244,6 +244,39 @@ select teste.ok('backend grava mensagem do cliente com empresa correta e increme
 reset role;
 
 -- -----------------------------------------------------------------------------
+-- Sinais de mudança (fila em tempo real) e presença
+-- -----------------------------------------------------------------------------
+select teste.ok('assumir/transferir gera sinal com o status atual',
+  (select status = 'pendente' from public.atendimentos_sinais where atendimento_id = :'fila_geral'));
+select alterado_em as sinal_antes from public.atendimentos_sinais where atendimento_id = :'novo' \gset
+set role service_role;
+insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, conteudo, status_leitura, wa_message_id)
+values (:'novo', 'cliente', 'Cliente', 'Mais uma', 'entregue', 'wamid.TESTE2');
+reset role;
+select teste.ok('mensagem nova não gera sinal (evita recarga da equipe a cada mensagem)',
+  (select alterado_em = :'sinal_antes'::timestamptz from public.atendimentos_sinais where atendimento_id = :'novo'));
+
+select set_config('request.jwt.claim.sub', teste.uid('sergio@loja-a.com'), false);
+set role authenticated;
+select teste.ok('equipe vê sinais da própria empresa',
+  (select count(*) > 0 and bool_and(empresa_id = public.fn_empresa_atual()) from public.atendimentos_sinais));
+select teste.falha('front não grava sinais',
+  $$insert into public.atendimentos_sinais (atendimento_id, empresa_id, status) values (gen_random_uuid(), gen_random_uuid(), 'ativo')$$,
+  'permission denied');
+select teste.passa('registrar_presenca funciona', 'select public.registrar_presenca()');
+select teste.ok('presença grava visto_em',
+  (select visto_em > now() - interval '1 minute' from public.usuarios where email = 'sergio@loja-a.com'));
+select teste.falha('front não forja visto_em diretamente',
+  $$update public.usuarios set visto_em = now() + interval '1 day' where email = 'sergio@loja-a.com'$$, 'permission denied');
+reset role;
+
+select set_config('request.jwt.claim.sub', teste.uid('bruno@loja-b.com'), false);
+set role authenticated;
+select teste.ok('outra empresa não vê sinais de A',
+  not exists (select 1 from public.atendimentos_sinais s join public.empresas e on e.id = s.empresa_id where e.nome = 'Loja A'));
+reset role;
+
+-- -----------------------------------------------------------------------------
 -- Relatório
 -- -----------------------------------------------------------------------------
 \o

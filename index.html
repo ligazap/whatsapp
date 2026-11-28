@@ -3,6 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <!-- Segurança: só carrega scripts/conexões das origens listadas. Ao trocar de projeto
+       Supabase, atualize o endereço em connect-src (ver README). -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.tailwindcss.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self' https://lcrypjoyqcjriplgoawh.supabase.co wss://lcrypjoyqcjriplgoawh.supabase.co; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta name="referrer" content="same-origin" />
   <meta name="theme-color" content="#111b21" />
   <title>Entrar · Ligazap</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💬</text></svg>" />
@@ -134,103 +138,6 @@
 
   <div id="toasts" aria-live="polite"></div>
 
-  <script type="module">
-    import { login, cadastrar, recuperarSenha, atualizarSenha, redirecionarSeLogado, aoMudarAutenticacao } from './js/auth.js';
-    import { estaConfigurado, NOME_PRODUTO } from './js/supabase-client.js';
-    import { toast } from './js/utils.js';
-
-    document.getElementById('ano').textContent = new Date().getFullYear();
-    document.querySelectorAll('[data-nome-produto]').forEach((el) => { el.textContent = NOME_PRODUTO; });
-    document.title = `Entrar · ${NOME_PRODUTO}`;
-
-    const telas = document.querySelectorAll('[data-tela]');
-    function irPara(nome) {
-      telas.forEach((f) => {
-        f.classList.toggle('hidden', f.dataset.tela !== nome);
-        f.querySelector('[data-erro]')?.classList.add('hidden');
-      });
-      document.querySelector(`[data-tela="${nome}"] input`)?.focus();
-    }
-    document.querySelectorAll('[data-ir]').forEach((b) => b.addEventListener('click', () => irPara(b.dataset.ir)));
-
-    /** Envolve o submit: trava o botão, mostra erro no próprio formulário. */
-    function aoEnviar(form, acao) {
-      form.addEventListener('submit', async (ev) => {
-        ev.preventDefault();
-        const botao = form.querySelector('button[type="submit"]');
-        const erro = form.querySelector('[data-erro]');
-        const texto = botao.textContent;
-        erro.classList.add('hidden');
-        botao.disabled = true;
-        botao.innerHTML = '<span class="spinner spinner-sm"></span> Aguarde…';
-        try {
-          await acao();
-        } catch (e) {
-          erro.textContent = e.message;
-          erro.classList.remove('hidden');
-        } finally {
-          botao.disabled = false;
-          botao.textContent = texto;
-        }
-      });
-    }
-
-    const valor = (id) => document.getElementById(id).value.trim();
-
-    aoEnviar(document.getElementById('form-login'), async () => {
-      await login(valor('login-email'), document.getElementById('login-senha').value);
-      location.replace('dashboard.html');
-    });
-
-    // Link de convite: index.html?convite=TOKEN&email=pessoa@empresa.com
-    const parametros = new URLSearchParams(location.search);
-    const convite = parametros.get('convite') ?? '';
-    if (convite) {
-      document.getElementById('cad-bloco-empresa').classList.add('hidden');
-      document.getElementById('cad-subtitulo').textContent =
-        'Você foi convidado para uma equipe. Use o mesmo e-mail que recebeu o convite.';
-      const emailConvite = parametros.get('email');
-      if (emailConvite) document.getElementById('cad-email').value = emailConvite;
-    }
-
-    aoEnviar(document.getElementById('form-cadastro'), async () => {
-      const senha = document.getElementById('cad-senha').value;
-      if (senha.length < 8) throw new Error('A senha deve ter pelo menos 8 caracteres.');
-      const empresa = valor('cad-empresa');
-      if (!convite && !empresa) throw new Error('Informe o nome da sua empresa.');
-      const dados = await cadastrar(valor('cad-nome'), valor('cad-email'), senha, { empresa, convite });
-      if (dados.session) return location.replace('dashboard.html');
-      toast('Conta criada! Confirme pelo link enviado ao seu e-mail.', 'sucesso', 7000);
-      irPara('login');
-    });
-
-    aoEnviar(document.getElementById('form-recuperar'), async () => {
-      await recuperarSenha(valor('rec-email'));
-      toast('Se o e-mail estiver cadastrado, você receberá o link em instantes.', 'sucesso', 7000);
-      irPara('login');
-    });
-
-    aoEnviar(document.getElementById('form-nova-senha'), async () => {
-      const senha = document.getElementById('nova-senha').value;
-      if (senha.length < 8) throw new Error('A senha deve ter pelo menos 8 caracteres.');
-      await atualizarSenha(senha);
-      location.replace('dashboard.html');
-    });
-
-    // Fluxo de inicialização
-    const emRecuperacao = new URLSearchParams(location.search).has('recuperar') || location.hash.includes('type=recovery');
-
-    if (!estaConfigurado()) {
-      document.getElementById('aviso-config').classList.remove('hidden');
-    } else if (emRecuperacao) {
-      irPara('nova-senha');
-    } else if (convite) {
-      irPara('cadastro');
-    } else {
-      redirecionarSeLogado();
-    }
-
-    aoMudarAutenticacao((evento) => { if (evento === 'PASSWORD_RECOVERY') irPara('nova-senha'); });
-  </script>
+  <script type="module" src="js/login.js"></script>
 </body>
 </html>

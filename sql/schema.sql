@@ -209,6 +209,22 @@ create table if not exists public.convites (
 );
 create index if not exists convites_empresa_idx on public.convites (empresa_id);
 
+-- Sinais de mudança de atendimento.
+-- O Realtime só entrega eventos de linhas que a pessoa AINDA enxerga: quando outro
+-- atendente assume um ticket da fila, quem não é responsável deixa de vê-lo e nunca
+-- recebe o UPDATE (o ticket ficaria "fantasma" na fila). Este sinal é visível para
+-- toda a empresa e avisa o front-end para recarregar o ticket.
+create table if not exists public.atendimentos_sinais (
+  atendimento_id uuid primary key,
+  empresa_id     uuid not null references public.empresas (id) on delete cascade,
+  status         public.status_atendimento not null,
+  alterado_em    timestamptz not null default now()
+);
+
+-- Presença real: o front envia um "batimento" a cada minuto (registrar_presenca).
+-- Online = status_online (escolha da pessoa) e visto_em recente.
+alter table public.usuarios add column if not exists visto_em timestamptz;
+
 -- -----------------------------------------------------------------------------
 -- 3. FUNÇÕES AUXILIARES DE SEGURANÇA (usadas pelas políticas RLS e pelas RPCs)
 --    SECURITY DEFINER evita recursão de RLS ao consultar "usuarios".
@@ -453,7 +469,34 @@ create trigger trg_auth_novo_usuario
   after insert on auth.users
   for each row execute function public.fn_handle_novo_usuario();
 
--- 4.7 Usuários: só admin muda função/ativo, e nunca de si mesmo
+-- 4.7 Sinal para a equipe quando um ticket muda de dono, status ou departamento
+--     (novas mensagens NÃO geram sinal: só mudanças que alteram quem enxerga o ticket)
+create or replace function public.fn_atendimento_sinal()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare r public.atendimentos := coalesce(new, old);
+begin
+  insert into public.atendimentos_sinais (atendimento_id, empresa_id, status, alterado_em)
+  values (r.id, r.empresa_id, r.status, clock_timestamp())
+  on conflict (atendimento_id) do update
+    set status = excluded.status, alterado_em = excluded.alterado_em;
+  return null;
+end $$;
+
+drop trigger if exists trg_atendimentos_sinal_ins_del on public.atendimentos;
+create trigger trg_atendimentos_sinal_ins_del
+  after insert or delete on public.atendimentos
+  for each row execute function public.fn_atendimento_sinal();
+
+drop trigger if exists trg_atendimentos_sinal_upd on public.atendimentos;
+create trigger trg_atendimentos_sinal_upd
+  after update of status, usuario_id, departamento_id on public.atendimentos
+  for each row
+  when (old.status is distinct from new.status
+        or old.usuario_id is distinct from new.usuario_id
+        or old.departamento_id is distinct from new.departamento_id)
+  execute function public.fn_atendimento_sinal();
+
+-- 4.8 Usuários: só admin muda função/ativo, e nunca de si mesmo
 --     (impede escalada de privilégio e que a empresa fique sem admin)
 create or replace function public.fn_usuarios_proteger()
 returns trigger language plpgsql set search_path = '' as $$
@@ -741,6 +784,12 @@ begin
   on conflict (canal_id) do update set token_meta = excluded.token_meta, atualizado_em = now();
 end $$;
 
+-- 5.9 Presença: batimento a cada minuto enquanto o painel está aberto
+create or replace function public.registrar_presenca()
+returns void language sql security definer set search_path = '' as $$
+  update public.usuarios set visto_em = now() where id = public.fn_usuario_atual_id();
+$$;
+
 -- -----------------------------------------------------------------------------
 -- 6. PRIVILÉGIOS (camada extra além da RLS)
 --    Começa do zero e libera só o necessário, coluna a coluna.
@@ -780,6 +829,8 @@ grant insert (atendimento_id, conteudo) on public.mensagens to authenticated;
 
 grant select, delete                on public.convites to authenticated;
 
+grant select                        on public.atendimentos_sinais to authenticated;
+
 -- Funções usadas pelas políticas RLS (precisam ser executáveis pelo usuário logado)
 grant execute on function
   public.fn_usuario_atual_id(), public.fn_empresa_atual(), public.fn_is_admin(),
@@ -796,7 +847,8 @@ grant execute on function
   public.reabrir_atendimento(uuid),
   public.marcar_como_lido(uuid),
   public.criar_convite(text, public.funcao_usuario),
-  public.definir_token_canal(uuid, text)
+  public.definir_token_canal(uuid, text),
+  public.registrar_presenca()
 to authenticated;
 
 -- O backend (service_role) precisa de acesso total às tabelas
@@ -816,6 +868,7 @@ alter table public.contatos              enable row level security;
 alter table public.atendimentos          enable row level security;
 alter table public.mensagens             enable row level security;
 alter table public.convites              enable row level security;
+alter table public.atendimentos_sinais   enable row level security;
 
 -- Remove políticas antigas (permite reexecutar o script)
 do $$
@@ -824,7 +877,8 @@ begin
   for p in select policyname, tablename from pg_policies
            where schemaname = 'public'
              and tablename in ('empresas','usuarios','departamentos','usuario_departamentos','canais',
-                               'canais_segredos','contatos','atendimentos','mensagens','convites')
+                               'canais_segredos','contatos','atendimentos','mensagens','convites',
+                               'atendimentos_sinais')
   loop
     execute format('drop policy if exists %I on public.%I', p.policyname, p.tablename);
   end loop;
@@ -921,6 +975,10 @@ create policy convites_select on public.convites for select to authenticated
 create policy convites_delete on public.convites for delete to authenticated
   using (empresa_id = (select public.fn_empresa_atual()) and (select public.fn_is_admin()));
 
+-- SINAIS: toda a equipe da empresa (só id + status, sem dados do cliente)
+create policy sinais_select on public.atendimentos_sinais for select to authenticated
+  using (empresa_id = (select public.fn_empresa_atual()));
+
 -- -----------------------------------------------------------------------------
 -- 8. REALTIME — publica as tabelas no canal de WebSockets do Supabase
 --    (o Realtime respeita as políticas RLS acima)
@@ -935,6 +993,10 @@ exception when duplicate_object then null; when undefined_object then null; end 
 
 do $$ begin
   alter publication supabase_realtime add table public.usuarios;
+exception when duplicate_object then null; when undefined_object then null; end $$;
+
+do $$ begin
+  alter publication supabase_realtime add table public.atendimentos_sinais;
 exception when duplicate_object then null; when undefined_object then null; end $$;
 
 -- =============================================================================

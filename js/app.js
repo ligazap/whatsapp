@@ -101,10 +101,13 @@ async function iniciar() {
     onAtendimento: tratarEventoAtendimento,
     onMensagem: tratarEventoMensagem,
     onUsuario: tratarEventoUsuario,
+    onSinal: tratarSinalAtendimento,
     onStatus: tratarStatusRealtime,
+    empresaId: estado.perfil.empresa_id,
   });
 
   definirStatusOnline(true).then(() => atualizarStatusUI(true)).catch(() => {});
+  iniciarPresenca();
   aoMudarAutenticacao((evento) => { if (evento === 'SIGNED_OUT') location.replace('index.html'); });
 
   $('carregamento')?.remove();
@@ -159,7 +162,7 @@ async function carregarCanais() {
 
 async function carregarUsuarios() {
   const { data, error } = await supabase
-    .from('usuarios').select('id, nome, email, funcao, avatar_url, status_online').order('nome');
+    .from('usuarios').select('id, nome, email, funcao, avatar_url, status_online, visto_em, ativo').order('nome');
   if (error) throw error;
   estado.usuarios = data;
 }
@@ -558,8 +561,9 @@ function abrirTransferir() {
   $('transf-usuario').innerHTML =
     '<option value="">— Deixar na fila do departamento —</option>' +
     estado.usuarios
-      .filter((u) => u.id !== a.usuario_id)
-      .map((u) => `<option value="${u.id}">${u.status_online ? '🟢' : '⚪'} ${escaparHtml(u.nome)} · ${ROTULO_FUNCAO[u.funcao]}</option>`)
+      .filter((u) => u.id !== a.usuario_id && u.ativo !== false)
+      .sort((x, y) => Number(estaOnline(y)) - Number(estaOnline(x)))
+      .map((u) => `<option value="${u.id}">${estaOnline(u) ? '🟢' : '⚪'} ${escaparHtml(u.nome)} · ${ROTULO_FUNCAO[u.funcao]}</option>`)
       .join('');
   abrirModal($('modal-transferir'));
 }
@@ -688,6 +692,26 @@ async function salvarContato(ev) {
 }
 
 // ---------------------------------------------------------------------------
+// Presença: batimento a cada minuto. Quem fecha a aba (ou perde a conexão)
+// some sozinho após ~2,5 min, sem depender do evento "pagehide".
+// ---------------------------------------------------------------------------
+const INTERVALO_PRESENCA_MS = 60_000;
+const LIMITE_PRESENCA_MS = 150_000;
+
+function estaOnline(u) {
+  return Boolean(u?.status_online && u.visto_em && Date.now() - new Date(u.visto_em).getTime() < LIMITE_PRESENCA_MS);
+}
+
+function iniciarPresenca() {
+  const bater = () => supabase.rpc('registrar_presenca').then(({ error }) => {
+    if (error) console.warn('Falha ao registrar presença', error.message);
+  });
+  bater();
+  setInterval(bater, INTERVALO_PRESENCA_MS);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) bater(); });
+}
+
+// ---------------------------------------------------------------------------
 // Convites (admin): gera um link de cadastro que entra direto na empresa
 // ---------------------------------------------------------------------------
 function abrirConvite() {
@@ -752,6 +776,20 @@ function tratarEventoAtendimento(payload) {
   if (payload.eventType === 'INSERT' && novo.status === 'pendente') tocarNotificacao();
   // O payload não traz os relacionamentos (contato, departamento…), então buscamos a linha completa
   agendarRecarga(novo.id);
+}
+
+/**
+ * Sinal de mudança de dono/status/departamento de um ticket da empresa.
+ * Recarrega o ticket: se ele saiu da nossa visão (ex.: outro atendente assumiu
+ * da fila), recarregarAtendimento o remove da lista.
+ */
+function tratarSinalAtendimento(payload) {
+  const s = payload.new?.atendimento_id ? payload.new : payload.old;
+  const id = s?.atendimento_id;
+  if (!id) return;
+  const conhecido = estado.atendimentos.has(id);
+  // Ticket que não está na lista só interessa se pode ter entrado na nossa fila
+  if (conhecido || payload.new?.status === 'pendente') agendarRecarga(id);
 }
 
 function tratarEventoMensagem(payload) {

@@ -14,10 +14,12 @@ let pararEscutaToken = null;
  * @param {(payload) => void} handlers.onAtendimento  INSERT/UPDATE/DELETE em atendimentos
  * @param {(payload) => void} handlers.onMensagem     INSERT/UPDATE em mensagens
  * @param {(payload) => void} handlers.onUsuario      UPDATE em usuarios (presença)
+ * @param {(payload) => void} handlers.onSinal        mudança de dono/status de qualquer ticket da empresa
+ * @param {string} handlers.empresaId                 filtra os sinais da empresa no servidor
  * @param {(status: string) => void} handlers.onStatus SUBSCRIBED | CHANNEL_ERROR | TIMED_OUT | CLOSED
  * @returns {() => void} função para encerrar a escuta
  */
-export function iniciarRealtime({ onAtendimento, onMensagem, onUsuario, onStatus } = {}) {
+export function iniciarRealtime({ onAtendimento, onMensagem, onUsuario, onSinal, onStatus, empresaId } = {}) {
   pararRealtime();
 
   canal = supabase
@@ -30,6 +32,10 @@ export function iniciarRealtime({ onAtendimento, onMensagem, onUsuario, onStatus
       (payload) => onMensagem?.(payload))
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'usuarios' },
       (payload) => onUsuario?.(payload))
+    // Sinais chegam mesmo quando o ticket saiu da visão (ex.: outro atendente assumiu)
+    .on('postgres_changes',
+      { event: '*', schema: 'public', table: 'atendimentos_sinais', filter: `empresa_id=eq.${empresaId}` },
+      (payload) => onSinal?.(payload))
     .subscribe((status, erro) => {
       if (erro) console.warn('[realtime]', status, erro);
       onStatus?.(status);

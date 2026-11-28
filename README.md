@@ -22,14 +22,16 @@ ligazap/
 │   ├── supabase-client.js   # ⚙️ URL e chave anon do Supabase (EDITAR)
 │   ├── tailwind-config.js   # Cores do Tailwind ligadas às variáveis CSS
 │   ├── utils.js             # Escape de HTML, datas, ícones, toasts, modais
-│   ├── auth.js              # Login, cadastro, sessão, perfil, presença
+│   ├── auth.js              # Login, cadastro, sessão, perfil
+│   ├── login.js             # Tela de entrada (index.html)
 │   ├── app.js               # Caixa de entrada, chat, ações do ticket, convites
 │   ├── realtime.js          # Assinaturas do Supabase Realtime
 │   └── modal-atendimento.js # Modal "Criar atendimento"
 ├── sql/
 │   ├── schema.sql           # Tabelas, triggers, RPCs, grants, RLS, Realtime
 │   └── seed.sql             # Dados de teste para UMA empresa
-├── tests/sql/               # Testes de segurança do banco (Postgres local)
+├── tests/sql/               # Testes de segurança do banco (Postgres local e CI)
+├── .github/workflows/       # CI: testes + publicação só do front-end no Pages
 └── backend/
     ├── webhook.js           # Núcleo: Meta → Supabase e Supabase → Meta
     ├── server.js            # Servidor Fastify (Render/VPS)
@@ -74,10 +76,13 @@ ligazap/
 > where u.email = 'pessoa@empresa.com' and d.nome = 'Suporte';
 > ```
 
-### 3. GitHub Pages
-1. Suba a pasta para um repositório no GitHub. Nenhum segredo fica no front-end: a chave *anon* é pública por design, e o `.env` do backend está no `.gitignore`.
-2. **Settings → Pages → Build and deployment → Deploy from a branch → `main` / root**.
+### 3. GitHub Pages (via GitHub Actions)
+1. Em **Settings → Pages → Build and deployment → Source**, escolha **GitHub Actions**.
+2. A cada push na `main`, o workflow `.github/workflows/ci-pages.yml` roda os testes de segurança do banco e, se passarem, publica **somente** `index.html`, `dashboard.html`, `css/` e `js/`. As pastas `sql/`, `backend/` e `tests/` não ficam públicas no site.
 3. Acesse `https://seuusuario.github.io/NOME-DO-REPO/`.
+4. **CSP:** as páginas só aceitam conexões com o Supabase listado na tag `Content-Security-Policy` (`index.html` e `dashboard.html`). Se trocar de projeto Supabase, atualize o endereço ali também.
+
+> **Ao atualizar o `schema.sql`, rode o arquivo inteiro de novo no SQL Editor** *antes* do front-end novo ir ao ar. Ele é reexecutável e preserva os dados.
 
 ### 4. Backend do webhook
 
@@ -156,6 +161,7 @@ PGHOST=localhost PGUSER=postgres tests/sql/run.sh
 - **Privilégios por coluna** e `anon` sem acesso a nenhuma tabela ou função.
 - Usuário desativado ou empresa suspensa = sem acesso imediato.
 - Ninguém muda a **própria** função (evita escalada e empresa sem admin).
+- **CSP** restringe scripts e conexões às origens do projeto; o link de convite some da barra de endereço após ser lido.
 - O webhook exige **`X-Hub-Signature-256`** da Meta e o segredo do Database Webhook.
 - Todo conteúdo exibido passa por `escaparHtml` (proteção contra XSS).
 
@@ -171,6 +177,6 @@ PGHOST=localhost PGUSER=postgres tests/sql/run.sh
 
 ## 🧭 Roteiro
 - **Etapa A – Banco** ✅ multiempresa, convites, RPCs, RLS revisada e testes
-- **Etapa B – Front-end** fila desatualizada ao assumir em outra aba, presença via Realtime Presence, CSP, deploy só do front via GitHub Actions
+- **Etapa B – Front-end** ✅ sinais de mudança (fila sempre atualizada), presença por batimento, CSP, deploy só do front via GitHub Actions
 - **Etapa C – Webhook** varredura de mensagens presas, corrida do status "sent", testes com payloads reais, deploy
 - **Etapa D – Comercial** templates, mídias, tela de configurações completa, relatórios, planos/cobrança, LGPD
