@@ -1,0 +1,264 @@
+/**
+ * Testes do webhook com payloads no formato da WhatsApp Cloud API.
+ * Rodar: cd backend && npm test
+ */
+import { test, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import { criarSupabaseFalso } from './supabase-falso.js';
+
+process.env.META_APP_SECRET = 'segredo-do-app';
+process.env.META_VERIFY_TOKEN = 'token-verificacao';
+process.env.SUPABASE_WEBHOOK_SECRET = 'segredo-do-banco';
+delete process.env.META_PERMITIR_SEM_ASSINATURA;
+
+const { processarRequisicao, definirClienteSupabase, varrerMensagens } = await import('../webhook.js');
+
+const EMPRESA = 'emp-1';
+const CANAL = 'canal-1';
+let db;
+let chamadasMeta;
+let respostaMeta;
+let duranteEnvio; // callback executado "no meio" da chamada à Meta (simula corridas)
+
+beforeEach(() => {
+  db = criarSupabaseFalso({
+    canais: [{ id: CANAL, empresa_id: EMPRESA, nome: 'Principal', status: 'ativo', phone_number_id_meta: 'PNID_A' }],
+    canais_segredos: [{ canal_id: CANAL, token_meta: 'EAAG-token-de-teste' }],
+  });
+  definirClienteSupabase(db);
+  chamadasMeta = [];
+  duranteEnvio = null;
+  respostaMeta = () => ({ status: 200, corpo: { messages: [{ id: `wamid.SAIDA${chamadasMeta.length}` }] } });
+  globalThis.fetch = async (url, opcoes) => {
+    chamadasMeta.push({ url, opcoes, corpo: JSON.parse(opcoes.body) });
+    if (duranteEnvio) await duranteEnvio();
+    const r = respostaMeta();
+    return { ok: r.status < 300, status: r.status, json: async () => r.corpo };
+  };
+});
+
+// ---------------------------------------------------------------- helpers
+const agoraSeg = () => String(Math.floor(Date.now() / 1000));
+
+function evento(value) {
+  return {
+    object: 'whatsapp_business_account',
+    entry: [{ id: 'WABA_1', changes: [{ field: 'messages', value: {
+      messaging_product: 'whatsapp',
+      metadata: { display_phone_number: '558540001000', phone_number_id: 'PNID_A' },
+      ...value,
+    } }] }],
+  };
+}
+
+const eventoMensagem = ({ from = '5585988887777', nome = 'Maria Cliente', id = 'wamid.ENTRADA1', texto = 'Oi!', phoneNumberId } = {}) => {
+  const e = evento({
+    contacts: [{ profile: { name: nome }, wa_id: from }],
+    messages: [{ from, id, timestamp: agoraSeg(), type: 'text', text: { body: texto } }],
+  });
+  if (phoneNumberId) e.entry[0].changes[0].value.metadata.phone_number_id = phoneNumberId;
+  return e;
+};
+
+const eventoStatus = (id, status, extra = {}) =>
+  evento({ statuses: [{ id, status, timestamp: agoraSeg(), recipient_id: '5585988887777', ...extra }] });
+
+function postMeta(corpo, segredo = process.env.META_APP_SECRET) {
+  const rawBody = JSON.stringify(corpo);
+  const assinatura = 'sha256=' + crypto.createHmac('sha256', segredo).update(rawBody).digest('hex');
+  return processarRequisicao({ method: 'POST', headers: { 'x-hub-signature-256': assinatura }, rawBody });
+}
+
+const avisoEnvio = (id) => processarRequisicao({
+  method: 'POST',
+  headers: { 'x-webhook-secret': process.env.SUPABASE_WEBHOOK_SECRET },
+  rawBody: JSON.stringify({ type: 'INSERT', table: 'mensagens', record: { id, remetente_tipo: 'atendente' } }),
+});
+
+function criarConversaComPendente({ conteudo = 'Olá, tudo bem?', enviadoHaMs = 0 } = {}) {
+  db.tabelas.contatos = [{ id: 'ct-1', empresa_id: EMPRESA, nome: 'Maria', ddi: '55', numero_telefone: '85988887777' }];
+  db.tabelas.atendimentos = [{ id: 'at-1', empresa_id: EMPRESA, contato_id: 'ct-1', canal_id: CANAL, status: 'ativo' }];
+  const m = {
+    id: `msg-${(db.tabelas.mensagens ?? []).length + 1}`, empresa_id: EMPRESA, atendimento_id: 'at-1',
+    remetente_tipo: 'atendente', conteudo, status_leitura: 'pendente', wa_message_id: null,
+    enviado_em: new Date(Date.now() - enviadoHaMs).toISOString(), processado_em: null,
+  };
+  (db.tabelas.mensagens ??= []).push(m);
+  return m;
+}
+
+// ---------------------------------------------------------------- entrada
+test('mensagem recebida cria contato (nome do perfil), ticket na fila e mensagem', async () => {
+  const r = await postMeta(eventoMensagem());
+  assert.equal(r.status, 200);
+  const [contato] = db.tabelas.contatos;
+  assert.deepEqual([contato.nome, contato.ddi, contato.numero_telefone, contato.empresa_id], ['Maria Cliente', '55', '85988887777', EMPRESA]);
+  const [ticket] = db.tabelas.atendimentos;
+  assert.equal(ticket.status, 'pendente');
+  assert.equal(ticket.empresa_id, EMPRESA);
+  const [msg] = db.tabelas.mensagens;
+  assert.deepEqual([msg.remetente_tipo, msg.conteudo, msg.status_leitura, msg.wa_message_id], ['cliente', 'Oi!', 'entregue', 'wamid.ENTRADA1']);
+});
+
+test('reentrega do mesmo evento pela Meta não duplica a mensagem', async () => {
+  await postMeta(eventoMensagem());
+  const r = await postMeta(eventoMensagem());
+  assert.equal(r.status, 200);
+  assert.equal(db.tabelas.mensagens.length, 1);
+});
+
+test('segunda mensagem do mesmo cliente entra no mesmo ticket', async () => {
+  await postMeta(eventoMensagem({ id: 'wamid.A' }));
+  await postMeta(eventoMensagem({ id: 'wamid.B', texto: 'Tem alguém aí?' }));
+  assert.equal(db.tabelas.atendimentos.length, 1);
+  assert.equal(db.tabelas.mensagens.length, 2);
+});
+
+test('número sem o nono dígito encontra o contato já cadastrado com 9', async () => {
+  db.tabelas.contatos = [{ id: 'ct-x', empresa_id: EMPRESA, nome: 'Já cadastrado', ddi: '55', numero_telefone: '85988887777' }];
+  await postMeta(eventoMensagem({ from: '558588887777' }));
+  assert.equal(db.tabelas.contatos.length, 1);
+  assert.equal(db.tabelas.atendimentos[0].contato_id, 'ct-x');
+});
+
+test('contato de outra empresa com o mesmo número não é reaproveitado', async () => {
+  db.tabelas.contatos = [{ id: 'ct-outra', empresa_id: 'emp-2', nome: 'Outra empresa', ddi: '55', numero_telefone: '85988887777' }];
+  await postMeta(eventoMensagem());
+  assert.equal(db.tabelas.contatos.length, 2);
+  assert.notEqual(db.tabelas.atendimentos[0].contato_id, 'ct-outra');
+});
+
+test('número da Meta sem canal cadastrado é ignorado sem erro', async () => {
+  const r = await postMeta(eventoMensagem({ phoneNumberId: 'DESCONHECIDO' }));
+  assert.equal(r.status, 200);
+  assert.equal((db.tabelas.mensagens ?? []).length, 0);
+});
+
+test('evento com assinatura de outro App Secret é recusado', async () => {
+  const r = await postMeta(eventoMensagem(), 'segredo-errado');
+  assert.equal(r.status, 401);
+  assert.equal((db.tabelas.mensagens ?? []).length, 0);
+});
+
+// ---------------------------------------------------------------- saída
+test('mensagem pendente é enviada à Cloud API com token, número e texto corretos', async () => {
+  const m = criarConversaComPendente();
+  const r = await avisoEnvio(m.id);
+  assert.equal(r.status, 200);
+  assert.equal(chamadasMeta.length, 1);
+  const [c] = chamadasMeta;
+  assert.match(c.url, /\/PNID_A\/messages$/);
+  assert.equal(c.opcoes.headers.Authorization, 'Bearer EAAG-token-de-teste');
+  assert.equal(c.corpo.to, '5585988887777');
+  assert.equal(c.corpo.text.body, 'Olá, tudo bem?');
+  assert.equal(m.status_leitura, 'enviada');
+  assert.equal(m.wa_message_id, 'wamid.SAIDA1');
+});
+
+test('aviso de envio repetido não manda a mensagem duas vezes', async () => {
+  const m = criarConversaComPendente();
+  await Promise.all([avisoEnvio(m.id), avisoEnvio(m.id)]);
+  await avisoEnvio(m.id);
+  assert.equal(chamadasMeta.length, 1);
+});
+
+test('fora da janela de 24h: erro com dica de template', async () => {
+  const m = criarConversaComPendente();
+  respostaMeta = () => ({ status: 400, corpo: { error: { code: 131047, message: 'Re-engagement message' } } });
+  await avisoEnvio(m.id);
+  assert.equal(m.status_leitura, 'erro');
+  assert.match(m.erro_detalhe, /131047.*template aprovado/);
+});
+
+test('canal sem token: erro claro, sem chamar a Meta', async () => {
+  db.tabelas.canais_segredos = [];
+  const m = criarConversaComPendente();
+  await avisoEnvio(m.id);
+  assert.equal(chamadasMeta.length, 0);
+  assert.equal(m.status_leitura, 'erro');
+  assert.match(m.erro_detalhe, /token/);
+});
+
+test('aviso de envio com segredo errado é recusado', async () => {
+  const m = criarConversaComPendente();
+  const r = await processarRequisicao({
+    method: 'POST', headers: { 'x-webhook-secret': 'errado' },
+    rawBody: JSON.stringify({ type: 'INSERT', table: 'mensagens', record: { id: m.id, remetente_tipo: 'atendente' } }),
+  });
+  assert.equal(r.status, 401);
+  assert.equal(chamadasMeta.length, 0);
+});
+
+// ---------------------------------------------------------------- status
+test('status evoluem e nunca regridem (eventos fora de ordem)', async () => {
+  const m = criarConversaComPendente();
+  await avisoEnvio(m.id);
+  await postMeta(eventoStatus('wamid.SAIDA1', 'read'));
+  await postMeta(eventoStatus('wamid.SAIDA1', 'delivered')); // chegou atrasado
+  await postMeta(eventoStatus('wamid.SAIDA1', 'sent'));
+  assert.equal(m.status_leitura, 'lida');
+});
+
+test('falha informada pela Meta depois do envio vira erro com detalhe', async () => {
+  const m = criarConversaComPendente();
+  await avisoEnvio(m.id);
+  await postMeta(eventoStatus('wamid.SAIDA1', 'failed', {
+    errors: [{ code: 131026, title: 'Message undeliverable', error_data: { details: 'Número sem WhatsApp' } }],
+  }));
+  assert.equal(m.status_leitura, 'erro');
+  assert.match(m.erro_detalhe, /131026.*Número sem WhatsApp/);
+});
+
+test('status que chega ANTES de gravarmos o wa_message_id não se perde', async () => {
+  const m = criarConversaComPendente();
+  // A Meta manda "sent" e "delivered" enquanto ainda esperamos a resposta do envio
+  duranteEnvio = async () => {
+    duranteEnvio = null;
+    await postMeta(eventoStatus('wamid.SAIDA1', 'delivered'));
+    await postMeta(eventoStatus('wamid.SAIDA1', 'sent'));
+  };
+  await avisoEnvio(m.id);
+  assert.equal(m.status_leitura, 'entregue');
+  assert.equal((db.tabelas.status_orfaos ?? []).length, 0, 'órfãos aplicados e removidos');
+});
+
+// ---------------------------------------------------------------- varredura
+test('varredura: reenvia pendente antiga, expira muito antiga, encerra travada e ignora recente', async () => {
+  const atrasada = criarConversaComPendente({ conteudo: 'atrasada', enviadoHaMs: 2 * 60_000 });
+  const recente = { ...atrasada, id: 'msg-recente', conteudo: 'recente', enviado_em: new Date(Date.now() - 5_000).toISOString() };
+  const velha = { ...atrasada, id: 'msg-velha', conteudo: 'velha', enviado_em: new Date(Date.now() - 2 * 3600_000).toISOString() };
+  const travada = { ...atrasada, id: 'msg-travada', status_leitura: 'enviando', processado_em: new Date(Date.now() - 10 * 60_000).toISOString() };
+  db.tabelas.mensagens.push(recente, velha, travada);
+  db.tabelas.status_orfaos = [{ wa_message_id: 'wamid.ANTIGO', status: 'entregue', recebido_em: new Date(Date.now() - 2 * 86400_000).toISOString() }];
+
+  const r = await varrerMensagens();
+
+  assert.deepEqual(r, { expiradas: 1, interrompidas: 1, enviadas: 1, falharam: 0 });
+  assert.equal(chamadasMeta.length, 1);
+  assert.equal(chamadasMeta[0].corpo.text.body, 'atrasada');
+  assert.equal(atrasada.status_leitura, 'enviada');
+  assert.equal(recente.status_leitura, 'pendente');
+  assert.equal(velha.status_leitura, 'erro');
+  assert.equal(travada.status_leitura, 'erro');
+  assert.equal(db.tabelas.status_orfaos.length, 0);
+});
+
+test('varredura exige o segredo do banco', async () => {
+  const sem = await processarRequisicao({ method: 'POST', rawBody: JSON.stringify({ tipo: 'varredura' }) });
+  assert.equal(sem.status, 401);
+  const com = await processarRequisicao({
+    method: 'POST', headers: { 'x-webhook-secret': process.env.SUPABASE_WEBHOOK_SECRET },
+    rawBody: JSON.stringify({ tipo: 'varredura' }),
+  });
+  assert.equal(com.status, 200);
+  assert.equal(com.body.ok, true);
+});
+
+// ---------------------------------------------------------------- verificação
+test('verificação do webhook pela Meta (GET hub.challenge)', async () => {
+  const ok = await processarRequisicao({ method: 'GET', query: { 'hub.mode': 'subscribe', 'hub.verify_token': 'token-verificacao', 'hub.challenge': '987' } });
+  assert.deepEqual([ok.status, ok.body], [200, '987']);
+  const ruim = await processarRequisicao({ method: 'GET', query: { 'hub.mode': 'subscribe', 'hub.verify_token': 'x', 'hub.challenge': '987' } });
+  assert.equal(ruim.status, 403);
+});

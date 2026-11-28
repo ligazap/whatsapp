@@ -8,8 +8,10 @@
  *   2. POST da Meta (object = "whatsapp_business_account")
  *        • mensagens recebidas → cria/atualiza contato, abre ticket e grava a mensagem
  *        • status (sent/delivered/read/failed) → atualiza mensagens.status_leitura
- *   3. POST do Supabase Database Webhook (INSERT em public.mensagens)
+ *   3. POST do Supabase (trigger com pg_net, ver sql/integracao.sql) — INSERT em mensagens
  *        • mensagem de atendente com status "pendente" → envia pela Cloud API
+ *   4. POST { "tipo": "varredura" } (pg_cron, a cada minuto)
+ *        • reenvia mensagens que ficaram "pendente" e encerra envios travados
  *
  * O núcleo (processarRequisicao) não depende de framework. Adaptadores:
  *   • Vercel  → export default (este arquivo) + backend/api/webhook.js
@@ -35,6 +37,11 @@ function db() {
     });
   }
   return clienteSupabase;
+}
+
+/** Permite injetar um cliente falso nos testes automatizados. */
+export function definirClienteSupabase(cliente) {
+  clienteSupabase = cliente;
 }
 
 // ===========================================================================
@@ -80,6 +87,19 @@ export async function processarRequisicao({ method, query = {}, headers = {}, ra
       return { status: 200, body: resultado };
     } catch (e) {
       console.error('[saida] erro:', e);
+      return { status: 500, body: { ok: false, erro: e.message } };
+    }
+  }
+
+  // --- Varredura agendada (pg_cron) -------------------------------------
+  if (corpo.tipo === 'varredura') {
+    if (!segredoIgual(headers['x-webhook-secret'], process.env.SUPABASE_WEBHOOK_SECRET)) {
+      return { status: 401, body: 'Segredo inválido' };
+    }
+    try {
+      return { status: 200, body: { ok: true, ...(await varrerMensagens()) } };
+    } catch (e) {
+      console.error('[varredura] erro:', e);
       return { status: 500, body: { ok: false, erro: e.message } };
     }
   }
@@ -300,17 +320,11 @@ export function extrairConteudo(msg) {
 
 const MAPA_STATUS = { sent: 'enviada', delivered: 'entregue', read: 'lida', failed: 'erro' };
 
+const ORDEM_STATUS = { enviada: 1, entregue: 2, lida: 3, erro: 4 };
+
 async function atualizarStatusEnvio(st) {
   const novo = MAPA_STATUS[st.status];
   if (!novo || !st.id) return;
-
-  // Nunca "regride" o status (a Meta pode entregar eventos fora de ordem)
-  const anteriores = {
-    enviada: ['pendente', 'enviando'],
-    entregue: ['pendente', 'enviando', 'enviada'],
-    lida: ['pendente', 'enviando', 'enviada', 'entregue'],
-    erro: ['pendente', 'enviando', 'enviada'],
-  }[novo];
 
   const atualizacao = { status_leitura: novo };
   if (novo === 'erro') {
@@ -318,11 +332,55 @@ async function atualizarStatusEnvio(st) {
     atualizacao.erro_detalhe = e ? `${e.code} – ${e.title}${e.error_data?.details ? ` (${e.error_data.details})` : ''}` : 'Falha no envio';
   }
 
-  const { error } = await db()
-    .from('mensagens').update(atualizacao)
-    .eq('wa_message_id', st.id)
-    .in('status_leitura', anteriores);
+  if (await aplicarStatus(st.id, novo, atualizacao)) return;
+
+  // Nenhuma linha mudou. Ou o status é velho (já temos um mais novo) ou a mensagem
+  // ainda não tem wa_message_id: a Meta mandou "sent" antes de gravarmos a resposta
+  // do envio. Nesse caso guardamos o status para aplicar quando o envio terminar.
+  const { data: existe, error } = await db()
+    .from('mensagens').select('id').eq('wa_message_id', st.id).maybeSingle();
   if (error) throw error;
+  if (existe) {
+    await aplicarStatus(st.id, novo, atualizacao); // o envio pode ter terminado agora mesmo
+    return;
+  }
+  const { error: erroOrfao } = await db().from('status_orfaos').upsert(
+    { wa_message_id: st.id, status: novo, erro_detalhe: atualizacao.erro_detalhe ?? null },
+    { onConflict: 'wa_message_id,status', ignoreDuplicates: true },
+  );
+  if (erroOrfao) throw erroOrfao;
+}
+
+/** Atualiza o status sem nunca "regredir" (a Meta pode entregar eventos fora de ordem). */
+async function aplicarStatus(waMessageId, novo, atualizacao) {
+  const anteriores = {
+    enviada: ['pendente', 'enviando'],
+    entregue: ['pendente', 'enviando', 'enviada'],
+    lida: ['pendente', 'enviando', 'enviada', 'entregue'],
+    erro: ['pendente', 'enviando', 'enviada'],
+  }[novo];
+  const { data, error } = await db()
+    .from('mensagens').update(atualizacao)
+    .eq('wa_message_id', waMessageId)
+    .in('status_leitura', anteriores)
+    .select('id');
+  if (error) throw error;
+  return data.length > 0;
+}
+
+/** Aplica, em ordem, os status que chegaram antes de o envio terminar. */
+async function aplicarStatusOrfaos(waMessageId) {
+  const { data, error } = await db()
+    .from('status_orfaos').select('status, erro_detalhe').eq('wa_message_id', waMessageId);
+  if (error) throw error;
+  if (!data.length) return;
+  for (const o of [...data].sort((a, b) => ORDEM_STATUS[a.status] - ORDEM_STATUS[b.status])) {
+    const atualizacao = { status_leitura: o.status };
+    if (o.status === 'erro') atualizacao.erro_detalhe = o.erro_detalhe ?? 'Falha no envio';
+    await aplicarStatus(waMessageId, o.status, atualizacao);
+  }
+  const { error: erroLimpeza } = await db().from('status_orfaos').delete().eq('wa_message_id', waMessageId);
+  if (erroLimpeza) throw erroLimpeza;
 }
 
 // ===========================================================================
@@ -338,7 +396,7 @@ async function enviarMensagemSaida(registro) {
   // e o conteúdo enviado é o do banco, não o do payload.
   const { data: msg, error: erroReserva } = await db()
     .from('mensagens')
-    .update({ status_leitura: 'enviando' })
+    .update({ status_leitura: 'enviando', processado_em: new Date().toISOString() })
     .eq('id', registro.id)
     .eq('status_leitura', 'pendente')
     .eq('remetente_tipo', 'atendente')
@@ -398,11 +456,63 @@ async function enviarMensagemSaida(registro) {
       .eq('id', msg.id)
       .eq('status_leitura', 'enviando'); // não sobrescreve "entregue"/"lida" que já tenham chegado
     if (erroFinal) throw erroFinal;
+    if (waId) await aplicarStatusOrfaos(waId);
     return { ok: true, wa_message_id: waId };
   } catch (e) {
     console.error('[saida] falha ao enviar:', e);
     return falhar(`Falha ao contatar a Meta: ${e.message ?? e}`);
   }
+}
+
+// ===========================================================================
+// Varredura: rede de segurança para quando o aviso de envio se perde
+// (backend fora do ar, "cold start", timeout do pg_net…)
+// ===========================================================================
+const MINUTO = 60_000;
+
+export async function varrerMensagens({ agora = Date.now() } = {}) {
+  const antes = (ms) => new Date(agora - ms).toISOString();
+  const resultado = { expiradas: 0, interrompidas: 0, enviadas: 0, falharam: 0 };
+
+  // 1) Pendentes há mais de 1h: não envia mais (chegaria ao cliente fora de contexto)
+  const { data: expiradas, error: e1 } = await db().from('mensagens')
+    .update({ status_leitura: 'erro', erro_detalhe: 'Não enviada a tempo (serviço de envio indisponível). Reenvie se ainda fizer sentido.' })
+    .eq('remetente_tipo', 'atendente').eq('status_leitura', 'pendente')
+    .lt('enviado_em', antes(60 * MINUTO))
+    .select('id');
+  if (e1) throw e1;
+  resultado.expiradas = expiradas.length;
+
+  // 2) "Enviando" há mais de 5 min: o processo caiu no meio. Não sabemos se a Meta
+  //    recebeu, então marcamos erro em vez de reenviar (evita mensagem duplicada).
+  const { data: travadas, error: e2 } = await db().from('mensagens')
+    .update({ status_leitura: 'erro', erro_detalhe: 'Envio interrompido. Confira no WhatsApp do cliente antes de reenviar.' })
+    .eq('status_leitura', 'enviando')
+    .lt('processado_em', antes(5 * MINUTO))
+    .select('id');
+  if (e2) throw e2;
+  resultado.interrompidas = travadas.length;
+
+  // 3) Pendentes há mais de 30 s: o aviso se perdeu. A reserva atômica de
+  //    enviarMensagemSaida impede envio duplo se o aviso chegar ao mesmo tempo.
+  const { data: pendentes, error: e3 } = await db().from('mensagens')
+    .select('id, remetente_tipo')
+    .eq('remetente_tipo', 'atendente').eq('status_leitura', 'pendente')
+    .lt('enviado_em', antes(30_000))
+    .order('enviado_em', { ascending: true })
+    .limit(10); // cabe folgado no tempo máximo da função (vercel.json)
+  if (e3) throw e3;
+  for (const m of pendentes) {
+    const r = await enviarMensagemSaida(m);
+    if (r.ok && r.wa_message_id) resultado.enviadas += 1;
+    else if (!r.ok) resultado.falharam += 1;
+  }
+
+  // 4) Status órfãos com mais de 1 dia (mensagens enviadas por fora do Ligazap)
+  const { error: e4 } = await db().from('status_orfaos').delete().lt('recebido_em', antes(24 * 60 * MINUTO));
+  if (e4) throw e4;
+
+  return resultado;
 }
 
 // ===========================================================================

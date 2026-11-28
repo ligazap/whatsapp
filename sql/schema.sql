@@ -191,6 +191,9 @@ create table if not exists public.mensagens (
 
 create index if not exists mensagens_atendimento_idx
   on public.mensagens (atendimento_id, enviado_em desc);
+-- Quando o backend reservou a mensagem para envio (detecta envio travado)
+alter table public.mensagens add column if not exists processado_em timestamptz;
+
 -- Usado pela varredura de mensagens que ficaram sem envio
 create index if not exists mensagens_fila_envio_idx
   on public.mensagens (enviado_em) where status_leitura in ('pendente', 'enviando');
@@ -219,6 +222,17 @@ create table if not exists public.atendimentos_sinais (
   empresa_id     uuid not null references public.empresas (id) on delete cascade,
   status         public.status_atendimento not null,
   alterado_em    timestamptz not null default now()
+);
+
+-- Status da Meta que chegaram ANTES de o backend gravar o wa_message_id da
+-- mensagem (corrida comum: o "sent" chega antes da resposta do envio).
+-- Só o backend usa (RLS ligada, nenhuma política, nenhum grant ao front).
+create table if not exists public.status_orfaos (
+  wa_message_id text not null,
+  status        public.status_leitura not null,
+  erro_detalhe  text,
+  recebido_em   timestamptz not null default now(),
+  primary key (wa_message_id, status)
 );
 
 -- Presença real: o front envia um "batimento" a cada minuto (registrar_presenca).
@@ -869,6 +883,7 @@ alter table public.atendimentos          enable row level security;
 alter table public.mensagens             enable row level security;
 alter table public.convites              enable row level security;
 alter table public.atendimentos_sinais   enable row level security;
+alter table public.status_orfaos         enable row level security;
 
 -- Remove políticas antigas (permite reexecutar o script)
 do $$

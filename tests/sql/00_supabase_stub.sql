@@ -20,3 +20,27 @@ grant usage on schema public to anon, authenticated, service_role;
 grant execute on function auth.uid() to public;
 
 create publication supabase_realtime;
+
+-- Vault, pg_net e pg_cron (imitações para testar sql/integracao.sql)
+create schema vault;
+create table vault.decrypted_secrets (name text primary key, decrypted_secret text);
+
+create schema net;
+create table net.chamadas (id serial primary key, url text, headers jsonb, body jsonb);
+create function net.http_post(url text, body jsonb default '{}', params jsonb default '{}',
+                              headers jsonb default '{}', timeout_milliseconds int default 5000)
+returns bigint language plpgsql as $$
+begin
+  if url like '%falhar%' then raise exception 'rede indisponível'; end if;
+  insert into net.chamadas (url, headers, body) values (url, headers, body);
+  return 1;
+end $$;
+
+create schema cron;
+create table cron.job (jobid serial primary key, jobname text unique, schedule text, command text);
+create function cron.schedule(job_name text, schedule text, command text) returns bigint
+language sql as $$
+  insert into cron.job (jobname, schedule, command) values (job_name, schedule, command)
+  on conflict (jobname) do update set schedule = excluded.schedule, command = excluded.command
+  returning jobid::bigint
+$$;

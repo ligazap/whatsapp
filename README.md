@@ -29,6 +29,7 @@ ligazap/
 │   └── modal-atendimento.js # Modal "Criar atendimento"
 ├── sql/
 │   ├── schema.sql           # Tabelas, triggers, RPCs, grants, RLS, Realtime
+│   ├── integracao.sql       # Aviso ao backend (pg_net) e varredura (pg_cron)
 │   └── seed.sql             # Dados de teste para UMA empresa
 ├── tests/sql/               # Testes de segurança do banco (Postgres local e CI)
 ├── .github/workflows/       # CI: testes + publicação só do front-end no Pages
@@ -36,6 +37,8 @@ ligazap/
     ├── webhook.js           # Núcleo: Meta → Supabase e Supabase → Meta
     ├── server.js            # Servidor Fastify (Render/VPS)
     ├── api/webhook.js       # Rota da Vercel
+    ├── vercel.json          # Tempo máximo da função
+    ├── test/                # Testes do webhook (npm test)
     ├── package.json
     └── .env.example
 ```
@@ -84,41 +87,61 @@ ligazap/
 
 > **Ao atualizar o `schema.sql`, rode o arquivo inteiro de novo no SQL Editor** *antes* do front-end novo ir ao ar. Ele é reexecutável e preserva os dados.
 
-### 4. Backend do webhook
+### 4. Backend do webhook (Vercel)
+1. Em [vercel.com](https://vercel.com) → **Add New → Project**, importe o repositório.
+2. **Root Directory = `backend`**. Framework Preset: *Other*. Não precisa de comando de build.
+3. Em **Environment Variables**, cadastre:
 
-**Opção A: Vercel (recomendada, não "dorme")**
-1. Importe o repositório na Vercel e defina **Root Directory = `backend`**.
-2. Cadastre as variáveis do `.env.example` em *Settings → Environment Variables*.
-3. A URL do webhook será `https://SEU-PROJETO.vercel.app/api/webhook`.
+   | Variável | Valor |
+   |---|---|
+   | `SUPABASE_URL` | Project URL do Supabase |
+   | `SUPABASE_SERVICE_ROLE_KEY` | Project Settings → API Keys → **secret** / `service_role` (**nunca** no front-end) |
+   | `META_VERIFY_TOKEN` | um texto aleatório que você inventa (repete no painel da Meta) |
+   | `META_APP_SECRET` | Meta → App Settings → Basic → App Secret |
+   | `SUPABASE_WEBHOOK_SECRET` | um texto longo e aleatório (repete no Vault, passo 6) |
 
-**Opção B: Render (Web Service)**
-1. *Root Directory* `backend`, *Build* `npm install`, *Start* `npm start`.
-2. Cadastre as variáveis de ambiente.
-3. A URL será `https://SEU-SERVICO.onrender.com/webhook`. No plano gratuito o serviço "dorme", e a primeira mensagem pode atrasar ou ficar presa em 🕓. A varredura automática de pendentes entra na Etapa C.
+   Para gerar valores aleatórios: `openssl rand -hex 32`.
+4. **Deploy**. A URL do webhook será `https://SEU-PROJETO.vercel.app/api/webhook`.
+5. Teste: abrir `https://SEU-PROJETO.vercel.app/api/webhook?hub.mode=subscribe&hub.verify_token=SEU_META_VERIFY_TOKEN&hub.challenge=ok` deve mostrar `ok`.
+
+> Alternativa: Render/VPS com `backend/server.js` (Fastify), rota `/webhook`. No Render gratuito o serviço "dorme", mas a varredura do passo 6 reenvia o que ficar para trás.
 
 ### 5. Meta (WhatsApp Business Cloud API)
-1. Em [developers.facebook.com](https://developers.facebook.com), crie um App do tipo *Business* e adicione o produto **WhatsApp**.
-2. Em **WhatsApp → Configuration → Webhook**, informe a URL do backend e o mesmo `META_VERIFY_TOKEN`. Assine o campo **messages**.
-3. Copie o **App Secret** (App Settings → Basic) para `META_APP_SECRET`. **Ele é obrigatório:** sem ele, o backend recusa todos os eventos.
-4. Copie o **Phone number ID** e gere um **token permanente** (System User no Business Manager).
-5. Cadastre o canal. O `phone_number_id_meta` é uma coluna normal; o **token** fica numa tabela que o front-end não consegue ler:
+1. Em [developers.facebook.com](https://developers.facebook.com) → **My Apps → Create App** → tipo **Business**, e adicione o produto **WhatsApp**.
+2. Em **WhatsApp → API Setup**, a Meta oferece um **número de teste** gratuito. Adicione o seu celular em *"To"* (até 5 números de teste) e confirme o código.
+3. Em **WhatsApp → Configuration → Webhook → Edit**:
+   - *Callback URL*: a URL do passo 4
+   - *Verify token*: o mesmo `META_VERIFY_TOKEN`
+   - Depois de salvar, em **Webhook fields**, assine **messages**.
+4. Copie o **Phone number ID** (em API Setup). O token temporário da tela expira em 24h; para produção, gere um **token permanente** (Business Settings → System Users → Generate token, com `whatsapp_business_messaging` e `whatsapp_business_management`).
+5. No SQL Editor, associe o número a um canal da sua empresa e grave o token:
    ```sql
-   update canais set phone_number_id_meta = '1234567890' where nome = 'WhatsApp Principal';
+   update canais set phone_number_id_meta = 'SEU_PHONE_NUMBER_ID' where nome = 'WhatsApp Principal';
 
    insert into canais_segredos (canal_id, token_meta)
-   select id, 'EAAG...' from canais where phone_number_id_meta = '1234567890'
+   select id, 'EAAG...' from canais where phone_number_id_meta = 'SEU_PHONE_NUMBER_ID'
    on conflict (canal_id) do update set token_meta = excluded.token_meta, atualizado_em = now();
    ```
-   Logado como admin, também dá para usar a RPC `definir_token_canal(canal_id, token)`.
 
-### 6. Envio de mensagens (Supabase → backend → Meta)
-Quando um atendente responde, o banco grava a mensagem com `status_leitura = 'pendente'`. Um **Database Webhook** do Supabase avisa o backend. O backend **reserva** a mensagem (`pendente → enviando`, de forma atômica, para que reentregas não dupliquem o envio), envia à Meta e atualiza o status: ✓ enviada, ✓✓ entregue, ✓✓ azul lida, ⚠ erro.
+### 6. Integração banco → backend (envio e varredura)
+Quando um atendente responde, o banco grava a mensagem como `pendente` e **avisa o backend na hora** (trigger com `pg_net`). O backend **reserva** a mensagem (`pendente → enviando`, de forma atômica: avisos repetidos não duplicam o envio), envia à Meta e atualiza o status: ✓ enviada, ✓✓ entregue, ✓✓ azul lida, ⚠ erro.
 
-Em **Database → Webhooks → Create a new hook**:
-- Tabela: `mensagens` · Evento: **Insert**
-- Tipo: HTTP Request · Método: **POST** · URL: a URL do backend
-- HTTP Headers: `x-webhook-secret: <mesmo valor de SUPABASE_WEBHOOK_SECRET>`
-- Timeout: o máximo permitido
+A cada minuto, uma **varredura** (`pg_cron`) cobre falhas: reenvia mensagens pendentes há mais de 30 s, marca como erro as pendentes há mais de 1 h e os envios travados (sem reenviar, para não duplicar) e aplica status da Meta que chegaram fora de ordem.
+
+1. **Database → Extensions**: ligue **pg_net** e **pg_cron**.
+2. No SQL Editor, guarde a URL e o segredo no **Vault** (ficam criptografados):
+   ```sql
+   select vault.create_secret('https://SEU-PROJETO.vercel.app/api/webhook', 'ligazap_backend_url');
+   select vault.create_secret('MESMO-VALOR-DO-SUPABASE_WEBHOOK_SECRET', 'ligazap_webhook_secret');
+   ```
+3. Rode o `sql/integracao.sql` inteiro.
+4. Confira:
+   ```sql
+   select jobname, schedule, active from cron.job;                                   -- ligazap-varredura
+   select status_code, content, created from net._http_response order by created desc limit 5;  -- 200
+   ```
+
+> Não configure também um "Database Webhook" pelo painel: o `integracao.sql` já faz esse papel.
 
 ---
 
@@ -135,12 +158,20 @@ cd backend && cp .env.example .env && npm install && npm run dev
 # Para a Meta alcançar sua máquina: npx ngrok http 3000
 ```
 
-### Testes de segurança do banco
-Rodam o `schema.sql` (duas vezes, para provar que é reexecutável), o `seed.sql` e mais de 50 verificações de RLS num Postgres local, com uma imitação mínima do Supabase (`tests/sql/00_supabase_stub.sql`):
+### Testes
+Banco: roda `schema.sql` e `integracao.sql` (duas vezes cada, para provar que são reexecutáveis), o `seed.sql` e mais de 70 verificações de RLS e integração num Postgres local, com uma imitação mínima do Supabase (`tests/sql/00_supabase_stub.sql`):
 
 ```bash
 PGHOST=localhost PGUSER=postgres tests/sql/run.sh
 ```
+
+Webhook: payloads no formato da Cloud API, com Supabase falso em memória e Meta simulada:
+
+```bash
+cd backend && npm test
+```
+
+Os dois rodam automaticamente no GitHub Actions a cada push.
 
 ---
 
@@ -162,7 +193,7 @@ PGHOST=localhost PGUSER=postgres tests/sql/run.sh
 - Usuário desativado ou empresa suspensa = sem acesso imediato.
 - Ninguém muda a **própria** função (evita escalada e empresa sem admin).
 - **CSP** restringe scripts e conexões às origens do projeto; o link de convite some da barra de endereço após ser lido.
-- O webhook exige **`X-Hub-Signature-256`** da Meta e o segredo do Database Webhook.
+- O webhook exige **`X-Hub-Signature-256`** da Meta e o segredo do banco (guardado no Vault) nos avisos de envio e na varredura.
 - Todo conteúdo exibido passa por `escaparHtml` (proteção contra XSS).
 
 ---
@@ -178,5 +209,5 @@ PGHOST=localhost PGUSER=postgres tests/sql/run.sh
 ## 🧭 Roteiro
 - **Etapa A – Banco** ✅ multiempresa, convites, RPCs, RLS revisada e testes
 - **Etapa B – Front-end** ✅ sinais de mudança (fila sempre atualizada), presença por batimento, CSP, deploy só do front via GitHub Actions
-- **Etapa C – Webhook** varredura de mensagens presas, corrida do status "sent", testes com payloads reais, deploy
-- **Etapa D – Comercial** templates, mídias, tela de configurações completa, relatórios, planos/cobrança, LGPD
+- **Etapa C – Webhook** ✅ integração via pg_net/pg_cron/Vault, varredura de mensagens presas, corrida do status "sent", testes automatizados · ⏳ deploy na Vercel e conexão com a Meta
+- **Etapa D – Comercial** templates (envio fora da janela de 24h), mídias, tela de configurações completa, relatórios, planos/cobrança, LGPD

@@ -42,7 +42,13 @@ jobs:
           node-version: 22
 
       - name: Verificação de sintaxe do JavaScript
-        run: for f in js/*.js backend/*.js backend/api/*.js; do node --check "$f"; done
+        run: for f in js/*.js backend/*.js backend/api/*.js backend/test/*.js; do node --check "$f"; done
+
+      - name: Testes do webhook (payloads da Meta)
+        working-directory: backend
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
 
   publicar:
     needs: testes
