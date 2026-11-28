@@ -4,16 +4,16 @@
  *
  * Onde encontrar os valores: Supabase Dashboard → Project Settings → API
  *   • Project URL          → SUPABASE_URL
- *   • anon / public key    → SUPABASE_ANON_KEY
+ *   • Publishable key (sb_publishable_…) ou anon key → SUPABASE_ANON_KEY
  *
  * A chave "anon" é PÚBLICA por design: a segurança real vem das políticas RLS
  * definidas em sql/schema.sql. NUNCA coloque a chave service_role no front-end.
  */
 // Versão fixa: uma atualização da biblioteca nunca muda o comportamento sem você saber
-import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
+import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/+esm';
 
-export const SUPABASE_URL = 'https://SEU-PROJETO.supabase.co';
-export const SUPABASE_ANON_KEY = 'SUA_CHAVE_ANON_PUBLICA';
+export const SUPABASE_URL = 'https://lcrypjoyqcjriplgoawh.supabase.co';
+export const SUPABASE_ANON_KEY = 'sb_publishable_tFB5o_WKkXIWxGG--JxqZA_krfVrOE3';
 
 /** Nome exibido na interface (troque pela sua marca). */
 export const NOME_PRODUTO = 'Ligazap';
