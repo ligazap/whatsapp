@@ -235,6 +235,18 @@ create table if not exists public.status_orfaos (
   primary key (wa_message_id, status)
 );
 
+-- Diário das chamadas recebidas pelo backend (Meta, banco, varredura), para
+-- diagnóstico: mostra se a Meta está chegando e por que algo foi recusado.
+-- Guardado por 7 dias. Só o backend usa (RLS ligada, sem políticas nem grants).
+create table if not exists public.webhook_registros (
+  id          bigint generated always as identity primary key,
+  recebido_em timestamptz not null default now(),
+  origem      text not null,
+  http_status integer not null,
+  detalhe     text
+);
+create index if not exists webhook_registros_recebido_idx on public.webhook_registros (recebido_em desc);
+
 -- Presença real: o front envia um "batimento" a cada minuto (registrar_presenca).
 -- Online = status_online (escolha da pessoa) e visto_em recente.
 alter table public.usuarios add column if not exists visto_em timestamptz;
@@ -884,6 +896,7 @@ alter table public.mensagens             enable row level security;
 alter table public.convites              enable row level security;
 alter table public.atendimentos_sinais   enable row level security;
 alter table public.status_orfaos         enable row level security;
+alter table public.webhook_registros     enable row level security;
 
 -- Remove políticas antigas (permite reexecutar o script)
 do $$

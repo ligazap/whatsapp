@@ -135,10 +135,29 @@ test('número da Meta sem canal cadastrado é ignorado sem erro', async () => {
   assert.equal((db.tabelas.mensagens ?? []).length, 0);
 });
 
-test('evento com assinatura de outro App Secret é recusado', async () => {
+test('evento com assinatura de outro App Secret é recusado e fica registrado', async () => {
   const r = await postMeta(eventoMensagem(), 'segredo-errado');
   assert.equal(r.status, 401);
   assert.equal((db.tabelas.mensagens ?? []).length, 0);
+  const [reg] = db.tabelas.webhook_registros;
+  assert.deepEqual([reg.origem, reg.http_status], ['meta', 401]);
+  assert.match(reg.detalhe, /META_APP_SECRET/);
+});
+
+test('diário registra evento aceito e número sem canal', async () => {
+  await postMeta(eventoMensagem());
+  await postMeta(eventoMensagem({ phoneNumberId: '999', id: 'wamid.X' }));
+  const detalhes = db.tabelas.webhook_registros.map((r) => `${r.http_status} ${r.detalhe}`);
+  assert.match(detalhes[0], /^200 canal Principal: 1 mensagem/);
+  assert.match(detalhes[1], /^200 phone_number_id 999 sem canal cadastrado/);
+});
+
+test('varredura sem trabalho não polui o diário', async () => {
+  await processarRequisicao({
+    method: 'POST', headers: { 'x-webhook-secret': process.env.SUPABASE_WEBHOOK_SECRET },
+    rawBody: JSON.stringify({ tipo: 'varredura' }),
+  });
+  assert.equal((db.tabelas.webhook_registros ?? []).length, 0);
 });
 
 // ---------------------------------------------------------------- saída

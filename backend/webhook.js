@@ -51,8 +51,33 @@ export function definirClienteSupabase(cliente) {
  * @param {{ method: string, query?: object, headers?: object, rawBody?: string }} req
  * @returns {Promise<{ status: number, body: string | object }>}
  */
-export async function processarRequisicao({ method, query = {}, headers = {}, rawBody = '' }) {
-  if (method === 'GET') return verificarWebhook(query);
+export async function processarRequisicao(req) {
+  const resultado = await tratarRequisicao(req);
+  const { registro, ...resposta } = resultado;
+  if (registro) await registrarChamada(registro.origem, resposta.status, registro.detalhe);
+  return resposta;
+}
+
+/**
+ * Diário de chamadas (tabela webhook_registros, só o backend acessa).
+ * Mostra no banco se a Meta está chegando e por que algo foi recusado.
+ * Nunca derruba a requisição: se o registro falhar, só avisa no console.
+ */
+async function registrarChamada(origem, httpStatus, detalhe) {
+  try {
+    const { error } = await db().from('webhook_registros')
+      .insert({ origem, http_status: httpStatus, detalhe: detalhe ? String(detalhe).slice(0, 500) : null });
+    if (error) console.warn('[registro] falhou:', error.message);
+  } catch (e) {
+    console.warn('[registro] falhou:', e.message);
+  }
+}
+
+async function tratarRequisicao({ method, query = {}, headers = {}, rawBody = '' }) {
+  if (method === 'GET') {
+    const r = verificarWebhook(query);
+    return { ...r, registro: { origem: 'meta-verificacao', detalhe: r.status === 200 ? 'verify token aceito' : 'verify token diferente do META_VERIFY_TOKEN' } };
+  }
   if (method !== 'POST') return { status: 405, body: 'Method Not Allowed' };
 
   let corpo;
@@ -65,46 +90,52 @@ export async function processarRequisicao({ method, query = {}, headers = {}, ra
   // --- Eventos da Meta ---------------------------------------------------
   if (corpo.object === 'whatsapp_business_account') {
     if (!assinaturaMetaValida(rawBody, headers['x-hub-signature-256'])) {
-      return { status: 401, body: 'Assinatura inválida' };
+      return {
+        status: 401, body: 'Assinatura inválida',
+        registro: { origem: 'meta', detalhe: headers['x-hub-signature-256'] ? 'assinatura não confere: META_APP_SECRET diferente do App Secret do app' : 'sem cabeçalho X-Hub-Signature-256' },
+      };
     }
     try {
-      await processarEventoMeta(corpo);
-      return { status: 200, body: 'EVENT_RECEIVED' };
+      const resumo = await processarEventoMeta(corpo);
+      return { status: 200, body: 'EVENT_RECEIVED', registro: { origem: 'meta', detalhe: resumo } };
     } catch (e) {
       // 500 faz a Meta reenviar; a deduplicação por wa_message_id evita duplicatas
       console.error('[meta] erro ao processar evento:', e);
-      return { status: 500, body: 'Erro interno' };
+      return { status: 500, body: 'Erro interno', registro: { origem: 'meta', detalhe: `erro: ${e.message}` } };
     }
   }
 
   // --- Database Webhook do Supabase (envio de mensagens) -----------------
   if (corpo.table === 'mensagens' && corpo.type === 'INSERT') {
     if (!segredoIgual(headers['x-webhook-secret'], process.env.SUPABASE_WEBHOOK_SECRET)) {
-      return { status: 401, body: 'Segredo inválido' };
+      return { status: 401, body: 'Segredo inválido', registro: { origem: 'banco-envio', detalhe: 'segredo diferente do SUPABASE_WEBHOOK_SECRET' } };
     }
     try {
       const resultado = await enviarMensagemSaida(corpo.record);
-      return { status: 200, body: resultado };
+      return { status: 200, body: resultado, registro: { origem: 'banco-envio', detalhe: JSON.stringify(resultado) } };
     } catch (e) {
       console.error('[saida] erro:', e);
-      return { status: 500, body: { ok: false, erro: e.message } };
+      return { status: 500, body: { ok: false, erro: e.message }, registro: { origem: 'banco-envio', detalhe: `erro: ${e.message}` } };
     }
   }
 
   // --- Varredura agendada (pg_cron) -------------------------------------
   if (corpo.tipo === 'varredura') {
     if (!segredoIgual(headers['x-webhook-secret'], process.env.SUPABASE_WEBHOOK_SECRET)) {
-      return { status: 401, body: 'Segredo inválido' };
+      return { status: 401, body: 'Segredo inválido', registro: { origem: 'varredura', detalhe: 'segredo diferente do SUPABASE_WEBHOOK_SECRET' } };
     }
     try {
-      return { status: 200, body: { ok: true, ...(await varrerMensagens()) } };
+      const r = await varrerMensagens();
+      // Varredura roda a cada minuto: só registra quando fez alguma coisa
+      const fezAlgo = Object.values(r).some((n) => n > 0);
+      return { status: 200, body: { ok: true, ...r }, registro: fezAlgo ? { origem: 'varredura', detalhe: JSON.stringify(r) } : null };
     } catch (e) {
       console.error('[varredura] erro:', e);
-      return { status: 500, body: { ok: false, erro: e.message } };
+      return { status: 500, body: { ok: false, erro: e.message }, registro: { origem: 'varredura', detalhe: `erro: ${e.message}` } };
     }
   }
 
-  return { status: 400, body: 'Evento não reconhecido' };
+  return { status: 400, body: 'Evento não reconhecido', registro: { origem: 'desconhecida', detalhe: rawBody.slice(0, 200) } };
 }
 
 // ===========================================================================
@@ -150,17 +181,25 @@ function assinaturaMetaValida(rawBody, assinatura) {
 // ===========================================================================
 // Entrada: Meta → Supabase
 // ===========================================================================
+/** Processa o evento e devolve um resumo legível para o diário de chamadas. */
 async function processarEventoMeta(corpo) {
+  const resumo = [];
   for (const entry of corpo.entry ?? []) {
     for (const change of entry.changes ?? []) {
-      if (change.field !== 'messages') continue;
-      const valor = change.value ?? {};
-
-      const canal = await buscarCanal(valor.metadata?.phone_number_id);
-      if (!canal) {
-        console.warn('[meta] phone_number_id sem canal cadastrado:', valor.metadata?.phone_number_id);
+      if (change.field !== 'messages') {
+        resumo.push(`campo "${change.field}" ignorado`);
         continue;
       }
+      const valor = change.value ?? {};
+      const pnid = valor.metadata?.phone_number_id;
+
+      const canal = await buscarCanal(pnid);
+      if (!canal) {
+        console.warn('[meta] phone_number_id sem canal cadastrado:', pnid);
+        resumo.push(`phone_number_id ${pnid} sem canal cadastrado (descartado)`);
+        continue;
+      }
+      resumo.push(`canal ${canal.nome}: ${(valor.messages ?? []).length} mensagem(ns), ${(valor.statuses ?? []).length} status`);
 
       const nomesPerfil = Object.fromEntries((valor.contacts ?? []).map((c) => [c.wa_id, c.profile?.name]));
 
@@ -172,6 +211,7 @@ async function processarEventoMeta(corpo) {
       }
     }
   }
+  return resumo.join('; ') || 'evento sem alterações';
 }
 
 async function buscarCanal(phoneNumberId) {
@@ -511,6 +551,10 @@ export async function varrerMensagens({ agora = Date.now() } = {}) {
   // 4) Status órfãos com mais de 1 dia (mensagens enviadas por fora do Ligazap)
   const { error: e4 } = await db().from('status_orfaos').delete().lt('recebido_em', antes(24 * 60 * MINUTO));
   if (e4) throw e4;
+
+  // 5) Diário de chamadas: guarda 7 dias
+  const { error: e5 } = await db().from('webhook_registros').delete().lt('recebido_em', antes(7 * 24 * 60 * MINUTO));
+  if (e5) throw e5;
 
   return resultado;
 }
