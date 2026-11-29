@@ -74,6 +74,13 @@ select cron.schedule(
   $$ select public.fn_avisar_backend('{"tipo": "varredura"}'::jsonb) $$
 );
 
+-- Limpeza diária do histórico do pg_cron (a varredura gera ~1.400 registros por dia)
+select cron.schedule(
+  'ligazap-limpar-historico-cron',
+  '17 4 * * *',
+  $$ delete from cron.job_run_details where end_time < now() - interval '7 days' $$
+);
+
 -- Conferir depois:
 --   select jobname, schedule, active from cron.job;
 --   select status_code, content, created from net._http_response order by created desc limit 10;

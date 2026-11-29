@@ -45,6 +45,8 @@ select teste.ok('mensagem do cliente não aciona envio', (select count(*) = 1 fr
 
 select teste.ok('varredura agendada a cada minuto',
   exists (select 1 from cron.job where jobname = 'ligazap-varredura' and schedule = '* * * * *'));
+select teste.ok('limpeza diária do histórico do cron agendada',
+  exists (select 1 from cron.job where jobname = 'ligazap-limpar-historico-cron'));
 do $$ begin execute (select command from cron.job where jobname = 'ligazap-varredura'); end $$;
 select teste.ok('varredura chama o backend com tipo=varredura',
   (select body ->> 'tipo' = 'varredura' from net.chamadas order by id desc limit 1));
