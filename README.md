@@ -102,6 +102,7 @@ ligazap/
 
    Para gerar valores aleatórios: `openssl rand -hex 32`.
 4. **Deploy**. A URL do webhook será `https://SEU-PROJETO.vercel.app/api/webhook`.
+   - Em **Settings → Deployment Protection**, deixe **Vercel Authentication desligada** (ou só para *Preview*). Se ela proteger a produção, a Meta e o Supabase recebem um redirecionamento para o login da Vercel e nada chega ao backend. O backend tem a própria proteção (assinatura da Meta e segredo do banco).
 5. Teste: abrir `https://SEU-PROJETO.vercel.app/api/webhook?hub.mode=subscribe&hub.verify_token=SEU_META_VERIFY_TOKEN&hub.challenge=ok` deve mostrar `ok`.
 
 > Alternativa: Render/VPS com `backend/server.js` (Fastify), rota `/webhook`. No Render gratuito o serviço "dorme", mas a varredura do passo 6 reenvia o que ficar para trás.
