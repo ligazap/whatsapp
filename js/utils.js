@@ -34,6 +34,7 @@ const ICONES = {
   relogio: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
   nota: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
   whatsapp: '<path d="M3 21l1.65-3.8a9 9 0 1 1 3.4 2.9L3 21" /><path d="M9 10a.5.5 0 0 0 1 0V9a.5.5 0 0 0-1 0v1a5 5 0 0 0 5 5h1a.5.5 0 0 0 0-1h-1a.5.5 0 0 0 0 1" />',
+  sino: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
   cadeado: '<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
 };
 
@@ -181,6 +182,7 @@ let audioCtx = null;
 let ultimoSom = 0;
 
 export function tocarNotificacao() {
+  try { if (localStorage.getItem('ligazap.som') === 'off') return; } catch { /* sem armazenamento */ }
   const agora = Date.now();
   if (agora - ultimoSom < 1500) return; // evita "metralhadora" de sons
   ultimoSom = agora;

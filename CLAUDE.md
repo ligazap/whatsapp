@@ -101,7 +101,7 @@ avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy co
 
 ### Testes (rode antes de todo commit que mexa no código)
 ```bash
-tests/sql/run.sh                 # banco: 88 de segurança + 15 de integração (Postgres local do hook)
+tests/sql/run.sh                 # banco: 97 de segurança + 15 de integração (Postgres local do hook)
 cd backend && npm test           # webhook: 26 testes, com Supabase falso e Meta simulada
 ```
 O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem.
@@ -180,6 +180,11 @@ select jobname, schedule, active from cron.job;
   recolhíveis (Em atendimento, Em espera com tempo de espera, Com outros atendentes, Encerrados),
   avatar nas mensagens, seletor de emojis (`js/emojis.js`), histórico do contato e painel direito com
   cronômetro, Variáveis, Anotações e Mensagens predefinidas.
-- **Etapa D (comercial), a seguir:** responder com citação, mídias com Supabase Storage, tela de
+- ✅ Etapa D, parte 4: menu "•••" nos cartões, linha do tempo (duração, TME via
+  `atendimentos.primeiro_atendimento_em`, filtros), edição de contato em janela, etiquetas
+  (`etiquetas`, `contato_etiquetas`), menu do atendente (alertas sonoros, editar nome, equipes com
+  chave liga/desliga em `usuario_departamentos.recebendo` via RPC `definir_recebimento_equipe`).
+- **Etapa D (comercial), a seguir:** "Iniciar conversa" com categorias de modelo e janela de 24 h,
+  responder com citação, mídias com Supabase Storage, tela de
   Configurações (canais, departamentos, equipe), relatórios (TMA, TME, volume), mover funções `fn_*` para um schema privado (aviso do advisor), índices nas FKs
   compostas, build do Tailwind (sair do CDN), planos e cobrança, LGPD.

@@ -46,11 +46,11 @@
     <aside id="painel-lista" class="w-full md:w-[340px] shrink-0 bg-lista border-r border-borda flex flex-col min-h-0">
       <!-- Perfil do atendente -->
       <header class="perfil-topo">
-        <button id="btn-status" class="relative shrink-0 rounded-full" title="Alterar disponibilidade">
+        <button id="btn-status" class="relative shrink-0 rounded-full" title="Opções do atendente" aria-haspopup="menu">
           <div id="rail-avatar" class="avatar avatar-perfil">--</div>
           <span id="rail-status-dot" class="status-dot offline"></span>
         </button>
-        <div class="min-w-0 flex-1">
+        <div class="min-w-0 flex-1 cursor-pointer" id="perfil-abrir-menu" title="Opções do atendente">
           <p id="perfil-nome" class="font-semibold text-[15px] truncate leading-tight">—</p>
           <p id="perfil-resumo" class="text-xs text-suave truncate">—</p>
           <p id="perfil-status" class="text-[11px] text-suave"></p>
@@ -58,6 +58,21 @@
         <button id="btn-pausa" class="btn-icone" title="Pausar (ficar indisponível)"><span data-icone="pausa"></span></button>
         <button id="btn-sair-mobile" class="btn-icone md:hidden" title="Sair"><span data-icone="sair"></span></button>
       </header>
+
+      <div id="menu-perfil" class="menu-perfil hidden" role="menu">
+        <p class="secao-titulo mb-1">Opções do atendente</p>
+        <button type="button" class="menu-item" id="opcao-som"><span data-icone="sino" data-icone-classe="w-4 h-4"></span><span id="texto-som">Desativar alertas sonoros</span></button>
+        <button type="button" class="menu-item" id="opcao-perfil"><span data-icone="nota" data-icone-classe="w-4 h-4"></span>Editar perfil</button>
+        <form id="form-perfil" class="hidden flex gap-2 py-1">
+          <input id="perfil-novo-nome" class="campo campo-sm flex-1 min-w-0" maxlength="120" required />
+          <button class="btn btn-primario btn-sm">Salvar</button>
+        </form>
+        <button type="button" class="menu-item" id="opcao-contato"><span data-icone="mais" data-icone-classe="w-4 h-4"></span>Adicionar contato / iniciar conversa</button>
+        <button type="button" class="menu-item" id="opcao-sair"><span data-icone="sair" data-icone-classe="w-4 h-4"></span>Sair</button>
+        <hr class="my-2 border-borda" />
+        <p class="secao-titulo mb-1">Equipes <span class="normal-case font-normal tracking-normal">(receber fila)</span></p>
+        <div id="minhas-equipes" class="space-y-1 text-sm"></div>
+      </div>
 
       <div class="px-3 pt-3 pb-2 flex gap-2">
         <label class="campo-busca flex-1 min-w-0">
@@ -165,7 +180,7 @@
           <span id="det-cronometro" class="cronometro hidden mt-2" title="Tempo desde que o responsável atual assumiu">00:00:00</span>
           <div class="flex gap-2 mt-3">
             <button type="button" class="btn btn-secundario btn-sm" data-rolar="secao-notas"><span data-icone="nota" data-icone-classe="w-4 h-4"></span>Anotações</button>
-            <button type="button" class="btn btn-secundario btn-sm" data-rolar="secao-contato"><span data-icone="usuarios" data-icone-classe="w-4 h-4"></span>Contato</button>
+            <button type="button" id="btn-editar-contato" class="btn btn-secundario btn-sm"><span data-icone="usuarios" data-icone-classe="w-4 h-4"></span>Editar contato</button>
           </div>
         </div>
 
@@ -183,24 +198,6 @@
           </form>
         </div>
 
-        <details id="secao-contato" class="px-4 py-3 border-b border-borda">
-          <summary class="secao-titulo cursor-pointer select-none">Dados do contato</summary>
-          <form id="form-contato" class="space-y-3 mt-3">
-            <div>
-              <label class="rotulo" for="det-nome">Nome</label>
-              <input id="det-nome" class="campo campo-sm" maxlength="120" />
-            </div>
-            <div>
-              <label class="rotulo" for="det-email">E-mail</label>
-              <input id="det-email" type="email" class="campo campo-sm" maxlength="160" placeholder="cliente@email.com" />
-            </div>
-            <div>
-              <label class="rotulo" for="det-observacoes">Observações</label>
-              <textarea id="det-observacoes" rows="3" class="campo campo-sm resize-none" placeholder="Observações sobre o contato"></textarea>
-            </div>
-            <button id="btn-salvar-contato" type="submit" class="btn btn-secundario btn-sm w-full justify-center">Salvar contato</button>
-          </form>
-        </details>
 
         <div class="px-4 py-3">
           <p class="secao-titulo mb-2 flex items-center gap-1.5"><span data-icone="info" data-icone-classe="w-3.5 h-3.5"></span>Mensagens predefinidas</p>
@@ -308,17 +305,70 @@
     </div>
   </div>
 
-  <!-- ================= Modal: Histórico do contato ================= -->
-  <div id="modal-historico" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="titulo-modal-historico">
+  <!-- ================= Menu de contexto do cartão ================= -->
+  <div id="menu-contexto" class="menu-contexto hidden" role="menu">
+    <button type="button" class="menu-item" data-acao="modelo"><span data-icone="modelo" data-icone-classe="w-4 h-4"></span>Enviar modelo de mensagem</button>
+    <button type="button" class="menu-item" data-acao="historico"><span data-icone="historico" data-icone-classe="w-4 h-4"></span>Linha do tempo</button>
+    <button type="button" class="menu-item" data-acao="editar"><span data-icone="nota" data-icone-classe="w-4 h-4"></span>Editar contato e etiquetas</button>
+    <button type="button" class="menu-item" data-acao="assumir"><span data-icone="assumir" data-icone-classe="w-4 h-4"></span>Assumir atendimento</button>
+    <button type="button" class="menu-item" data-acao="transferir"><span data-icone="transferir" data-icone-classe="w-4 h-4"></span>Transferir atendimento</button>
+    <button type="button" class="menu-item" data-acao="encerrar"><span data-icone="fechar" data-icone-classe="w-4 h-4"></span>Finalizar atendimento</button>
+    <button type="button" class="menu-item" data-acao="reabrir"><span data-icone="reabrir" data-icone-classe="w-4 h-4"></span>Reabrir atendimento</button>
+  </div>
+
+  <!-- ================= Modal: Edição do contato ================= -->
+  <div id="modal-contato" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="titulo-modal-contato">
     <div class="modal-caixa max-w-lg">
       <header class="modal-cabecalho">
         <div>
-          <h3 id="titulo-modal-historico" class="text-base font-semibold">Histórico de atendimentos</h3>
+          <h3 id="titulo-modal-contato" class="text-base font-semibold">Edição do contato</h3>
+          <p class="text-xs text-suave mt-0.5">Telefone: <span id="contato-telefone-fixo" class="font-medium"></span> (o número não pode ser alterado)</p>
+        </div>
+        <button type="button" class="btn-icone -mr-2 -mt-1" data-fechar-modal title="Fechar"><span data-icone="fechar"></span></button>
+      </header>
+      <div class="modal-corpo">
+        <div>
+          <form id="form-contato" class="space-y-3">
+            <div>
+              <label class="rotulo" for="det-nome">Nome</label>
+              <input id="det-nome" class="campo campo-sm" maxlength="120" />
+            </div>
+            <div>
+              <label class="rotulo" for="det-email">E-mail</label>
+              <input id="det-email" type="email" class="campo campo-sm" maxlength="160" placeholder="cliente@email.com" />
+            </div>
+            <div>
+              <label class="rotulo" for="det-observacoes">Observações</label>
+              <textarea id="det-observacoes" rows="3" class="campo campo-sm resize-none" placeholder="Observações sobre o contato"></textarea>
+            </div>
+            <div>
+              <span class="rotulo">Etiquetas</span>
+              <div id="contato-etiquetas" class="flex flex-wrap gap-1.5"></div>
+            </div>
+            <div class="flex justify-end"><button id="btn-salvar-contato" type="submit" class="btn btn-primario">Salvar</button></div>
+          </form>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= Modal: Histórico do contato ================= -->
+  <div id="modal-historico" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="titulo-modal-historico">
+    <div class="modal-caixa max-w-3xl">
+      <header class="modal-cabecalho">
+        <div>
+          <h3 id="titulo-modal-historico" class="text-base font-semibold flex items-center gap-1.5"><span data-icone="historico" data-icone-classe="w-4 h-4"></span>Linha do tempo</h3>
           <p id="historico-contato" class="text-xs text-suave mt-0.5"></p>
         </div>
         <button type="button" class="btn-icone -mr-2 -mt-1" data-fechar-modal title="Fechar"><span data-icone="fechar"></span></button>
       </header>
-      <div id="historico-lista" class="modal-corpo space-y-2 max-h-[60vh] overflow-y-auto"></div>
+      <form id="historico-filtros" class="px-5 pt-3 flex flex-wrap gap-2">
+        <select id="historico-status" class="campo campo-sm w-40"><option value="">Todos</option><option value="encerrado">Encerrados</option><option value="aberto">Em aberto</option></select>
+        <select id="historico-limite" class="campo campo-sm w-32"><option value="10">10 últimos</option><option value="30">30 últimos</option><option value="100">100 últimos</option></select>
+        <input id="historico-protocolo" class="campo campo-sm flex-1 min-w-[140px]" placeholder="Protocolo" />
+        <button class="btn btn-primario btn-sm">Pesquisar</button>
+      </form>
+      <div id="historico-lista" class="modal-corpo space-y-2 max-h-[60vh] overflow-y-auto linha-do-tempo"></div>
     </div>
   </div>
 
@@ -364,6 +414,7 @@
       </header>
       <div class="abas px-3" role="tablist">
         <button type="button" class="aba ativa" data-config="respostas">Respostas rápidas</button>
+        <button type="button" class="aba" data-config="etiquetas">Etiquetas</button>
         <button type="button" class="aba" data-config="equipe" data-so-admin>Equipe</button>
         <button type="button" class="aba" data-config="saudacao" data-so-admin>Saudação</button>
       </div>
@@ -385,6 +436,16 @@
             <button type="submit" class="btn btn-primario btn-sm">Salvar resposta</button>
           </div>
         </form>
+      </div>
+
+      <div data-painel-config="etiquetas" class="modal-corpo space-y-3 hidden">
+        <div id="lista-etiquetas-config" class="flex flex-wrap gap-2"></div>
+        <form id="form-etiqueta" class="flex gap-2 items-center border-t border-borda pt-3">
+          <input id="etiqueta-nome" class="campo campo-sm flex-1" maxlength="40" placeholder="Nova etiqueta (ex.: VIP, Retorno, Convênio)" required />
+          <input id="etiqueta-cor" type="color" value="#53bdeb" class="w-10 h-9 rounded cursor-pointer" title="Cor" />
+          <button class="btn btn-primario btn-sm">Criar</button>
+        </form>
+        <p class="dica">Clique em uma etiqueta para apagá-la. A equipe marca os contatos em "Editar contato".</p>
       </div>
 
       <div data-painel-config="saudacao" class="modal-corpo space-y-3 hidden">

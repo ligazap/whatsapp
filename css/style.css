@@ -503,3 +503,27 @@ details[open] > summary::before { content: '▾ '; }
 .msg-linha.continuacao { margin-top: 1px; }
 
 .campo-busca input { min-width: 0; width: 100%; }
+
+/* Menus (contexto do cartão e opções do atendente) */
+.menu-contexto, .menu-perfil {
+  position: fixed; z-index: 60; min-width: 240px; padding: .4rem; border-radius: 10px;
+  background: rgb(var(--cor-painel)); border: 1px solid rgb(var(--cor-borda)); box-shadow: 0 12px 32px rgb(0 0 0 / .18);
+}
+.menu-perfil { position: absolute; left: .75rem; right: .75rem; top: 4.6rem; padding: .8rem; }
+#painel-lista { position: relative; }
+.menu-item { display: flex; align-items: center; gap: .7rem; width: 100%; text-align: left; padding: .5rem .6rem; border-radius: 8px; font-size: .85rem; }
+.menu-item:hover { background: rgb(var(--cor-elevado)); }
+.item-menu { padding: 0 .3rem; border-radius: 6px; color: rgb(var(--cor-suave)); font-weight: 700; letter-spacing: 1px; line-height: 1; }
+.item-menu:hover { background: rgb(var(--cor-elevado)); color: rgb(var(--cor-texto)); }
+.etiqueta { display: inline-flex; align-items: center; gap: .25rem; font-size: .66rem; font-weight: 600; padding: .05rem .4rem; border-radius: 999px;
+  color: var(--etq-cor); background: color-mix(in srgb, var(--etq-cor) 14%, transparent); border: 1px solid color-mix(in srgb, var(--etq-cor) 35%, transparent); }
+.etiqueta-opcao { cursor: pointer; opacity: .45; font-size: .78rem; padding: .2rem .6rem; }
+.etiqueta-opcao.marcada { opacity: 1; }
+.chave { width: 34px; height: 18px; border-radius: 999px; background: rgb(var(--cor-borda)); position: relative; flex-shrink: 0; transition: background .15s; }
+.chave::after { content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 999px; background: #fff; transition: transform .15s; }
+.chave.ligada { background: rgb(var(--cor-destaque)); }
+.chave.ligada::after { transform: translateX(16px); }
+/* Linha do tempo */
+.linha-do-tempo .historico-item { display: flex; gap: .9rem; align-items: flex-start; }
+.tl-icone { width: 40px; height: 40px; border-radius: 999px; display: grid; place-items: center; flex-shrink: 0; background: #25d366; color: #fff; }
+.tl-meta { font-size: .74rem; color: rgb(var(--cor-suave)); display: flex; flex-wrap: wrap; gap: .2rem .9rem; margin-top: .2rem; }

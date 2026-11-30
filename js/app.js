@@ -23,7 +23,7 @@ import {
 // ---------------------------------------------------------------------------
 const CAMPOS_ATENDIMENTO = `
   id, codigo_ticket, status, contato_id, canal_id, departamento_id, usuario_id,
-  ultima_mensagem, ultima_mensagem_em, ultima_msg_cliente_em, assumido_em, nao_lidas, criado_em, atualizado_em, encerrado_em,
+  ultima_mensagem, ultima_mensagem_em, ultima_msg_cliente_em, assumido_em, primeiro_atendimento_em, nao_lidas, criado_em, atualizado_em, encerrado_em,
   contato:contatos ( id, nome, ddi, numero_telefone, email, observacoes ),
   canal:canais ( id, nome, numero_whatsapp ),
   departamento:departamentos ( id, nome, cor_identificacao ),
@@ -38,6 +38,8 @@ const estado = {
   canais: [],
   usuarios: [],
   modelos: [],
+  etiquetas: [],
+  contatoEtiquetas: new Map(), // contato_id → Set(etiqueta_id)
   aba: 'meus',
   busca: '',
   filtroDepartamento: '',
@@ -208,8 +210,36 @@ async function carregarAtendimentos() {
 
   estado.atendimentos.clear();
   [...abertos.data, ...encerrados.data].forEach((a) => estado.atendimentos.set(a.id, a));
+  await carregarEtiquetas();
   renderizarLista();
 }
+
+// ---------------------------------------------------------------------------
+// Etiquetas de contato
+// ---------------------------------------------------------------------------
+async function carregarEtiquetas() {
+  const contatos = [...new Set([...estado.atendimentos.values()].map((a) => a.contato_id))];
+  const [etq, rel] = await Promise.all([
+    supabase.from('etiquetas').select('id, nome, cor_identificacao').order('nome'),
+    contatos.length
+      ? supabase.from('contato_etiquetas').select('contato_id, etiqueta_id').in('contato_id', contatos.slice(0, 300))
+      : Promise.resolve({ data: [] }),
+  ]);
+  estado.etiquetas = etq.error ? [] : etq.data;
+  estado.contatoEtiquetas = new Map();
+  for (const r of rel.data ?? []) {
+    if (!estado.contatoEtiquetas.has(r.contato_id)) estado.contatoEtiquetas.set(r.contato_id, new Set());
+    estado.contatoEtiquetas.get(r.contato_id).add(r.etiqueta_id);
+  }
+}
+
+function etiquetasDoContato(contatoId) {
+  const ids = estado.contatoEtiquetas.get(contatoId) ?? new Set();
+  return estado.etiquetas.filter((e) => ids.has(e.id));
+}
+
+const htmlEtiqueta = (e) =>
+  `<span class="etiqueta" style="--etq-cor:${escaparHtml(e.cor_identificacao)}">${escaparHtml(e.nome)}</span>`;
 
 async function recarregarAtendimento(id) {
   const { data, error } = await supabase.from('atendimentos').select(CAMPOS_ATENDIMENTO).eq('id', id).maybeSingle();
@@ -349,7 +379,9 @@ function htmlItemLista(a, grupo) {
           <span class="truncate">${escaparHtml(a.departamento?.nome ?? 'Fila geral')}</span>
           ${grupo === 'outros' && a.responsavel ? `<span class="truncate">· ${escaparHtml(a.responsavel.nome)}</span>` : ''}
           ${desde ? `<span class="tempo-espera ml-auto" title="Tempo de espera">${icone('relogio', 'w-3 h-3')}<span data-desde="${escaparHtml(desde)}"></span></span>` : ''}
+          ${etiquetasDoContato(a.contato_id).slice(0, 2).map(htmlEtiqueta).join('')}
           ${!desde ? `<span class="font-mono ml-auto">${escaparHtml(a.codigo_ticket)}</span>` : ''}
+          <span class="item-menu ${desde ? '' : ''}" role="button" tabindex="0" data-menu="${a.id}" title="Ações">•••</span>
         </div>
       </div>
     </button>`;
@@ -745,6 +777,7 @@ function renderizarInfoTicket() {
     ['🏷 Departamento', a.departamento ? chipDepartamento(a.departamento) : 'Fila geral'],
     ['🏷 Responsável', escaparHtml(a.responsavel?.nome ?? '—')],
     ['🏷 E-mail', escaparHtml(a.contato?.email || 'Vazio')],
+    ['🏷 Etiquetas', etiquetasDoContato(a.contato_id).map(htmlEtiqueta).join(' ') || 'Nenhuma'],
   ];
   if (a.encerrado_em) linhas.push(['Encerrado em', formatarDataHora(a.encerrado_em)]);
   $('det-info').innerHTML = linhas
@@ -764,8 +797,27 @@ async function salvarContato(ev) {
   const botao = $('btn-salvar-contato');
   botao.disabled = true;
   const { error } = await supabase.from('contatos').update(dados).eq('id', a.contato.id);
+  if (error) { botao.disabled = false; return toast(`Erro ao salvar contato: ${error.message}`, 'erro'); }
+
+  // Etiquetas: aplica só a diferença
+  const antes = estado.contatoEtiquetas.get(a.contato_id) ?? new Set();
+  const depois = new Set([...document.querySelectorAll('#contato-etiquetas .marcada')].map((el) => el.dataset.etiqueta));
+  const novas = [...depois].filter((id) => !antes.has(id));
+  const removidas = [...antes].filter((id) => !depois.has(id));
+  const erros = [];
+  if (novas.length) {
+    const r = await supabase.from('contato_etiquetas').insert(novas.map((etiqueta_id) => ({ contato_id: a.contato_id, etiqueta_id })));
+    if (r.error) erros.push(r.error.message);
+  }
+  if (removidas.length) {
+    const r = await supabase.from('contato_etiquetas').delete().eq('contato_id', a.contato_id).in('etiqueta_id', removidas);
+    if (r.error) erros.push(r.error.message);
+  }
   botao.disabled = false;
-  if (error) return toast(`Erro ao salvar contato: ${error.message}`, 'erro');
+  if (erros.length) toast(`Etiquetas: ${erros[0]}`, 'erro');
+  else estado.contatoEtiquetas.set(a.contato_id, depois);
+  fecharModal($('modal-contato'));
+  renderizarInfoTicket();
 
   // Atualiza o contato em todos os tickets carregados
   for (const at of estado.atendimentos.values()) {
@@ -868,6 +920,7 @@ async function abrirConfig(aba = 'respostas') {
   $('erro-convite').classList.add('hidden');
   trocarAbaConfig(admin ? aba : 'respostas');
   carregarRespostas();
+  renderizarEtiquetasConfig();
   if (admin) {
     const { data } = await supabase.from('empresas').select('saudacao_automatica').eq('id', estado.perfil.empresa_id).maybeSingle();
     $('saudacao-texto').value = data?.saudacao_automatica ?? '';
@@ -938,32 +991,227 @@ function atualizarCronometro() {
 }
 
 // ---------------------------------------------------------------------------
+// Menu "•••" do cartão
+// ---------------------------------------------------------------------------
+let idMenu = null;
+function abrirMenuContexto(gatilho) {
+  idMenu = gatilho.dataset.menu;
+  const a = estado.atendimentos.get(idMenu);
+  if (!a) return;
+  const meu = a.usuario_id === estado.perfil.id;
+  const visivel = {
+    modelo: podeResponder(a), historico: true, editar: true,
+    assumir: a.status === 'pendente',
+    transferir: a.status !== 'encerrado',
+    encerrar: a.status === 'ativo' && (meu || ehGestor()),
+    reabrir: a.status === 'encerrado' && (meu || ehGestor()),
+  };
+  const menu = $('menu-contexto');
+  menu.querySelectorAll('[data-acao]').forEach((b) => b.classList.toggle('hidden', !visivel[b.dataset.acao]));
+  menu.classList.remove('hidden');
+  const r = gatilho.getBoundingClientRect();
+  const alto = menu.offsetHeight;
+  menu.style.left = `${Math.max(8, Math.min(r.right - menu.offsetWidth, window.innerWidth - menu.offsetWidth - 8))}px`;
+  menu.style.top = `${r.bottom + alto + 8 > window.innerHeight ? r.top - alto - 4 : r.bottom + 4}px`;
+}
+
+async function executarAcaoMenu(ev) {
+  const acao = ev.target.closest('[data-acao]')?.dataset.acao;
+  if (!acao || !idMenu) return;
+  $('menu-contexto').classList.add('hidden');
+  await selecionarAtendimento(idMenu);
+  ({
+    modelo: abrirModalModelo, historico: abrirHistorico, editar: abrirEdicaoContato,
+    assumir: acaoAssumir, transferir: abrirTransferir, encerrar: acaoEncerrar, reabrir: acaoReabrir,
+  })[acao]?.();
+}
+
+function fecharMenus() {
+  $('menu-contexto').classList.add('hidden');
+  $('menu-perfil').classList.add('hidden');
+}
+
+// ---------------------------------------------------------------------------
+// Edição do contato (com etiquetas)
+// ---------------------------------------------------------------------------
+function abrirEdicaoContato() {
+  const a = atual();
+  if (!a) return;
+  renderizarDetalhesContato();
+  $('contato-telefone-fixo').textContent = formatarTelefone(a.contato?.ddi, a.contato?.numero_telefone);
+  const marcadas = estado.contatoEtiquetas.get(a.contato_id) ?? new Set();
+  $('contato-etiquetas').innerHTML = estado.etiquetas.length
+    ? estado.etiquetas.map((e) => `<button type="button" class="etiqueta etiqueta-opcao ${marcadas.has(e.id) ? 'marcada' : ''}"
+        data-etiqueta="${e.id}" style="--etq-cor:${escaparHtml(e.cor_identificacao)}">${escaparHtml(e.nome)}</button>`).join('')
+    : `<p class="text-xs text-suave">Nenhuma etiqueta criada.${ehGestor() ? ' Crie em ⚙️ Configurações → Etiquetas.' : ''}</p>`;
+  abrirModal($('modal-contato'));
+}
+
+// ---------------------------------------------------------------------------
+// Etiquetas (Configurações; admin e supervisor)
+// ---------------------------------------------------------------------------
+function renderizarEtiquetasConfig() {
+  $('lista-etiquetas-config').innerHTML = estado.etiquetas.length
+    ? estado.etiquetas.map((e) => `<button type="button" class="etiqueta etiqueta-opcao marcada" data-apagar-etiqueta="${e.id}"
+        title="Apagar" style="--etq-cor:${escaparHtml(e.cor_identificacao)}">${escaparHtml(e.nome)} ✕</button>`).join('')
+    : '<p class="text-sm text-suave">Nenhuma etiqueta ainda.</p>';
+  $('form-etiqueta').classList.toggle('hidden', !ehGestor());
+}
+
+async function criarEtiqueta(ev) {
+  ev.preventDefault();
+  const { error } = await supabase.from('etiquetas').insert({
+    nome: $('etiqueta-nome').value.trim(), cor_identificacao: $('etiqueta-cor').value,
+  });
+  if (error) return toast(error.code === '23505' ? 'Já existe uma etiqueta com esse nome.' : error.message, 'erro');
+  $('etiqueta-nome').value = '';
+  await carregarEtiquetas();
+  renderizarEtiquetasConfig();
+}
+
+async function apagarEtiqueta(ev) {
+  const b = ev.target.closest('[data-apagar-etiqueta]');
+  if (!b || !ehGestor()) return;
+  const e = estado.etiquetas.find((x) => x.id === b.dataset.apagarEtiqueta);
+  if (!confirm(`Apagar a etiqueta "${e.nome}"? Ela sai de todos os contatos.`)) return;
+  const { error } = await supabase.from('etiquetas').delete().eq('id', e.id);
+  if (error) return toast(error.message, 'erro');
+  await carregarEtiquetas();
+  renderizarEtiquetasConfig();
+  renderizarLista();
+}
+
+// ---------------------------------------------------------------------------
+// Opções do atendente (menu do perfil)
+// ---------------------------------------------------------------------------
+async function alternarMenuPerfil() {
+  const menu = $('menu-perfil');
+  const abrir = menu.classList.contains('hidden');
+  menu.classList.toggle('hidden', !abrir);
+  if (!abrir) return;
+  $('form-perfil').classList.add('hidden');
+  let somLigado = true;
+  try { somLigado = localStorage.getItem('ligazap.som') !== 'off'; } catch { /* padrão: ligado */ }
+  $('texto-som').textContent = somLigado ? 'Desativar alertas sonoros' : 'Ativar alertas sonoros';
+  const { data, error } = await supabase.from('usuario_departamentos')
+    .select('departamento_id, recebendo, departamento:departamentos ( nome )')
+    .eq('usuario_id', estado.perfil.id);
+  $('minhas-equipes').innerHTML = error ? '<p class="text-xs text-suave">Equipes indisponíveis.</p>'
+    : data.length ? data.map((d) => `
+        <button type="button" class="menu-item" data-equipe="${d.departamento_id}" data-recebendo="${d.recebendo}">
+          <span class="chave ${d.recebendo ? 'ligada' : ''}"></span>${escaparHtml(d.departamento?.nome ?? 'Equipe')}
+        </button>`).join('')
+      : `<p class="text-xs text-suave">Você ainda não está em nenhuma equipe${ehGestor() ? ' (gestores veem todas as filas)' : ''}.</p>`;
+}
+
+function alternarSom() {
+  let ligado = true;
+  try {
+    ligado = localStorage.getItem('ligazap.som') === 'off';
+    localStorage.setItem('ligazap.som', ligado ? 'on' : 'off');
+  } catch { /* sem armazenamento */ }
+  $('texto-som').textContent = ligado ? 'Desativar alertas sonoros' : 'Ativar alertas sonoros';
+  toast(ligado ? 'Alertas sonoros ativados.' : 'Alertas sonoros desativados.', 'info', 2000);
+}
+
+async function salvarPerfil(ev) {
+  ev.preventDefault();
+  const nome = $('perfil-novo-nome').value.trim();
+  const { error } = await supabase.from('usuarios').update({ nome }).eq('id', estado.perfil.id);
+  if (error) return toast(error.message, 'erro');
+  estado.perfil.nome = nome;
+  renderizarPerfil();
+  $('form-perfil').classList.add('hidden');
+  toast('Perfil atualizado.', 'sucesso', 2000);
+}
+
+async function alternarEquipe(ev) {
+  const b = ev.target.closest('[data-equipe]');
+  if (!b) return;
+  const recebendo = b.dataset.recebendo !== 'true';
+  const { error } = await supabase.rpc('definir_recebimento_equipe', { p_departamento_id: b.dataset.equipe, p_recebendo: recebendo });
+  if (error) return toast(error.message, 'erro');
+  b.dataset.recebendo = String(recebendo);
+  b.querySelector('.chave').classList.toggle('ligada', recebendo);
+  toast(recebendo ? 'Você voltou a receber esta fila.' : 'Você não recebe mais esta fila.', 'info', 2200);
+  await carregarAtendimentos();
+}
+
+async function alternarDisponibilidade() {
+  const novo = !estado.perfil.status_online;
+  try {
+    await definirStatusOnline(novo);
+    atualizarStatusUI(novo);
+    toast(novo ? 'Você está disponível.' : 'Você está em pausa.', 'info', 2000);
+  } catch (e) { toast(e.message, 'erro'); }
+}
+
+// ---------------------------------------------------------------------------
 // Histórico de atendimentos do contato
 // ---------------------------------------------------------------------------
+function duracaoHumana(ms) {
+  const min = Math.round(ms / 60000);
+  if (min < 1) return 'poucos segundos';
+  if (min < 60) return `${min} minuto${min > 1 ? 's' : ''}`;
+  const h = Math.round(min / 60);
+  if (h < 24) return `${h} hora${h > 1 ? 's' : ''}`;
+  const d = Math.round(h / 24);
+  return `${d} dia${d > 1 ? 's' : ''}`;
+}
+const tempoAtras = (iso) => `há ${duracaoHumana(Date.now() - new Date(iso).getTime())}`;
+
 async function abrirHistorico() {
   const a = atual();
   if (!a) return;
   $('historico-contato').textContent = `${a.contato?.nome ?? ''} · ${formatarTelefone(a.contato?.ddi, a.contato?.numero_telefone)}`;
+  $('historico-filtros').reset();
+  abrirModal($('modal-historico'));
+  await carregarLinhaDoTempo();
+}
+
+async function carregarLinhaDoTempo(ev) {
+  ev?.preventDefault();
+  const a = atual();
+  if (!a) return;
   const lista = $('historico-lista');
   lista.innerHTML = '<div class="spinner mx-auto"></div>';
-  abrirModal($('modal-historico'));
-  const { data, error } = await supabase.from('atendimentos')
-    .select('id, codigo_ticket, status, criado_em, encerrado_em, ultima_mensagem, responsavel:usuarios ( nome ), departamento:departamentos ( nome )')
-    .eq('contato_id', a.contato_id).order('criado_em', { ascending: false }).limit(30);
+  let consulta = supabase.from('atendimentos')
+    .select('id, codigo_ticket, status, criado_em, encerrado_em, primeiro_atendimento_em, ultima_mensagem, canal:canais ( nome ), responsavel:usuarios ( nome ), departamento:departamentos ( nome )')
+    .eq('contato_id', a.contato_id)
+    .order('criado_em', { ascending: false })
+    .limit(Number($('historico-limite').value) || 10);
+  const filtro = $('historico-status').value;
+  if (filtro === 'encerrado') consulta = consulta.eq('status', 'encerrado');
+  if (filtro === 'aberto') consulta = consulta.in('status', ['pendente', 'ativo']);
+  const protocolo = $('historico-protocolo').value.trim();
+  if (protocolo) consulta = consulta.ilike('codigo_ticket', `%${protocolo.replace(/[%_]/g, '')}%`);
+  const { data, error } = await consulta;
   if (error) { lista.innerHTML = `<p class="erro">${escaparHtml(error.message)}</p>`; return; }
-  lista.innerHTML = data.map((h) => `
-    <button type="button" class="historico-item ${h.id === a.id ? 'opacity-60' : ''}" data-historico="${h.id}">
-      <div class="flex justify-between gap-2 text-sm">
-        <span class="font-mono font-semibold">${escaparHtml(h.codigo_ticket)}</span>
-        ${chipStatus(h.status)}
-      </div>
-      <div class="text-xs text-suave mt-1">${formatarDataHora(h.criado_em)}${h.encerrado_em ? ` → ${formatarDataHora(h.encerrado_em)}` : ''}
-        · ${escaparHtml(h.departamento?.nome ?? 'Fila geral')} · ${escaparHtml(h.responsavel?.nome ?? 'sem responsável')}</div>
-      <div class="text-xs mt-1 truncate">${escaparHtml(h.ultima_mensagem ?? '')}</div>
-    </button>`).join('') || '<p class="text-sm text-suave">Nenhum atendimento encontrado.</p>';
-  if (data.length && !ehGestor()) {
-    lista.insertAdjacentHTML('beforeend', '<p class="dica">Você vê os atendimentos que foram seus e os que estão na fila dos seus departamentos.</p>');
-  }
+
+  const situacao = { pendente: 'Em espera', ativo: 'Em atendimento', encerrado: 'Encerrado' };
+  lista.innerHTML = data.map((h) => {
+    const fim = h.encerrado_em ? new Date(h.encerrado_em) : new Date();
+    const duracao = duracaoHumana(fim - new Date(h.criado_em));
+    const tme = h.primeiro_atendimento_em ? formatarDuracao(new Date(h.primeiro_atendimento_em) - new Date(h.criado_em)) : null;
+    return `
+      <button type="button" class="historico-item ${h.id === a.id ? 'ring-1 ring-destaque' : ''}" data-historico="${h.id}">
+        <span class="tl-icone">${icone('whatsapp', 'w-5 h-5')}</span>
+        <span class="flex-1 min-w-0">
+          <span class="flex justify-between gap-3">
+            <span class="font-semibold">Chat • ${escaparHtml(h.canal?.nome ?? 'WhatsApp')} – ${h.encerrado_em ? `${duracao} de duração` : `em andamento há ${duracao}`}</span>
+            <span class="text-xs font-semibold shrink-0">${tempoAtras(h.criado_em)}</span>
+          </span>
+          <span class="tl-meta">
+            <span>🔑 Protocolo: ${escaparHtml(h.codigo_ticket)}</span>
+            ${h.responsavel ? `<span>👤 Agente: ${escaparHtml(h.responsavel.nome)}</span>` : ''}
+            <span>🚩 Status: ${situacao[h.status] ?? h.status}</span>
+            <span>👥 Equipe: ${escaparHtml(h.departamento?.nome ?? 'Fila geral')}</span>
+            ${tme ? `<span title="Tempo de espera até ser atendido">⏱ TME: ${tme}</span>` : ''}
+            <span class="ml-auto">${formatarDataHora(h.criado_em)}</span>
+          </span>
+        </span>
+      </button>`;
+  }).join('') || '<p class="text-sm text-suave">Nenhum atendimento encontrado.</p>';
 }
 
 async function abrirDoHistorico(ev) {
@@ -1110,6 +1358,7 @@ function autoAjustarAltura(el) {
 
 function vincularEventos() {
   $('lista-atendimentos').addEventListener('click', (ev) => {
+    if (ev.target.closest('[data-menu]')) return;
     const item = ev.target.closest('[data-id]');
     if (item) selecionarAtendimento(item.dataset.id);
   });
@@ -1143,14 +1392,7 @@ function vincularEventos() {
     if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); enviarMensagem(); }
   });
 
-  $('btn-status').addEventListener('click', async () => {
-    const novo = !estado.perfil.status_online;
-    try {
-      await definirStatusOnline(novo);
-      atualizarStatusUI(novo);
-      toast(novo ? 'Você está online.' : 'Você está offline.', 'info', 2000);
-    } catch (e) { toast(e.message, 'erro'); }
-  });
+
   $('btn-sair').addEventListener('click', logout);
   $('btn-sair-mobile').addEventListener('click', logout);
 
@@ -1167,10 +1409,33 @@ function vincularEventos() {
   $('btn-modelo').addEventListener('click', abrirModalModelo);
   $('btn-historico').addEventListener('click', abrirHistorico);
   $('historico-lista').addEventListener('click', abrirDoHistorico);
-  $('btn-pausa').addEventListener('click', () => $('btn-status').click());
+  $('btn-pausa').addEventListener('click', alternarDisponibilidade);
+  $('btn-status').addEventListener('click', alternarMenuPerfil);
+  $('perfil-abrir-menu').addEventListener('click', alternarMenuPerfil);
+  $('opcao-som').addEventListener('click', alternarSom);
+  $('opcao-perfil').addEventListener('click', () => {
+    $('perfil-novo-nome').value = estado.perfil.nome;
+    $('form-perfil').classList.toggle('hidden');
+  });
+  $('form-perfil').addEventListener('submit', salvarPerfil);
+  $('opcao-contato').addEventListener('click', () => { fecharMenus(); abrirModalAtendimento(); });
+  $('opcao-sair').addEventListener('click', logout);
+  $('minhas-equipes').addEventListener('click', alternarEquipe);
+  $('historico-filtros').addEventListener('submit', carregarLinhaDoTempo);
+  $('btn-editar-contato').addEventListener('click', abrirEdicaoContato);
+  $('contato-etiquetas').addEventListener('click', (ev) => ev.target.closest('[data-etiqueta]')?.classList.toggle('marcada'));
+  $('menu-contexto').addEventListener('click', executarAcaoMenu);
+  $('form-etiqueta').addEventListener('submit', criarEtiqueta);
+  $('lista-etiquetas-config').addEventListener('click', apagarEtiqueta);
+  document.addEventListener('click', (ev) => {
+    if (!ev.target.closest('#menu-contexto, [data-menu]')) $('menu-contexto').classList.add('hidden');
+    if (!ev.target.closest('#menu-perfil, #btn-status, #perfil-abrir-menu')) $('menu-perfil').classList.add('hidden');
+  });
   $('btn-filtros').addEventListener('click', () => $('painel-filtros').classList.toggle('hidden'));
   $('btn-tema').addEventListener('click', alternarTema);
   $('lista-atendimentos').addEventListener('click', (ev) => {
+    const menu = ev.target.closest('[data-menu]');
+    if (menu) { ev.stopPropagation(); abrirMenuContexto(menu); return; }
     const cab = ev.target.closest('[data-alternar-grupo]');
     if (!cab) return;
     const g = cab.dataset.alternarGrupo;

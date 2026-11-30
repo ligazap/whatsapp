@@ -389,6 +389,51 @@ select teste.ok('sem saudação quando a janela de 24 h está fechada',
   (select count(*) = 1 from public.mensagens where atendimento_id = :'fila_saud' and remetente_nome = 'Automático'));
 
 -- -----------------------------------------------------------------------------
+-- TME, etiquetas e recebimento por equipe
+-- -----------------------------------------------------------------------------
+select teste.ok('primeiro atendimento registrado (base do TME)',
+  (select primeiro_atendimento_em is not null and primeiro_atendimento_em >= criado_em from public.atendimentos where id = :'fila_saud'));
+
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select teste.passa('admin cria etiqueta', $$insert into public.etiquetas (nome, cor_identificacao) values ('VIP', '#f5a623')$$);
+select id as etq from public.etiquetas where nome = 'VIP' \gset
+select id as ct_carla from public.contatos where numero_telefone = '85980000555' \gset
+reset role;
+
+select set_config('request.jwt.claim.sub', teste.uid('sergio@loja-a.com'), false);
+set role authenticated;
+select teste.passa('equipe marca contato com etiqueta', format($$insert into public.contato_etiquetas (contato_id, etiqueta_id) values (%L, %L)$$, :'ct_carla', :'etq'));
+select teste.ok('etiqueta do contato fica na empresa certa',
+  (select count(*) = 1 from public.contato_etiquetas where contato_id = :'ct_carla'));
+select teste.passa('equipe desmarca etiqueta', format($$delete from public.contato_etiquetas where contato_id = %L and etiqueta_id = %L$$, :'ct_carla', :'etq'));
+select teste.falha('Sérgio não liga equipe da qual não faz parte',
+  format($$select public.definir_recebimento_equipe(%L, false)$$, (select id from public.departamentos where nome = 'Suporte' and empresa_id = :'emp_a')), 'não faz parte');
+reset role;
+
+select set_config('request.jwt.claim.sub', teste.uid('bruno@loja-b.com'), false);
+set role authenticated;
+select teste.ok('outra empresa não vê etiquetas de A', (select count(*) = 0 from public.etiquetas));
+select teste.falha('outra empresa não etiqueta contato de A',
+  format($$insert into public.contato_etiquetas (contato_id, etiqueta_id) values (%L, %L)$$, :'ct_carla', :'etq'), 'violates');
+reset role;
+
+-- Atendente que desliga a equipe deixa de ver a fila dela
+insert into public.usuario_departamentos (empresa_id, usuario_id, departamento_id)
+select :'emp_a', u.id, d.id from public.usuarios u, public.departamentos d
+where u.email = 'sergio@loja-a.com' and d.nome = 'Comercial' and d.empresa_id = :'emp_a';
+update public.usuarios set funcao = 'atendente' where email = 'sergio@loja-a.com';
+select set_config('request.jwt.claim.sub', teste.uid('sergio@loja-a.com'), false);
+set role authenticated;
+select count(*) as fila_com from public.atendimentos where status = 'pendente' and departamento_id = (select id from public.departamentos where nome = 'Comercial' and empresa_id = :'emp_a') \gset
+select public.definir_recebimento_equipe((select id from public.departamentos where nome = 'Comercial' and empresa_id = :'emp_a'), false);
+select teste.ok('com a equipe desligada, a fila dela some',
+  :fila_com > 0 and (select count(*) = 0 from public.atendimentos where status = 'pendente'
+                     and departamento_id = (select id from public.departamentos where nome = 'Comercial' and empresa_id = :'emp_a')));
+reset role;
+update public.usuarios set funcao = 'supervisor' where email = 'sergio@loja-a.com';
+
+-- -----------------------------------------------------------------------------
 -- Relatório
 -- -----------------------------------------------------------------------------
 \o

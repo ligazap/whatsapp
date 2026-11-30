@@ -312,6 +312,34 @@ alter table public.empresas add column if not exists saudacao_automatica text
 -- Quando o responsável atual assumiu (cronômetro do atendimento no painel)
 alter table public.atendimentos add column if not exists assumido_em timestamptz;
 
+-- Primeira vez que o ticket foi assumido (TME = primeiro_atendimento_em - criado_em)
+alter table public.atendimentos add column if not exists primeiro_atendimento_em timestamptz;
+update public.atendimentos set primeiro_atendimento_em = coalesce(assumido_em, criado_em)
+where primeiro_atendimento_em is null and status <> 'pendente';
+
+-- Etiquetas (tags) de contato
+create table if not exists public.etiquetas (
+  id                uuid primary key default gen_random_uuid(),
+  empresa_id        uuid not null references public.empresas (id) on delete cascade,
+  nome              text not null check (char_length(nome) between 1 and 40),
+  cor_identificacao text not null default '#53bdeb' check (cor_identificacao ~ '^#[0-9a-fA-F]{6}$'),
+  criado_em         timestamptz not null default now(),
+  unique (empresa_id, nome),
+  unique (id, empresa_id)
+);
+
+create table if not exists public.contato_etiquetas (
+  contato_id  uuid not null,
+  etiqueta_id uuid not null,
+  empresa_id  uuid not null references public.empresas (id) on delete cascade,
+  primary key (contato_id, etiqueta_id),
+  foreign key (contato_id, empresa_id) references public.contatos (id, empresa_id) on delete cascade,
+  foreign key (etiqueta_id, empresa_id) references public.etiquetas (id, empresa_id) on delete cascade
+);
+
+-- O atendente escolhe de quais equipes (departamentos) recebe a fila
+alter table public.usuario_departamentos add column if not exists recebendo boolean not null default true;
+
 -- Presença real: o front envia um "batimento" a cada minuto (registrar_presenca).
 -- Online = status_online (escolha da pessoa) e visto_em recente.
 alter table public.usuarios add column if not exists visto_em timestamptz;
@@ -360,7 +388,7 @@ create or replace function public.fn_meus_departamentos()
 returns setof uuid language sql stable security definer set search_path = '' as $$
   select ud.departamento_id
   from public.usuario_departamentos ud
-  where ud.usuario_id = public.fn_usuario_atual_id()
+  where ud.usuario_id = public.fn_usuario_atual_id() and ud.recebendo
 $$;
 
 -- Regra central de visibilidade de um atendimento (sempre dentro da empresa):
@@ -448,6 +476,9 @@ begin
   elsif tg_op = 'INSERT' or new.usuario_id is distinct from old.usuario_id or old.status <> 'ativo' then
     new.assumido_em := now();
   end if;
+  if new.assumido_em is not null and new.primeiro_atendimento_em is null then
+    new.primeiro_atendimento_em := new.assumido_em;
+  end if;
   return new;
 end $$;
 
@@ -472,7 +503,8 @@ end $$;
 do $$
 declare t text;
 begin
-  foreach t in array array['departamentos', 'usuario_departamentos', 'canais', 'contatos', 'respostas_rapidas'] loop
+  foreach t in array array['departamentos', 'usuario_departamentos', 'canais', 'contatos', 'respostas_rapidas',
+                           'etiquetas', 'contato_etiquetas'] loop
     execute format('drop trigger if exists trg_%s_empresa on public.%I', t, t);
     execute format('create trigger trg_%s_empresa before insert on public.%I
                     for each row execute function public.fn_forcar_empresa()', t, t);
@@ -1014,6 +1046,18 @@ returns void language sql security definer set search_path = '' as $$
   update public.usuarios set visto_em = now() where id = public.fn_usuario_atual_id();
 $$;
 
+-- 5.10 O próprio atendente liga/desliga o recebimento da fila de uma equipe sua
+create or replace function public.definir_recebimento_equipe(p_departamento_id uuid, p_recebendo boolean)
+returns void language plpgsql security definer set search_path = '' as $$
+declare v_eu public.usuarios := public.fn_exigir_usuario();
+begin
+  update public.usuario_departamentos set recebendo = coalesce(p_recebendo, true)
+  where usuario_id = v_eu.id and departamento_id = p_departamento_id;
+  if not found then
+    raise exception 'Você não faz parte desta equipe.' using errcode = '42501';
+  end if;
+end $$;
+
 -- -----------------------------------------------------------------------------
 -- 6. PRIVILÉGIOS (camada extra além da RLS)
 --    Começa do zero e libera só o necessário, coluna a coluna.
@@ -1059,6 +1103,11 @@ grant select, delete                on public.respostas_rapidas to authenticated
 grant insert (atalho, conteudo), update (atalho, conteudo) on public.respostas_rapidas to authenticated;
 
 grant select, delete                on public.anotacoes to authenticated;
+
+grant select, delete                on public.etiquetas to authenticated;
+grant insert (nome, cor_identificacao), update (nome, cor_identificacao) on public.etiquetas to authenticated;
+grant select, delete                on public.contato_etiquetas to authenticated;
+grant insert (contato_id, etiqueta_id) on public.contato_etiquetas to authenticated;
 grant insert (atendimento_id, texto) on public.anotacoes to authenticated;
 
 -- Modelos: só leitura (o backend sincroniza com a Meta)
@@ -1082,7 +1131,8 @@ grant execute on function
   public.marcar_como_lido(uuid),
   public.criar_convite(text, public.funcao_usuario),
   public.definir_token_canal(uuid, text),
-  public.registrar_presenca()
+  public.registrar_presenca(),
+  public.definir_recebimento_equipe(uuid, boolean)
 to authenticated;
 
 -- O backend (service_role) precisa de acesso total às tabelas
@@ -1108,6 +1158,8 @@ alter table public.webhook_registros     enable row level security;
 alter table public.modelos_mensagem      enable row level security;
 alter table public.respostas_rapidas     enable row level security;
 alter table public.anotacoes             enable row level security;
+alter table public.etiquetas             enable row level security;
+alter table public.contato_etiquetas     enable row level security;
 
 -- Remove políticas antigas (permite reexecutar o script)
 do $$
@@ -1117,7 +1169,8 @@ begin
            where schemaname = 'public'
              and tablename in ('empresas','usuarios','departamentos','usuario_departamentos','canais',
                                'canais_segredos','contatos','atendimentos','mensagens','convites',
-                               'atendimentos_sinais','modelos_mensagem','respostas_rapidas','anotacoes')
+                               'atendimentos_sinais','modelos_mensagem','respostas_rapidas','anotacoes',
+                               'etiquetas','contato_etiquetas')
   loop
     execute format('drop policy if exists %I on public.%I', p.policyname, p.tablename);
   end loop;
@@ -1237,6 +1290,23 @@ create policy anotacoes_insert on public.anotacoes for insert to authenticated
 create policy anotacoes_delete on public.anotacoes for delete to authenticated
   using (empresa_id = (select public.fn_empresa_atual())
          and (usuario_id = (select public.fn_usuario_atual_id()) or (select public.fn_is_gestor())));
+
+-- ETIQUETAS: a equipe vê e marca contatos; admin/supervisor criam e editam
+create policy etiquetas_select on public.etiquetas for select to authenticated
+  using (empresa_id = (select public.fn_empresa_atual()));
+create policy etiquetas_insert on public.etiquetas for insert to authenticated
+  with check (empresa_id = (select public.fn_empresa_atual()) and (select public.fn_is_gestor()));
+create policy etiquetas_update on public.etiquetas for update to authenticated
+  using (empresa_id = (select public.fn_empresa_atual()) and (select public.fn_is_gestor()))
+  with check (empresa_id = (select public.fn_empresa_atual()));
+create policy etiquetas_delete on public.etiquetas for delete to authenticated
+  using (empresa_id = (select public.fn_empresa_atual()) and (select public.fn_is_gestor()));
+create policy contato_etiquetas_select on public.contato_etiquetas for select to authenticated
+  using (empresa_id = (select public.fn_empresa_atual()));
+create policy contato_etiquetas_insert on public.contato_etiquetas for insert to authenticated
+  with check (empresa_id = (select public.fn_empresa_atual()));
+create policy contato_etiquetas_delete on public.contato_etiquetas for delete to authenticated
+  using (empresa_id = (select public.fn_empresa_atual()));
 
 -- SINAIS: toda a equipe da empresa (só id + status, sem dados do cliente)
 create policy sinais_select on public.atendimentos_sinais for select to authenticated
