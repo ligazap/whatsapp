@@ -189,7 +189,20 @@ select jobname, schedule, active from cron.job;
   de modelo com pesquisa, ordenação, variáveis e prévia.
 - 🧭 Para reproduzir o IZ.chat: preferir vídeo curto de tela + roteiro das regras + manual; nunca
   copiar código/marca deles nem usar dados reais de pacientes.
-- **Etapa D (comercial), a seguir:** responder com citação, mídias (galeria, áudio), contatos,
-  configurações completas, relatórios com Supabase Storage, tela de
+- **Roteiro (mapeado a partir da estrutura do IZ.chat, ordem de prioridade):**
+  1. Fila de espera com posição (mensagem automática "Você é o número N na fila").
+  2. Finalizar com motivo (tabulação) — base dos relatórios.
+  3. Pausas com motivo (ex.: almoço), com horário de início.
+  4. Campos personalizados por empresa (variáveis do atendimento: nome do paciente, operadora,
+     validade da autorização, especialidade, profissional…), exibidos em "Variáveis".
+  5. Transferir com abas Agentes/Equipes, aviso de equipe sem agentes online e motivo.
+  6. Responder com citação e "Ler mais…" em mensagens longas.
+  7. Horário de atendimento (mensagem automática fora do expediente).
+  8. Avaliação (NPS) ao encerrar.
+  9. Mídias: galeria (imagens, vídeos, áudios, arquivos), download, encaminhar, áudio gravado.
+  10. Contatos: em atendimento/espera, recentes, grupos de contatos, vincular contatos.
+  11. Perfil do agente (codinome mostrado ao cliente, ramal); respostas rápidas em grupos.
+  12. Relatórios (TMA, TME, volume, motivos de encerramento, NPS); acabamento comercial.
+  Fora do escopo por enquanto: outros canais (Instagram, Telegram etc.) e ligações. com Supabase Storage, tela de
   Configurações (canais, departamentos, equipe), relatórios (TMA, TME, volume), mover funções `fn_*` para um schema privado (aviso do advisor), índices nas FKs
   compostas, build do Tailwind (sair do CDN), planos e cobrança, LGPD.
