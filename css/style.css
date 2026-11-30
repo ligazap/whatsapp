@@ -1,21 +1,48 @@
 /* ==========================================================================
-   Ligazap — Tema escuro
+   Ligazap — temas
    As cores são canais RGB para permitir opacidade no Tailwind (bg-destaque/20).
-   Para mudar o tema inteiro, edite apenas este :root.
+   Tema claro é o padrão (inspirado no WhatsApp); o escuro vale com
+   <html data-tema="escuro"> (botão de tema na barra lateral).
    ========================================================================== */
 :root {
-  --cor-fundo: 11 20 26;          /* #0b141a */
-  --cor-painel: 17 27 33;         /* #111b21 */
-  --cor-elevado: 32 44 51;        /* #202c33 */
-  --cor-borda: 42 57 66;          /* #2a3942 */
-  --cor-texto: 233 237 239;       /* #e9edef */
-  --cor-suave: 134 150 160;       /* #8696a0 */
-  --cor-destaque: 0 168 132;      /* #00a884 */
-  --cor-destaque-forte: 6 207 156;/* #06cf9c */
-  --cor-bolha-saida: 0 92 75;     /* #005c4b */
-  --cor-bolha-entrada: 32 44 51;  /* #202c33 */
+  --cor-fundo: 240 242 245;         /* #f0f2f5 */
+  --cor-painel: 255 255 255;
+  --cor-elevado: 240 242 245;       /* hover, campos */
+  --cor-borda: 222 226 230;
+  --cor-texto: 17 27 33;            /* #111b21 */
+  --cor-suave: 102 119 129;         /* #667781 */
+  --cor-destaque: 0 168 132;        /* #00a884 */
+  --cor-destaque-forte: 0 128 105;  /* #008069 */
+  --cor-bolha-saida: 217 253 211;   /* #d9fdd3 */
+  --cor-bolha-entrada: 255 255 255;
+  --cor-perigo: 220 38 38;
+  --cor-alerta: 234 88 12;          /* laranja do cronômetro */
+  --cor-rail: 233 237 239;
+  --cor-lista: 247 248 250;
+  --cor-chat: 239 234 226;          /* #efeae2 */
+  --cor-avatar: 2 119 189;          /* azul dos avatares */
+  --texto-no-destaque: 255 255 255;
+  color-scheme: light;
+}
+
+:root[data-tema="escuro"] {
+  --cor-fundo: 11 20 26;
+  --cor-painel: 17 27 33;
+  --cor-elevado: 32 44 51;
+  --cor-borda: 42 57 66;
+  --cor-texto: 233 237 239;
+  --cor-suave: 134 150 160;
+  --cor-destaque: 0 168 132;
+  --cor-destaque-forte: 6 207 156;
+  --cor-bolha-saida: 0 92 75;
+  --cor-bolha-entrada: 32 44 51;
   --cor-perigo: 239 68 68;
   --cor-alerta: 245 166 35;
+  --cor-rail: 17 27 33;
+  --cor-lista: 17 27 33;
+  --cor-chat: 11 20 26;
+  --cor-avatar: 2 119 189;
+  --texto-no-destaque: 3 20 15;
   color-scheme: dark;
 }
 
@@ -52,11 +79,11 @@ code { font-size: .85em; background: rgb(var(--cor-elevado)); padding: .1rem .3r
 .btn:active:not(:disabled) { transform: translateY(1px); }
 .btn:disabled { opacity: .6; }
 .btn-sm { padding: .4rem .75rem; font-size: .8125rem; }
-.btn-primario { background: rgb(var(--cor-destaque)); color: #03140f; font-weight: 600; }
+.btn-primario { background: rgb(var(--cor-destaque)); color: rgb(var(--texto-no-destaque)); font-weight: 600; }
 .btn-primario:hover:not(:disabled) { background: rgb(var(--cor-destaque-forte)); }
 .btn-secundario { background: rgb(var(--cor-elevado)); color: rgb(var(--cor-texto)); border-color: rgb(var(--cor-borda)); }
 .btn-secundario:hover:not(:disabled) { background: rgb(var(--cor-borda)); }
-.btn-perigo { background: rgb(var(--cor-perigo) / .15); color: #fca5a5; }
+.btn-perigo { background: rgb(var(--cor-perigo) / .12); color: rgb(var(--cor-perigo)); }
 .btn-perigo:hover:not(:disabled) { background: rgb(var(--cor-perigo) / .25); }
 
 .btn-icone {
@@ -95,7 +122,7 @@ select.campo option { background: rgb(var(--cor-painel)); }
 .dica { font-size: .72rem; color: rgb(var(--cor-suave)); margin-top: .4rem; min-height: 1rem; }
 .secao-titulo { font-size: .7rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: rgb(var(--cor-suave)); }
 .erro {
-  background: rgb(var(--cor-perigo) / .1); color: #fca5a5;
+  background: rgb(var(--cor-perigo) / .08); color: rgb(var(--cor-perigo));
   border: 1px solid rgb(var(--cor-perigo) / .3);
   padding: .6rem .75rem; border-radius: 8px; font-size: .8rem;
 }
@@ -171,7 +198,7 @@ select.campo option { background: rgb(var(--cor-painel)); }
 .badge-nao-lidas {
   min-width: 1.25rem; height: 1.25rem; padding: 0 .35rem; border-radius: 999px; flex-shrink: 0;
   display: inline-flex; align-items: center; justify-content: center;
-  background: rgb(var(--cor-destaque)); color: #03140f; font-size: .68rem; font-weight: 700;
+  background: rgb(var(--cor-destaque)); color: rgb(var(--texto-no-destaque)); font-size: .68rem; font-weight: 700;
 }
 
 .chip {
@@ -202,7 +229,7 @@ select.campo option { background: rgb(var(--cor-painel)); }
 .btn-enviar {
   width: 44px; height: 44px; border-radius: 999px; flex-shrink: 0;
   display: inline-flex; align-items: center; justify-content: center;
-  background: rgb(var(--cor-destaque)); color: #03140f; transition: background-color .15s, transform .05s;
+  background: rgb(var(--cor-destaque)); color: rgb(var(--texto-no-destaque)); transition: background-color .15s, transform .05s;
 }
 .btn-enviar:hover { background: rgb(var(--cor-destaque-forte)); }
 .btn-enviar:active { transform: scale(.95); }
@@ -357,3 +384,122 @@ select.campo option { background: rgb(var(--cor-painel)); }
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .72rem; font-weight: 600;
   padding: .1rem .45rem; border-radius: 6px; background: rgb(245 166 35 / .15); color: #f5a623;
 }
+
+/* ==========================================================================
+   Visual 2 (inspirado no fluxo do IZ.chat / WhatsApp)
+   ========================================================================== */
+.bg-rail { background: rgb(var(--cor-rail)); }
+.bg-lista { background: rgb(var(--cor-lista)); }
+.chat-fundo { background-color: rgb(var(--cor-chat)); }
+.chat-fundo::before { opacity: .35; }
+
+.perfil-topo {
+  display: flex; align-items: center; gap: .75rem; padding: .9rem 1rem;
+  background: rgb(var(--cor-rail)); border-bottom: 1px solid rgb(var(--cor-borda));
+}
+.avatar-perfil { width: 46px; height: 46px; font-size: 1rem; background: #0b2e4a !important; }
+.btn-novo {
+  width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center; flex-shrink: 0;
+  background: rgb(var(--cor-destaque)); color: rgb(var(--texto-no-destaque));
+}
+.btn-novo:hover { background: rgb(var(--cor-destaque-forte)); }
+.campo-busca { background: rgb(var(--cor-painel)); }
+.icone-whatsapp { color: #25d366; display: inline-flex; }
+.btn-icone-perigo:hover { color: rgb(var(--cor-perigo)); background: rgb(var(--cor-perigo) / .08); }
+.avatar { background: rgb(var(--cor-avatar)); }
+
+/* Grupos da lista */
+.grupo-cabecalho {
+  width: 100%; display: flex; align-items: center; gap: .6rem; padding: .7rem .5rem .5rem;
+  font-size: .9rem; color: rgb(var(--cor-texto));
+}
+.grupo-cabecalho .grupo-icone { color: rgb(var(--cor-suave)); }
+.grupo-contador {
+  margin-left: auto; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px;
+  background: rgb(var(--cor-texto) / .75); color: rgb(var(--cor-painel)); font-size: .7rem; font-weight: 700;
+  display: inline-grid; place-items: center;
+}
+.grupo-seta { transition: transform .15s; color: rgb(var(--cor-suave)); }
+.grupo.recolhido .grupo-seta { transform: rotate(-90deg); }
+.grupo.recolhido .grupo-itens { display: none; }
+.grupo-itens { display: flex; flex-direction: column; gap: .45rem; }
+
+/* Cartões de conversa */
+.item-atendimento {
+  display: flex; gap: .7rem; align-items: center; width: 100%; text-align: left; position: relative;
+  padding: .7rem .75rem; border-radius: 10px; background: rgb(var(--cor-painel));
+  border: 1px solid rgb(var(--cor-borda)); box-shadow: 0 1px 1px rgb(0 0 0 / .04);
+}
+.item-atendimento:hover { background: rgb(var(--cor-painel)); border-color: rgb(var(--cor-destaque) / .5); }
+.item-atendimento.selecionado { background: rgb(var(--cor-painel)); border-color: rgb(var(--cor-destaque)); box-shadow: 0 0 0 1px rgb(var(--cor-destaque)); }
+.item-atendimento.selecionado::before { display: none; }
+.item-atendimento .avatar { width: 50px; height: 50px; font-size: 1.05rem; }
+.item-nome { font-size: .92rem; }
+.item-previa { font-size: .78rem; font-weight: 600; color: rgb(var(--cor-texto) / .85); }
+.item-previa.lida { font-weight: 400; color: rgb(var(--cor-suave)); }
+.badge-nao-lidas { background: rgb(var(--cor-perigo)); color: #fff; }
+.item-rodape { font-size: .7rem; color: rgb(var(--cor-suave)); display: flex; align-items: center; gap: .4rem; margin-top: .3rem; }
+.tempo-espera { display: inline-flex; align-items: center; gap: .2rem; font-variant-numeric: tabular-nums; }
+
+/* Cabeçalho do chat */
+.chat-cabecalho { background: rgb(var(--cor-fundo)); border-bottom: 1px solid rgb(var(--cor-borda)); min-height: 72px; }
+
+/* Mensagens com avatar */
+.msg-linha { align-items: flex-end; gap: .5rem; }
+.msg-avatar {
+  width: 32px; height: 32px; border-radius: 999px; flex-shrink: 0; display: grid; place-items: center;
+  color: #fff; font-size: .7rem; font-weight: 700; background: rgb(var(--cor-avatar));
+}
+.msg-avatar.oculto { visibility: hidden; }
+.bolha { box-shadow: 0 1px .5px rgb(0 0 0 / .13); max-width: min(70%, 560px); }
+.bolha-entrada .bolha-autor { color: rgb(var(--cor-avatar)); }
+.bolha-saida .bolha-autor { color: rgb(var(--cor-destaque-forte)); }
+.msg-sistema span { background: rgb(var(--cor-painel)); color: rgb(var(--cor-suave)); box-shadow: 0 1px .5px rgb(0 0 0 / .1); }
+.separador-data span { background: rgb(var(--cor-painel)); color: rgb(var(--cor-suave)); box-shadow: 0 1px .5px rgb(0 0 0 / .1); }
+
+/* Rodapé do chat */
+.chat-rodape { background: rgb(var(--cor-fundo)); border-top: 1px solid rgb(var(--cor-borda)); }
+.campo-mensagem { background: rgb(var(--cor-painel)); }
+.aviso-janela {
+  margin-bottom: .5rem; font-size: .78rem; padding: .5rem .75rem; border-radius: 8px;
+  background: rgb(var(--cor-alerta) / .12); color: rgb(var(--cor-alerta));
+}
+.btn-emoji { font-size: 1.35rem; line-height: 1; width: 40px; height: 40px; margin-bottom: .1rem; }
+
+/* Seletor de emojis */
+.seletor-emoji {
+  position: absolute; left: .75rem; bottom: calc(100% - .25rem); z-index: 25; width: min(360px, calc(100vw - 1.5rem));
+  background: rgb(var(--cor-painel)); border: 1px solid rgb(var(--cor-borda)); border-radius: 12px;
+  box-shadow: 0 10px 30px rgb(0 0 0 / .18); overflow: hidden;
+}
+.emoji-categorias { display: flex; gap: .15rem; padding: .35rem; border-bottom: 1px solid rgb(var(--cor-borda)); }
+.emoji-categorias button { flex: 1; font-size: 1.15rem; padding: .3rem 0; border-radius: 8px; filter: grayscale(.6); }
+.emoji-categorias button.ativa { background: rgb(var(--cor-elevado)); filter: none; }
+.emoji-grade { display: grid; grid-template-columns: repeat(8, 1fr); gap: .1rem; padding: .4rem; max-height: 230px; overflow-y: auto; }
+.emoji-grade button { font-size: 1.4rem; line-height: 1; padding: .3rem 0; border-radius: 8px; }
+.emoji-grade button:hover { background: rgb(var(--cor-elevado)); }
+
+/* Painel direito */
+.cronometro {
+  display: inline-flex; align-items: center; gap: .3rem; font-size: .8rem; padding: .25rem .7rem; border-radius: 6px;
+  background: rgb(var(--cor-alerta)); color: #fff;
+}
+.cronometro::before { content: '⏱'; font-size: .8rem; }
+.nota { background: rgb(254 243 199); border-color: rgb(252 211 77); color: rgb(66 32 6); }
+:root[data-tema="escuro"] .nota { background: rgb(245 166 35 / .1); border-color: rgb(245 166 35 / .25); color: inherit; }
+.det-linha { display: flex; justify-content: space-between; gap: .75rem; padding: .3rem 0; font-size: .78rem; }
+.det-linha > span:first-child { color: rgb(var(--cor-suave)); display: inline-flex; align-items: center; gap: .35rem; }
+details > summary { list-style: none; }
+details > summary::-webkit-details-marker { display: none; }
+details > summary::before { content: '▸ '; }
+details[open] > summary::before { content: '▾ '; }
+
+/* Histórico */
+.historico-item { display: block; width: 100%; text-align: left; padding: .6rem .75rem; border-radius: 10px; border: 1px solid rgb(var(--cor-borda)); }
+.historico-item:hover { border-color: rgb(var(--cor-destaque)); }
+
+.tick-lida { color: #53bdeb; }
+.tick-erro { color: rgb(var(--cor-perigo)); }
+.msg-linha.continuacao { margin-top: 1px; }
+
+.campo-busca input { min-width: 0; width: 100%; }

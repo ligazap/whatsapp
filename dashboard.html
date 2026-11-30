@@ -7,12 +7,13 @@
        Supabase, atualize o endereço em connect-src (ver README). -->
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.tailwindcss.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self' https://lcrypjoyqcjriplgoawh.supabase.co wss://lcrypjoyqcjriplgoawh.supabase.co; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <meta name="referrer" content="same-origin" />
-  <meta name="theme-color" content="#111b21" />
+  <meta name="theme-color" content="#f0f2f5" />
   <title>Atendimentos</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💬</text></svg>" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script src="js/tema-inicial.js"></script>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="js/tailwind-config.js"></script>
   <link rel="stylesheet" href="css/style.css" />
@@ -29,59 +30,49 @@
 
   <div class="flex h-full">
 
-    <!-- ================= Barra lateral (rail) ================= -->
-    <nav id="rail" class="w-[68px] shrink-0 bg-painel border-r border-borda flex flex-col items-center py-4 gap-1.5">
-      <div class="logo-marca mb-4" title="Ligazap" data-nome-produto-title>💬</div>
-
+    <!-- ================= Barra lateral (módulos) ================= -->
+    <nav id="rail" class="w-[60px] shrink-0 bg-rail border-r border-borda flex flex-col items-center py-3 gap-1.5">
+      <div class="logo-marca mb-3" title="Ligazap">💬</div>
       <button class="rail-btn ativo" data-view="atendimentos" title="Atendimentos"><span data-icone="mensagem"></span></button>
       <button class="rail-btn" data-view="contatos" title="Contatos"><span data-icone="usuarios"></span></button>
       <button class="rail-btn" data-view="relatorios" title="Relatórios"><span data-icone="grafico"></span></button>
-      <button class="rail-btn" data-view="configuracoes" title="Configurações e equipe"><span data-icone="ajustes"></span></button>
-
+      <button class="rail-btn" data-view="configuracoes" title="Configurações"><span data-icone="ajustes"></span></button>
       <div class="flex-1"></div>
-
-      <button id="btn-status" class="relative rounded-full focus-visible:ring-2 ring-destaque" title="Alterar status">
-        <div id="rail-avatar" class="avatar avatar-sm">--</div>
-        <span id="rail-status-dot" class="status-dot offline"></span>
-      </button>
-      <button id="btn-sair" class="rail-btn mt-1" title="Sair"><span data-icone="sair"></span></button>
+      <button id="btn-tema" class="rail-btn" title="Alternar tema claro/escuro"><span data-icone="tema"></span></button>
+      <button id="btn-sair" class="rail-btn" title="Sair"><span data-icone="sair"></span></button>
     </nav>
 
     <!-- ================= Lista de atendimentos ================= -->
-    <aside id="painel-lista" class="w-full md:w-[360px] shrink-0 bg-painel border-r border-borda flex flex-col min-h-0">
-      <header class="px-4 pt-4 pb-3 flex items-center justify-between gap-3">
-        <div class="min-w-0">
-          <h1 class="text-lg font-semibold leading-tight">Atendimentos</h1>
+    <aside id="painel-lista" class="w-full md:w-[340px] shrink-0 bg-lista border-r border-borda flex flex-col min-h-0">
+      <!-- Perfil do atendente -->
+      <header class="perfil-topo">
+        <button id="btn-status" class="relative shrink-0 rounded-full" title="Alterar disponibilidade">
+          <div id="rail-avatar" class="avatar avatar-perfil">--</div>
+          <span id="rail-status-dot" class="status-dot offline"></span>
+        </button>
+        <div class="min-w-0 flex-1">
+          <p id="perfil-nome" class="font-semibold text-[15px] truncate leading-tight">—</p>
           <p id="perfil-resumo" class="text-xs text-suave truncate">—</p>
+          <p id="perfil-status" class="text-[11px] text-suave"></p>
         </div>
-        <div class="flex items-center gap-1">
-          <button id="btn-novo-atendimento" class="btn btn-primario btn-sm" title="Criar atendimento">
-            <span data-icone="mais" data-icone-classe="w-4 h-4"></span><span>Novo</span>
-          </button>
-          <button id="btn-sair-mobile" class="btn-icone md:hidden" title="Sair"><span data-icone="sair"></span></button>
-        </div>
+        <button id="btn-pausa" class="btn-icone" title="Pausar (ficar indisponível)"><span data-icone="pausa"></span></button>
+        <button id="btn-sair-mobile" class="btn-icone md:hidden" title="Sair"><span data-icone="sair"></span></button>
       </header>
 
-      <div class="px-4 pb-3">
-        <label class="campo-busca">
+      <div class="px-3 pt-3 pb-2 flex gap-2">
+        <label class="campo-busca flex-1 min-w-0">
+          <input id="busca" type="search" placeholder="Pesquisa  (Ctrl+K)" autocomplete="off" />
           <span data-icone="busca" data-icone-classe="w-4 h-4 text-suave"></span>
-          <input id="busca" type="search" placeholder="Buscar nome, número ou ticket  (Ctrl+K)" autocomplete="off" />
         </label>
+        <button id="btn-filtros" class="btn-icone" title="Filtros"><span data-icone="filtro"></span></button>
+        <button id="btn-novo-atendimento" class="btn-novo" title="Novo atendimento"><span data-icone="mais" data-icone-classe="w-5 h-5"></span></button>
       </div>
-
-      <div id="abas" class="abas px-2" role="tablist">
-        <button class="aba ativa" data-aba="meus" role="tab">Meus <span id="cont-meus" class="aba-contador hidden">0</span></button>
-        <button class="aba" data-aba="fila" role="tab">Fila <span id="cont-fila" class="aba-contador hidden">0</span></button>
-        <button id="aba-todos" class="aba hidden" data-aba="todos" role="tab">Todos <span id="cont-todos" class="aba-contador hidden">0</span></button>
-        <button class="aba" data-aba="encerrados" role="tab">Encerrados <span id="cont-encerrados" class="aba-contador hidden">0</span></button>
-      </div>
-
-      <div class="px-4 py-2.5 flex gap-2 border-b border-borda">
+      <div id="painel-filtros" class="hidden px-3 pb-2 flex gap-2">
         <select id="filtro-departamento" class="campo campo-sm flex-1 min-w-0" aria-label="Filtrar por departamento"></select>
         <select id="filtro-canal" class="campo campo-sm flex-1 min-w-0" aria-label="Filtrar por canal"></select>
       </div>
 
-      <div id="lista-atendimentos" class="flex-1 overflow-y-auto"></div>
+      <div id="lista-atendimentos" class="flex-1 overflow-y-auto px-2 pb-3"></div>
 
       <footer class="px-4 py-2 border-t border-borda text-[11px] text-suave flex items-center gap-2">
         <span id="indicador-conexao" class="status-dot-inline alerta"></span>
@@ -90,9 +81,9 @@
     </aside>
 
     <!-- ================= Chat ================= -->
-    <main id="painel-chat" class="flex-1 min-w-0 flex flex-col bg-app">
+    <main id="painel-chat" class="flex-1 min-w-0 flex flex-col chat-fundo">
 
-      <div id="chat-vazio" class="flex-1 flex flex-col items-center justify-center text-center px-6 chat-fundo">
+      <div id="chat-vazio" class="flex-1 flex flex-col items-center justify-center text-center px-6">
         <div class="w-20 h-20 rounded-full bg-painel border border-borda flex items-center justify-center text-destaque mb-5">
           <span data-icone="mensagem" data-icone-classe="w-9 h-9"></span>
         </div>
@@ -100,7 +91,7 @@
         <p class="text-sm text-suave max-w-sm">Selecione uma conversa na lista ao lado ou crie um novo atendimento para começar.</p>
         <p class="text-xs text-suave mt-6 flex items-center gap-1.5">
           <span data-icone="cadeado" data-icone-classe="w-3.5 h-3.5"></span>
-          Acesso protegido por políticas de segurança por linha (RLS)
+          Conversas protegidas: cada empresa só enxerga os próprios dados
         </p>
       </div>
 
@@ -109,37 +100,42 @@
           <button id="btn-voltar" class="btn-icone md:hidden" title="Voltar"><span data-icone="voltar"></span></button>
           <div id="chat-avatar" class="avatar"></div>
           <div class="min-w-0 flex-1">
-            <h2 id="chat-nome" class="font-semibold truncate leading-tight"></h2>
+            <h2 class="flex items-center gap-1.5 min-w-0">
+              <span class="icone-whatsapp shrink-0" data-icone="whatsapp" data-icone-classe="w-4 h-4"></span>
+              <span id="chat-nome" class="font-bold uppercase tracking-tight truncate"></span>
+            </h2>
             <p id="chat-sub" class="text-xs text-suave truncate"></p>
+            <p id="chat-chips" class="text-xs text-suave truncate"></p>
           </div>
-          <div id="chat-chips" class="hidden lg:flex items-center gap-2"></div>
-          <div class="flex items-center gap-1 shrink-0">
+          <div class="flex items-center gap-0.5 shrink-0">
             <button id="btn-assumir" class="btn btn-primario btn-sm hidden" title="Assumir atendimento">
               <span data-icone="assumir" data-icone-classe="w-4 h-4"></span><span class="hidden sm:inline">Assumir</span>
             </button>
+            <button id="btn-historico" class="btn-icone" title="Histórico de atendimentos do contato"><span data-icone="historico"></span></button>
             <button id="btn-transferir" class="btn-icone hidden" title="Transferir"><span data-icone="transferir"></span></button>
-            <button id="btn-encerrar" class="btn btn-secundario btn-sm hidden" title="Encerrar atendimento">
-              <span data-icone="check" data-icone-classe="w-4 h-4"></span><span class="hidden sm:inline">Encerrar</span>
-            </button>
-            <button id="btn-reabrir" class="btn btn-secundario btn-sm hidden" title="Reabrir atendimento">
-              <span data-icone="reabrir" data-icone-classe="w-4 h-4"></span><span class="hidden sm:inline">Reabrir</span>
-            </button>
+            <button id="btn-reabrir" class="btn-icone hidden" title="Reabrir atendimento"><span data-icone="reabrir"></span></button>
+            <button id="btn-encerrar" class="btn-icone btn-icone-perigo hidden" title="Encerrar atendimento"><span data-icone="fechar"></span></button>
             <button id="btn-detalhes" class="btn-icone" title="Detalhes do contato"><span data-icone="info"></span></button>
           </div>
         </header>
 
-        <div id="chat-mensagens" class="chat-fundo flex-1 overflow-y-auto px-3 sm:px-8 lg:px-14 py-4 flex flex-col"></div>
+        <div id="chat-mensagens" class="flex-1 overflow-y-auto px-3 sm:px-6 lg:px-10 py-4 flex flex-col"></div>
 
         <footer class="chat-rodape">
-          <div id="aviso-janela" class="hidden mb-2 text-xs text-amber-300 flex flex-wrap items-center gap-2">
-            <span>⏰ A janela de 24 h está fechada: o cliente não escreve há mais de 24 h. Pela regra da Meta, só é possível enviar um <strong>modelo aprovado</strong>.</span>
+          <div id="aviso-janela" class="hidden aviso-janela">
+            ⏰ A janela de 24 h está fechada: o cliente não escreve há mais de 24 h. Pela regra da Meta, só é possível enviar um <strong>modelo aprovado</strong> (botão 📄).
           </div>
           <div id="sugestoes-respostas" class="sugestoes hidden" role="listbox" aria-label="Respostas rápidas"></div>
+          <div id="seletor-emoji" class="seletor-emoji hidden" role="dialog" aria-label="Emojis">
+            <div id="emoji-categorias" class="emoji-categorias"></div>
+            <div id="emoji-grade" class="emoji-grade"></div>
+          </div>
           <form id="form-mensagem" class="flex items-end gap-2">
+            <button id="btn-emoji" type="button" class="btn-icone btn-emoji shrink-0" title="Emojis">😀</button>
             <button id="btn-modelo" type="button" class="btn-icone shrink-0 mb-1" title="Enviar modelo aprovado"><span data-icone="modelo"></span></button>
             <textarea id="input-mensagem" rows="1" class="campo campo-mensagem flex-1"
-              placeholder="Digite uma mensagem ou / para respostas rápidas  ·  Enter envia"></textarea>
-            <button id="btn-enviar" type="submit" class="btn-enviar" title="Enviar"><span data-icone="enviar"></span></button>
+              placeholder="Digite uma mensagem ou / para respostas rápidas"></textarea>
+            <button id="btn-enviar" type="submit" class="btn-enviar" title="Enviar (Enter)"><span data-icone="enviar"></span></button>
           </form>
           <div id="chat-rodape-aviso" class="hidden flex flex-wrap items-center justify-center gap-3 text-sm text-suave py-1.5">
             <span id="aviso-texto"></span>
@@ -153,55 +149,66 @@
 
     <!-- ================= Detalhes do contato ================= -->
     <aside id="painel-detalhes" class="hidden w-80 shrink-0 bg-painel border-l border-borda flex flex-col min-h-0">
-      <header class="h-[60px] px-4 flex items-center justify-between border-b border-borda shrink-0">
-        <h3 class="font-semibold text-sm">Detalhes</h3>
-        <button id="btn-fechar-detalhes" class="btn-icone" title="Fechar"><span data-icone="fechar"></span></button>
-      </header>
+      <div class="flex justify-end px-2 pt-2">
+        <button id="btn-fechar-detalhes" class="btn-icone" title="Fechar painel"><span data-icone="fechar"></span></button>
+      </div>
       <div class="flex-1 overflow-y-auto">
-        <div class="flex flex-col items-center text-center px-4 py-6 border-b border-borda">
-          <div id="det-avatar" class="avatar avatar-lg mb-3"></div>
-          <p id="det-nome-titulo" class="font-semibold"></p>
-          <p id="det-telefone" class="text-xs text-suave mt-0.5 flex items-center gap-1"></p>
+        <div class="flex flex-col items-center text-center px-4 pb-4 border-b border-borda">
+          <div id="det-avatar" class="avatar avatar-lg mb-2"></div>
+          <p class="flex items-center gap-1.5 font-bold uppercase tracking-tight">
+            <span class="icone-whatsapp" data-icone="whatsapp" data-icone-classe="w-4 h-4"></span>
+            <span id="det-nome-titulo" class="truncate max-w-[220px]"></span>
+          </p>
+          <p id="det-aberto" class="text-xs text-suave mt-1"></p>
+          <p id="det-telefone" class="text-xs font-medium mt-0.5"></p>
+          <p id="det-canal" class="text-xs text-suave"></p>
+          <span id="det-cronometro" class="cronometro hidden mt-2" title="Tempo desde que o responsável atual assumiu">00:00:00</span>
+          <div class="flex gap-2 mt-3">
+            <button type="button" class="btn btn-secundario btn-sm" data-rolar="secao-notas"><span data-icone="nota" data-icone-classe="w-4 h-4"></span>Anotações</button>
+            <button type="button" class="btn btn-secundario btn-sm" data-rolar="secao-contato"><span data-icone="usuarios" data-icone-classe="w-4 h-4"></span>Contato</button>
+          </div>
         </div>
 
-        <form id="form-contato" class="px-4 py-4 space-y-3 border-b border-borda">
-          <p class="secao-titulo">Contato</p>
-          <div>
-            <label class="rotulo" for="det-nome">Nome</label>
-            <input id="det-nome" class="campo campo-sm" maxlength="120" />
-          </div>
-          <div>
-            <label class="rotulo" for="det-email">E-mail</label>
-            <input id="det-email" type="email" class="campo campo-sm" maxlength="160" placeholder="cliente@email.com" />
-          </div>
-          <div>
-            <label class="rotulo" for="det-observacoes">Observações</label>
-            <textarea id="det-observacoes" rows="3" class="campo campo-sm resize-none" placeholder="Anotações internas sobre o contato"></textarea>
-          </div>
-          <button id="btn-salvar-contato" type="submit" class="btn btn-secundario btn-sm w-full justify-center">Salvar contato</button>
-        </form>
-
-        <div class="px-4 py-4 border-b border-borda">
-          <div class="flex items-center justify-between mb-1">
-            <p class="secao-titulo">Atendimento</p>
-            <span id="det-cronometro" class="cronometro hidden" title="Tempo desde que o responsável assumiu">00:00:00</span>
-          </div>
+        <div class="px-4 py-3 border-b border-borda">
+          <p class="secao-titulo mb-1">Variáveis</p>
           <div id="det-info"></div>
         </div>
 
-        <div class="px-4 py-4 border-b border-borda">
-          <p class="secao-titulo mb-2">Notas internas <span class="normal-case font-normal tracking-normal">(o cliente não vê)</span></p>
+        <div id="secao-notas" class="px-4 py-3 border-b border-borda">
+          <p class="secao-titulo mb-2">Anotações <span class="normal-case font-normal tracking-normal">(o cliente não vê)</span></p>
           <div id="det-notas" class="space-y-2 mb-2 text-sm"></div>
           <form id="form-nota" class="flex gap-2">
-            <input id="nota-texto" class="campo campo-sm flex-1 min-w-0" maxlength="2000" placeholder="Escreva uma nota…" />
+            <input id="nota-texto" class="campo campo-sm flex-1 min-w-0" maxlength="2000" placeholder="Escreva uma anotação…" />
             <button type="submit" class="btn btn-secundario btn-sm">Salvar</button>
           </form>
         </div>
 
-        <div class="px-4 py-4">
-          <p class="secao-titulo mb-2">Respostas rápidas</p>
-          <input id="busca-respostas" type="search" class="campo campo-sm mb-2" placeholder="Buscar resposta…" autocomplete="off" />
-          <div id="det-respostas" class="space-y-1"></div>
+        <details id="secao-contato" class="px-4 py-3 border-b border-borda">
+          <summary class="secao-titulo cursor-pointer select-none">Dados do contato</summary>
+          <form id="form-contato" class="space-y-3 mt-3">
+            <div>
+              <label class="rotulo" for="det-nome">Nome</label>
+              <input id="det-nome" class="campo campo-sm" maxlength="120" />
+            </div>
+            <div>
+              <label class="rotulo" for="det-email">E-mail</label>
+              <input id="det-email" type="email" class="campo campo-sm" maxlength="160" placeholder="cliente@email.com" />
+            </div>
+            <div>
+              <label class="rotulo" for="det-observacoes">Observações</label>
+              <textarea id="det-observacoes" rows="3" class="campo campo-sm resize-none" placeholder="Observações sobre o contato"></textarea>
+            </div>
+            <button id="btn-salvar-contato" type="submit" class="btn btn-secundario btn-sm w-full justify-center">Salvar contato</button>
+          </form>
+        </details>
+
+        <div class="px-4 py-3">
+          <p class="secao-titulo mb-2 flex items-center gap-1.5"><span data-icone="info" data-icone-classe="w-3.5 h-3.5"></span>Mensagens predefinidas</p>
+          <label class="campo-busca mb-2">
+            <input id="busca-respostas" type="search" placeholder="Pesquisa" autocomplete="off" />
+            <span data-icone="busca" data-icone-classe="w-4 h-4 text-suave"></span>
+          </label>
+          <div id="det-respostas" class="space-y-0.5"></div>
         </div>
       </div>
     </aside>
@@ -298,6 +305,20 @@
           <button id="btn-confirmar-transferencia" type="submit" class="btn btn-primario">Transferir</button>
         </footer>
       </form>
+    </div>
+  </div>
+
+  <!-- ================= Modal: Histórico do contato ================= -->
+  <div id="modal-historico" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="titulo-modal-historico">
+    <div class="modal-caixa max-w-lg">
+      <header class="modal-cabecalho">
+        <div>
+          <h3 id="titulo-modal-historico" class="text-base font-semibold">Histórico de atendimentos</h3>
+          <p id="historico-contato" class="text-xs text-suave mt-0.5"></p>
+        </div>
+        <button type="button" class="btn-icone -mr-2 -mt-1" data-fechar-modal title="Fechar"><span data-icone="fechar"></span></button>
+      </header>
+      <div id="historico-lista" class="modal-corpo space-y-2 max-h-[60vh] overflow-y-auto"></div>
     </div>
   </div>
 

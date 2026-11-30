@@ -175,6 +175,11 @@ select jobname, schedule, active from cron.job;
   visual própria do Ligazap. Nunca use prints com dados reais de pacientes como dado de teste.
 - ⏳ O número +55 84 93300-5713 foi **descartado** pelo usuário; um chip novo será comprado.
   Até lá, o que depende da Meta (envio real, sincronizar modelos) fica pendente.
-- **Etapa D (comercial), a seguir:** responder com citação, emojis, mídias com Supabase Storage, tela de
+- ✅ Etapa D, parte 3: visual novo inspirado no IZ.chat. Tema claro (padrão) e escuro (botão 🌙,
+  `data-tema` no `<html>`, `js/tema-inicial.js`), perfil do atendente com pausa no topo da lista, grupos
+  recolhíveis (Em atendimento, Em espera com tempo de espera, Com outros atendentes, Encerrados),
+  avatar nas mensagens, seletor de emojis (`js/emojis.js`), histórico do contato e painel direito com
+  cronômetro, Variáveis, Anotações e Mensagens predefinidas.
+- **Etapa D (comercial), a seguir:** responder com citação, mídias com Supabase Storage, tela de
   Configurações (canais, departamentos, equipe), relatórios (TMA, TME, volume), mover funções `fn_*` para um schema privado (aviso do advisor), índices nas FKs
   compostas, build do Tailwind (sair do CDN), planos e cobrança, LGPD.

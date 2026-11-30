@@ -9,6 +9,8 @@ import { exigirSessao, obterPerfil, logout, definirStatusOnline, aoMudarAutentic
 import { iniciarRealtime } from './realtime.js';
 import { inicializarModalAtendimento, abrirModalAtendimento } from './modal-atendimento.js';
 import { inicializarRespostas, carregarRespostas } from './respostas.js';
+import { inicializarEmojis } from './emojis.js';
+import { alternarTema } from './tema.js';
 import { janelaAberta, carregarModelos, preencherSeletor, montarCampos, lerParametros, validarParametros } from './modelos.js';
 import {
   escaparHtml, iniciais, corAvatar, formatarTelefone, formatarHora, formatarHoraLista,
@@ -141,11 +143,9 @@ function renderizarPerfil() {
   const p = estado.perfil;
   const av = $('rail-avatar');
   av.textContent = iniciais(p.nome);
-  av.style.background = corAvatar(p.nome);
-  $('btn-status').title = `${p.nome} — clique para alterar seu status`;
+  $('perfil-nome').textContent = p.nome;
   $('perfil-resumo').textContent =
-    `${p.nome} · ${ROTULO_FUNCAO[p.funcao] ?? p.funcao}${p.empresa?.nome ? ` · ${p.empresa.nome}` : ''}`;
-  mostrar('aba-todos', ehGestor());
+    `${ROTULO_FUNCAO[p.funcao] ?? p.funcao}${p.empresa?.nome ? ` · ${p.empresa.nome}` : ''}`;
   atualizarStatusUI(p.status_online);
 }
 
@@ -154,6 +154,9 @@ function atualizarStatusUI(online) {
   const dot = $('rail-status-dot');
   dot.classList.toggle('online', online);
   dot.classList.toggle('offline', !online);
+  $('perfil-status').textContent = online ? '● Disponível' : '⏸ Em pausa';
+  $('btn-pausa').title = online ? 'Pausar (ficar indisponível)' : 'Voltar a ficar disponível';
+  $('btn-pausa').innerHTML = icone(online ? 'pausa' : 'play');
 }
 
 // ---------------------------------------------------------------------------
@@ -272,63 +275,103 @@ function passaFiltros(a) {
 
 const dataOrdem = (a) => new Date(a.ultima_mensagem_em || a.atualizado_em || a.criado_em).getTime();
 
+/** Grupos da lista, como no WhatsApp/IZ.chat: recolhíveis e com contador. */
+const GRUPOS = [
+  { id: 'meus', titulo: 'Em atendimento', icone: 'mensagem', filtro: (a) => pertenceAba(a, 'meus') },
+  { id: 'fila', titulo: 'Em espera', icone: 'relogio', filtro: (a) => a.status === 'pendente' },
+  { id: 'outros', titulo: 'Com outros atendentes', icone: 'usuarios', soGestor: true,
+    filtro: (a) => a.status === 'ativo' && a.usuario_id !== estado.perfil.id },
+  { id: 'encerrados', titulo: 'Encerrados', icone: 'check', filtro: (a) => a.status === 'encerrado' },
+];
+
+function lerRecolhidos() {
+  try { return new Set(JSON.parse(localStorage.getItem('ligazap.recolhidos') ?? '["encerrados"]')); }
+  catch { return new Set(['encerrados']); }
+}
+const recolhidos = lerRecolhidos();
+function salvarRecolhidos() {
+  try { localStorage.setItem('ligazap.recolhidos', JSON.stringify([...recolhidos])); } catch { /* sem armazenamento */ }
+}
+
 function renderizarLista() {
   const todos = [...estado.atendimentos.values()];
   const filtrados = todos.filter(passaFiltros);
+  const buscando = Boolean(estado.busca || estado.filtroCanal || estado.filtroDepartamento);
 
-  for (const aba of ['meus', 'fila', 'todos', 'encerrados']) {
-    const el = $(`cont-${aba}`);
-    if (!el) continue;
-    const n = filtrados.filter((a) => pertenceAba(a, aba)).length;
-    el.textContent = n > 99 ? '99+' : n;
-    el.classList.toggle('hidden', n === 0 || aba === 'encerrados');
-  }
+  const html = GRUPOS
+    .filter((g) => !g.soGestor || ehGestor())
+    .map((g) => {
+      const itens = filtrados.filter(g.filtro).sort((x, y) => dataOrdem(y) - dataOrdem(x));
+      if (!itens.length && (buscando || g.id === 'outros' || g.id === 'encerrados')) return '';
+      const recolhido = recolhidos.has(g.id) && !buscando;
+      return `
+        <section class="grupo ${recolhido ? 'recolhido' : ''}" data-grupo="${g.id}">
+          <button type="button" class="grupo-cabecalho" data-alternar-grupo="${g.id}" aria-expanded="${!recolhido}">
+            <span class="grupo-icone">${icone(g.icone, 'w-5 h-5')}</span>
+            <span class="font-medium">${g.titulo}</span>
+            <span class="grupo-contador">${itens.length > 99 ? '99+' : itens.length}</span>
+            <span class="grupo-seta">▾</span>
+          </button>
+          <div class="grupo-itens">
+            ${itens.length ? itens.map((a) => htmlItemLista(a, g.id)).join('')
+              : `<p class="text-xs text-suave px-3 py-2">${g.id === 'meus'
+                ? 'Nenhum atendimento com você. Assuma uma conversa em espera ou crie um novo.'
+                : 'Ninguém esperando. 🎉'}</p>`}
+          </div>
+        </section>`;
+    }).join('');
 
-  const lista = filtrados
-    .filter((a) => pertenceAba(a, estado.aba))
-    .sort((x, y) => dataOrdem(y) - dataOrdem(x));
-
-  $('lista-atendimentos').innerHTML = lista.length ? lista.map(htmlItemLista).join('') : htmlListaVazia();
+  $('lista-atendimentos').innerHTML = html || htmlListaVazia();
   atualizarTitulo(todos);
+  atualizarTempos();
 }
 
-function htmlItemLista(a) {
+function htmlItemLista(a, grupo) {
   const nome = a.contato?.nome ?? 'Contato';
   const selecionado = a.id === estado.selecionadoId;
-  const mostrarResponsavel = a.responsavel && estado.aba !== 'meus';
+  const desde = a.status === 'pendente' ? (a.ultima_msg_cliente_em || a.criado_em) : null;
   return `
     <button type="button" data-id="${a.id}" class="item-atendimento ${selecionado ? 'selecionado' : ''}">
-      <div class="avatar" style="background:${corAvatar(nome)}">${escaparHtml(iniciais(nome))}</div>
+      <div class="avatar">${escaparHtml(iniciais(nome))}</div>
       <div class="flex-1 min-w-0">
         <div class="flex items-center justify-between gap-2">
-          <span class="font-medium truncate">${escaparHtml(nome)}</span>
-          <span class="text-[11px] shrink-0 ${a.nao_lidas ? 'text-destaque font-semibold' : 'text-suave'}">
-            ${formatarHoraLista(a.ultima_mensagem_em || a.criado_em)}
+          <span class="flex items-center gap-1 min-w-0">
+            <span class="icone-whatsapp shrink-0">${icone('whatsapp', 'w-3.5 h-3.5')}</span>
+            <span class="item-nome truncate">${escaparHtml(nome)}</span>
           </span>
+          <span class="text-[11px] shrink-0 text-suave">${formatarHoraLista(a.ultima_mensagem_em || a.criado_em)}</span>
         </div>
         <div class="flex items-center justify-between gap-2 mt-0.5">
-          <span class="text-[13px] text-suave truncate">${escaparHtml(a.ultima_mensagem ?? 'Sem mensagens')}</span>
+          <span class="item-previa truncate ${a.nao_lidas ? '' : 'lida'}">${escaparHtml(a.ultima_mensagem ?? 'Sem mensagens')}</span>
           ${a.nao_lidas ? `<span class="badge-nao-lidas">${a.nao_lidas > 99 ? '99+' : a.nao_lidas}</span>` : ''}
         </div>
-        <div class="flex items-center gap-1.5 mt-1.5 text-[11px] text-suave min-w-0">
-          <span class="font-mono shrink-0">${escaparHtml(a.codigo_ticket)}</span>
-          ${a.departamento ? chipDepartamento(a.departamento) : '<span class="chip">Fila geral</span>'}
-          ${mostrarResponsavel ? `<span class="ml-auto truncate" title="Responsável">${escaparHtml(a.responsavel.nome)}</span>` : ''}
+        <div class="item-rodape">
+          <span class="truncate">${escaparHtml(a.departamento?.nome ?? 'Fila geral')}</span>
+          ${grupo === 'outros' && a.responsavel ? `<span class="truncate">· ${escaparHtml(a.responsavel.nome)}</span>` : ''}
+          ${desde ? `<span class="tempo-espera ml-auto" title="Tempo de espera">${icone('relogio', 'w-3 h-3')}<span data-desde="${escaparHtml(desde)}"></span></span>` : ''}
+          ${!desde ? `<span class="font-mono ml-auto">${escaparHtml(a.codigo_ticket)}</span>` : ''}
         </div>
       </div>
     </button>`;
 }
 
+/** Atualiza os relógios de espera e o cronômetro sem redesenhar a lista. */
+function formatarDuracao(ms) {
+  const seg = Math.max(0, Math.floor(ms / 1000));
+  const p = (n) => String(n).padStart(2, '0');
+  return `${p(Math.floor(seg / 3600))}:${p(Math.floor((seg % 3600) / 60))}:${p(seg % 60)}`;
+}
+function atualizarTempos() {
+  const agora = Date.now();
+  document.querySelectorAll('[data-desde]').forEach((el) => {
+    el.textContent = formatarDuracao(agora - new Date(el.dataset.desde).getTime());
+  });
+}
+
 function htmlListaVazia() {
-  const textos = {
-    meus: ['Nenhum atendimento com você', 'Assuma uma conversa da fila ou crie um novo atendimento.'],
-    fila: ['Fila vazia 🎉', 'Novas conversas dos clientes aparecem aqui em tempo real.'],
-    todos: ['Nenhum atendimento aberto', 'Quando houver conversas em andamento, elas aparecem aqui.'],
-    encerrados: ['Nada encerrado ainda', 'Atendimentos finalizados ficam disponíveis para consulta.'],
-  };
   const [titulo, sub] = estado.busca || estado.filtroCanal || estado.filtroDepartamento
-    ? ['Nenhum resultado', 'Ajuste a busca ou os filtros.']
-    : textos[estado.aba];
+    ? ['Nenhum resultado', 'Ajuste a pesquisa ou os filtros.']
+    : ['Nenhuma conversa ainda', 'Novas conversas dos clientes aparecem aqui em tempo real.'];
   return `
     <div class="flex flex-col items-center justify-center text-center px-8 py-16">
       <div class="w-12 h-12 rounded-full bg-elevado flex items-center justify-center text-suave mb-3">
@@ -360,9 +403,10 @@ function atualizarTitulo(todos) {
   document.title = naoLidas ? `(${naoLidas}) ${TITULO_BASE}` : TITULO_BASE;
 }
 
-function trocarAba(aba) {
-  estado.aba = aba;
-  document.querySelectorAll('.aba[data-aba]').forEach((b) => b.classList.toggle('ativa', b.dataset.aba === aba));
+/** Abre (expande) um grupo da lista. */
+function trocarAba(grupo) {
+  recolhidos.delete(grupo);
+  salvarRecolhidos();
   renderizarLista();
 }
 
@@ -434,30 +478,41 @@ function renderizarMensagens(forcarRolagem = false) {
 
   let html = '';
   let diaAnterior = '';
+  let anterior = null;
   for (const m of estado.mensagens) {
     const dia = new Date(m.enviado_em).toDateString();
     if (dia !== diaAnterior) {
       html += `<div class="separador-data"><span>${formatarSeparador(m.enviado_em)}</span></div>`;
       diaAnterior = dia;
+      anterior = null;
     }
-    html += htmlMensagem(m);
+    html += htmlMensagem(m, anterior);
+    anterior = m;
   }
   cont.innerHTML = html;
   if (forcarRolagem || pertoDoFim) cont.scrollTop = cont.scrollHeight;
 }
 
-function htmlMensagem(m) {
+function htmlMensagem(m, anterior) {
   if (m.remetente_tipo === 'sistema') {
     return `<div class="msg-sistema"><span>${escaparHtml(m.conteudo)} · ${formatarHora(m.enviado_em)}</span></div>`;
   }
   const saida = m.remetente_tipo === 'atendente';
+  const autor = saida ? (m.remetente_nome || 'Atendente') : (atual()?.contato?.nome || m.remetente_nome || 'Cliente');
+  // Como no WhatsApp: nome e avatar só na primeira mensagem de uma sequência do mesmo autor
+  const continuacao = anterior && anterior.remetente_tipo === m.remetente_tipo
+    && (anterior.remetente_nome || '') === (m.remetente_nome || '')
+    && new Date(m.enviado_em) - new Date(anterior.enviado_em) < 5 * 60 * 1000;
+  const avatar = `<div class="msg-avatar ${continuacao ? 'oculto' : ''}" title="${escaparHtml(autor)}">${escaparHtml(iniciais(autor))}</div>`;
   return `
-    <div class="msg-linha ${saida ? 'saida' : 'entrada'}">
+    <div class="msg-linha ${saida ? 'saida' : 'entrada'} ${continuacao ? 'continuacao' : ''}">
+      ${saida ? '' : avatar}
       <div class="bolha ${saida ? 'bolha-saida' : 'bolha-entrada'}">
-        ${saida && m.remetente_nome ? `<div class="bolha-autor">${escaparHtml(m.remetente_nome)}</div>` : ''}
+        ${continuacao ? '' : `<div class="bolha-autor">${escaparHtml(autor)}</div>`}
         <div class="bolha-texto">${escaparHtml(m.conteudo)}</div>
-        <div class="bolha-meta">${formatarHora(m.enviado_em)}${saida ? htmlStatusEnvio(m) : ''}</div>
+        <div class="bolha-meta">${m.tipo === 'template' ? '<span title="Modelo aprovado">📄</span> ' : ''}${formatarHora(m.enviado_em)}${saida ? htmlStatusEnvio(m) : ''}</div>
       </div>
+      ${saida ? avatar : ''}
     </div>`;
 }
 
@@ -467,8 +522,8 @@ function htmlStatusEnvio(m) {
     enviando: ['🕓', 'Enviando…', 'opacity-70'],
     enviada: ['✓', 'Enviada', ''],
     entregue: ['✓✓', 'Entregue', ''],
-    lida: ['✓✓', 'Lida', 'text-sky-400'],
-    erro: ['⚠', 'Falha no envio', 'text-red-400'],
+    lida: ['✓✓', 'Lida', 'tick-lida'],
+    erro: ['⚠', 'Falha no envio', 'tick-erro'],
   };
   const [simbolo, titulo, classe] = mapa[m.status_leitura] ?? mapa.pendente;
   const detalhe = m.erro_detalhe ? `: ${m.erro_detalhe}` : '';
@@ -493,16 +548,11 @@ function renderizarCabecalho() {
   const meu = a.usuario_id === estado.perfil.id;
   const gestor = ehGestor();
 
-  const av = $('chat-avatar');
-  av.textContent = iniciais(nome);
-  av.style.background = corAvatar(nome);
+  $('chat-avatar').textContent = iniciais(nome);
   $('chat-nome').textContent = nome;
-  $('chat-sub').textContent =
-    `${formatarTelefone(a.contato?.ddi, a.contato?.numero_telefone)} · ${a.canal?.nome ?? 'Canal'}`;
-  $('chat-chips').innerHTML = `
-    <span class="font-mono text-xs text-suave">${escaparHtml(a.codigo_ticket)}</span>
-    ${chipStatus(a.status)}
-    ${a.departamento ? chipDepartamento(a.departamento) : ''}`;
+  $('chat-sub').textContent = `${a.contato?.ddi ?? ''}${a.contato?.numero_telefone ?? ''} | ${a.canal?.nome ?? 'Canal'}`;
+  const situacao = { pendente: 'Em espera', ativo: 'Em atendimento', encerrado: 'Encerrado' }[a.status] ?? a.status;
+  $('chat-chips').textContent = `${a.departamento?.nome ?? 'Fila geral'} · ${situacao} · ${a.codigo_ticket}`;
 
   mostrar('btn-assumir', a.status === 'pendente');
   mostrar('btn-transferir', a.status !== 'encerrado');
@@ -519,8 +569,9 @@ function renderizarCabecalho() {
   const input = $('input-mensagem');
   input.disabled = pode && !janela;
   input.placeholder = janela
-    ? 'Digite uma mensagem  ·  Enter envia, Shift+Enter quebra linha'
-    : 'Janela de 24 h fechada: use o botão de modelo ao lado';
+    ? 'Digite uma mensagem ou / para respostas rápidas'
+    : 'Janela de 24 h fechada: use o botão de modelo 📄';
+  $('btn-emoji').disabled = pode && !janela;
   $('btn-modelo').classList.toggle('text-destaque', pode && !janela);
   if (!pode) {
     const textos = {
@@ -674,11 +725,12 @@ function renderizarDetalhesContato() {
   const a = atual();
   if (!a) return;
   const c = a.contato ?? {};
-  const av = $('det-avatar');
-  av.textContent = iniciais(c.nome);
-  av.style.background = corAvatar(c.nome);
+  $('det-avatar').textContent = iniciais(c.nome);
   $('det-nome-titulo').textContent = c.nome ?? '';
   $('det-telefone').textContent = formatarTelefone(c.ddi, c.numero_telefone);
+  const aberto = new Date(a.criado_em);
+  $('det-aberto').textContent = `📅 ${aberto.toLocaleDateString('pt-BR')}   🕑 ${formatarHora(a.criado_em)}`;
+  $('det-canal').textContent = a.canal ? `${a.canal.nome}${a.canal.numero_whatsapp ? ` · ${a.canal.numero_whatsapp}` : ''}` : '';
   $('det-nome').value = c.nome ?? '';
   $('det-email').value = c.email ?? '';
   $('det-observacoes').value = c.observacoes ?? '';
@@ -688,12 +740,11 @@ function renderizarInfoTicket() {
   const a = atual();
   if (!a) return;
   const linhas = [
-    ['Protocolo', `<span class="font-mono">${escaparHtml(a.codigo_ticket)}</span>`],
-    ['Status', chipStatus(a.status)],
-    ['Canal', escaparHtml(a.canal?.nome ?? '—')],
-    ['Departamento', a.departamento ? chipDepartamento(a.departamento) : 'Fila geral'],
-    ['Responsável', escaparHtml(a.responsavel?.nome ?? '—')],
-    ['Aberto em', formatarDataHora(a.criado_em)],
+    ['🏷 Protocolo', `<span class="font-mono">${escaparHtml(a.codigo_ticket)}</span>`],
+    ['🏷 Situação', chipStatus(a.status)],
+    ['🏷 Departamento', a.departamento ? chipDepartamento(a.departamento) : 'Fila geral'],
+    ['🏷 Responsável', escaparHtml(a.responsavel?.nome ?? '—')],
+    ['🏷 E-mail', escaparHtml(a.contato?.email || 'Vazio')],
   ];
   if (a.encerrado_em) linhas.push(['Encerrado em', formatarDataHora(a.encerrado_em)]);
   $('det-info').innerHTML = linhas
@@ -878,14 +929,53 @@ async function apagarNota(ev) {
 // Cronômetro: tempo desde que o responsável atual assumiu
 // ---------------------------------------------------------------------------
 function atualizarCronometro() {
+  atualizarTempos();
   const a = atual();
   const el = $('det-cronometro');
   const ativo = a?.status === 'ativo' && a.assumido_em;
   el.classList.toggle('hidden', !ativo);
-  if (!ativo) return;
-  const seg = Math.max(0, Math.floor((Date.now() - new Date(a.assumido_em).getTime()) / 1000));
-  const p = (n) => String(n).padStart(2, '0');
-  el.textContent = `${p(Math.floor(seg / 3600))}:${p(Math.floor((seg % 3600) / 60))}:${p(seg % 60)}`;
+  if (ativo) el.textContent = formatarDuracao(Date.now() - new Date(a.assumido_em).getTime());
+}
+
+// ---------------------------------------------------------------------------
+// Histórico de atendimentos do contato
+// ---------------------------------------------------------------------------
+async function abrirHistorico() {
+  const a = atual();
+  if (!a) return;
+  $('historico-contato').textContent = `${a.contato?.nome ?? ''} · ${formatarTelefone(a.contato?.ddi, a.contato?.numero_telefone)}`;
+  const lista = $('historico-lista');
+  lista.innerHTML = '<div class="spinner mx-auto"></div>';
+  abrirModal($('modal-historico'));
+  const { data, error } = await supabase.from('atendimentos')
+    .select('id, codigo_ticket, status, criado_em, encerrado_em, ultima_mensagem, responsavel:usuarios ( nome ), departamento:departamentos ( nome )')
+    .eq('contato_id', a.contato_id).order('criado_em', { ascending: false }).limit(30);
+  if (error) { lista.innerHTML = `<p class="erro">${escaparHtml(error.message)}</p>`; return; }
+  lista.innerHTML = data.map((h) => `
+    <button type="button" class="historico-item ${h.id === a.id ? 'opacity-60' : ''}" data-historico="${h.id}">
+      <div class="flex justify-between gap-2 text-sm">
+        <span class="font-mono font-semibold">${escaparHtml(h.codigo_ticket)}</span>
+        ${chipStatus(h.status)}
+      </div>
+      <div class="text-xs text-suave mt-1">${formatarDataHora(h.criado_em)}${h.encerrado_em ? ` → ${formatarDataHora(h.encerrado_em)}` : ''}
+        · ${escaparHtml(h.departamento?.nome ?? 'Fila geral')} · ${escaparHtml(h.responsavel?.nome ?? 'sem responsável')}</div>
+      <div class="text-xs mt-1 truncate">${escaparHtml(h.ultima_mensagem ?? '')}</div>
+    </button>`).join('') || '<p class="text-sm text-suave">Nenhum atendimento encontrado.</p>';
+  if (data.length && !ehGestor()) {
+    lista.insertAdjacentHTML('beforeend', '<p class="dica">Você vê os atendimentos que foram seus e os que estão na fila dos seus departamentos.</p>');
+  }
+}
+
+async function abrirDoHistorico(ev) {
+  const item = ev.target.closest('[data-historico]');
+  if (!item) return;
+  fecharModal($('modal-historico'));
+  const id = item.dataset.historico;
+  if (!estado.atendimentos.has(id)) await recarregarAtendimento(id);
+  if (estado.atendimentos.has(id)) {
+    trocarAba(estado.atendimentos.get(id).status === 'encerrado' ? 'encerrados' : 'meus');
+    await selecionarAtendimento(id);
+  }
 }
 
 /** Insere texto no campo de mensagem (respostas rápidas). */
@@ -1075,6 +1165,25 @@ function vincularEventos() {
   $('form-nota').addEventListener('submit', salvarNota);
   $('det-notas').addEventListener('click', apagarNota);
   $('btn-modelo').addEventListener('click', abrirModalModelo);
+  $('btn-historico').addEventListener('click', abrirHistorico);
+  $('historico-lista').addEventListener('click', abrirDoHistorico);
+  $('btn-pausa').addEventListener('click', () => $('btn-status').click());
+  $('btn-filtros').addEventListener('click', () => $('painel-filtros').classList.toggle('hidden'));
+  $('btn-tema').addEventListener('click', alternarTema);
+  $('lista-atendimentos').addEventListener('click', (ev) => {
+    const cab = ev.target.closest('[data-alternar-grupo]');
+    if (!cab) return;
+    const g = cab.dataset.alternarGrupo;
+    if (recolhidos.has(g)) recolhidos.delete(g); else recolhidos.add(g);
+    salvarRecolhidos();
+    renderizarLista();
+  });
+  document.querySelectorAll('[data-rolar]').forEach((b) => b.addEventListener('click', () => {
+    const alvo = $(b.dataset.rolar);
+    if (alvo.tagName === 'DETAILS') alvo.open = true;
+    alvo.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }));
+  inicializarEmojis({ aoEscolher: (emoji) => inserirNoCampo(emoji) });
   $('modelo-escolha').addEventListener('change', () =>
     montarCampos(modeloEscolhido(), $('modelo-campos'), $('modelo-previa')));
   $('form-modelo').addEventListener('submit', enviarModelo);
