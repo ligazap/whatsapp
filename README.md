@@ -144,6 +144,12 @@ A cada minuto, uma **varredura** (`pg_cron`) cobre falhas: reenvia mensagens pen
 
 > Não configure também um "Database Webhook" pelo painel: o `integracao.sql` já faz esse papel.
 
+### Recursos do painel
+- **Respostas rápidas:** digite `/` no campo de mensagem (↑ ↓ escolhem, Enter insere) ou clique na lista do painel de detalhes. Cadastro em ⚙️ Configurações → Respostas rápidas (admin e supervisor). Variáveis: `{{cliente}}` e `{{atendente}}`.
+- **Notas internas:** no painel de detalhes; a equipe vê e o cliente nunca recebe.
+- **Saudação automática:** ⚙️ Configurações → Saudação (admin). É enviada quando alguém assume uma conversa da fila, se o cliente escreveu nas últimas 24 h.
+- **Protocolo e cronômetro:** o painel mostra o protocolo do atendimento e há quanto tempo o responsável atual o assumiu.
+
 ### 7. Modelos de mensagem (templates)
 Pela regra da Meta, a empresa só pode mandar **texto livre** até 24 h depois da última mensagem do cliente. Fora dessa janela, e para **iniciar** conversas, é preciso um **modelo aprovado**.
 

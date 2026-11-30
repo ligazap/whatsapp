@@ -329,6 +329,66 @@ select teste.falha('outra empresa não usa modelo de A',
 reset role;
 
 -- -----------------------------------------------------------------------------
+-- Respostas rápidas, notas internas, saudação automática e cronômetro
+-- -----------------------------------------------------------------------------
+select teste.ok('ticket ativo guarda quando foi assumido',
+  (select assumido_em is not null from public.atendimentos where id = :'novo'));
+
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select teste.passa('admin cria resposta rápida', $$insert into public.respostas_rapidas (atalho, conteudo) values ('ola', 'Olá! Como posso ajudar?')$$);
+select teste.falha('atalho inválido é recusado', $$insert into public.respostas_rapidas (atalho, conteudo) values ('Com Espaço', 'x')$$, 'check');
+select teste.passa('admin liga a saudação automática',
+  $$update public.empresas set saudacao_automatica = 'Olá {{cliente}}, meu nome é {{atendente}}. Como posso ajudar?' where id = public.fn_empresa_atual()$$);
+select teste.falha('nota não aceita autor forjado', format($$insert into public.anotacoes (atendimento_id, texto, autor_nome) values (%L, 'x', 'Forjado')$$, :'novo'), 'permission denied');
+select teste.passa('nota interna no próprio ticket', format($$insert into public.anotacoes (atendimento_id, texto) values (%L, '  Cliente prefere contato à tarde  ')$$, :'novo'));
+select teste.ok('nota com autor definido pelo servidor e texto aparado',
+  exists (select 1 from public.anotacoes where atendimento_id = :'novo' and autor_nome = 'Ana Admin' and texto = 'Cliente prefere contato à tarde'));
+reset role;
+
+select set_config('request.jwt.claim.sub', teste.uid('sergio@loja-a.com'), false);
+set role authenticated;
+select teste.ok('supervisor (gestor) vê respostas e notas', (select count(*) = 1 from public.respostas_rapidas) and (select count(*) >= 1 from public.anotacoes));
+select teste.passa('supervisor edita resposta rápida', $$update public.respostas_rapidas set conteudo = 'Olá! Em que posso ajudar?' where atalho = 'ola'$$);
+select teste.falha('supervisor não muda a saudação (só admin)',
+  $$update public.empresas set saudacao_automatica = 'x' where id = public.fn_empresa_atual() returning 1$$, '___');
+reset role;
+delete from teste.resultados where nome = 'supervisor não muda a saudação (só admin)';
+select teste.ok('supervisor não muda a saudação (só admin)',
+  (select saudacao_automatica like 'Olá {{cliente}}%' from public.empresas where nome = 'Loja A'));
+
+select set_config('request.jwt.claim.sub', teste.uid('bruno@loja-b.com'), false);
+set role authenticated;
+select teste.ok('outra empresa não vê respostas nem notas de A',
+  (select count(*) = 0 from public.respostas_rapidas) and (select count(*) = 0 from public.anotacoes));
+select teste.falha('outra empresa não anota em ticket de A',
+  format($$insert into public.anotacoes (atendimento_id, texto) values (%L, 'x')$$, :'novo'), 'inexistente');
+reset role;
+
+-- Saudação: ticket na fila com mensagem recente do cliente; Sérgio assume
+set role service_role;
+insert into public.contatos (empresa_id, nome, ddi, numero_telefone) values (:'emp_a', 'Carla Souza', '55', '85980000555');
+insert into public.atendimentos (empresa_id, contato_id, canal_id, status)
+select :'emp_a', id, :'canal_a', 'pendente' from public.contatos where numero_telefone = '85980000555' returning id as fila_saud \gset
+insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, conteudo, status_leitura, wa_message_id)
+values (:'fila_saud', 'cliente', 'Carla', 'Oi', 'entregue', 'wamid.SAUD1');
+reset role;
+select set_config('request.jwt.claim.sub', teste.uid('sergio@loja-a.com'), false);
+set role authenticated;
+select public.assumir_atendimento(:'fila_saud');
+reset role;
+select teste.ok('saudação automática enviada ao assumir, com variáveis preenchidas',
+  exists (select 1 from public.mensagens where atendimento_id = :'fila_saud' and remetente_nome = 'Automático'
+          and status_leitura = 'pendente' and conteudo = 'Olá Carla, meu nome é Sérgio Sup. Como posso ajudar?'));
+update public.atendimentos set ultima_msg_cliente_em = now() - interval '2 days', status = 'pendente', usuario_id = null where id = :'fila_saud';
+select set_config('request.jwt.claim.sub', teste.uid('sergio@loja-a.com'), false);
+set role authenticated;
+select public.assumir_atendimento(:'fila_saud');
+reset role;
+select teste.ok('sem saudação quando a janela de 24 h está fechada',
+  (select count(*) = 1 from public.mensagens where atendimento_id = :'fila_saud' and remetente_nome = 'Automático'));
+
+-- -----------------------------------------------------------------------------
 -- Relatório
 -- -----------------------------------------------------------------------------
 \o

@@ -335,3 +335,25 @@ select.campo option { background: rgb(var(--cor-painel)); }
     width: min(340px, 100vw); box-shadow: -20px 0 50px -20px rgb(0 0 0 / .7);
   }
 }
+
+/* ---------- Respostas rápidas ("/" no campo de mensagem) ---------- */
+.chat-rodape { position: relative; }
+.sugestoes {
+  position: absolute; left: 1rem; right: 1rem; bottom: calc(100% - .25rem); z-index: 20;
+  max-height: 16rem; overflow-y: auto; border-radius: 12px;
+  background: rgb(var(--cor-painel)); border: 1px solid rgb(var(--cor-borda));
+  box-shadow: 0 -8px 24px rgb(0 0 0 / .25);
+}
+.sugestao { display: block; width: 100%; text-align: left; padding: .55rem .85rem; font-size: .82rem; }
+.sugestao + .sugestao { border-top: 1px solid rgb(var(--cor-borda) / .6); }
+.sugestao:hover, .sugestao.ativa { background: rgb(var(--cor-elevado)); }
+.sugestao-atalho { color: rgb(var(--cor-destaque)); font-weight: 600; margin-right: .4rem; }
+.sugestao-texto { color: rgb(var(--cor-suave)); }
+.item-resposta { display: block; width: 100%; text-align: left; padding: .45rem .6rem; border-radius: 8px; font-size: .78rem; }
+.item-resposta:hover { background: rgb(var(--cor-elevado)); }
+.nota { background: rgb(245 166 35 / .1); border: 1px solid rgb(245 166 35 / .25); border-radius: 8px; padding: .45rem .6rem; }
+.nota-meta { font-size: .68rem; color: rgb(var(--cor-suave)); display: flex; justify-content: space-between; gap: .5rem; margin-top: .2rem; }
+.cronometro {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .72rem; font-weight: 600;
+  padding: .1rem .45rem; border-radius: 6px; background: rgb(245 166 35 / .15); color: #f5a623;
+}

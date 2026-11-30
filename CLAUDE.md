@@ -101,7 +101,7 @@ avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy co
 
 ### Testes (rode antes de todo commit que mexa no código)
 ```bash
-tests/sql/run.sh                 # banco: 74 de segurança + 15 de integração (Postgres local do hook)
+tests/sql/run.sh                 # banco: 88 de segurança + 15 de integração (Postgres local do hook)
 cd backend && npm test           # webhook: 26 testes, com Supabase falso e Meta simulada
 ```
 O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem.
@@ -168,6 +168,13 @@ select jobname, schedule, active from cron.job;
 - ⏳ Recomendado: girar o token permanente da Meta (foi colado no chat) e gravá-lo pelo SQL Editor.
 - ✅ Etapa D, parte 1: modelos de mensagem (templates), janela de 24 h no painel e erros da Meta
   em português; diário guarda o conteúdo de `account_update`.
-- **Etapa D (comercial), a seguir:** mídias com Supabase Storage, tela de
+- ✅ Etapa D, parte 2: respostas rápidas ("/" no campo e lista no painel), notas internas,
+  saudação automática ao assumir (`empresas.saudacao_automatica`), protocolo e cronômetro
+  (`atendimentos.assumido_em`), janela de Configurações (respostas, equipe, saudação).
+- 🧭 Referência de UX: o IZ.chat (estrutura e fluxos parecidos com o WhatsApp), com identidade
+  visual própria do Ligazap. Nunca use prints com dados reais de pacientes como dado de teste.
+- ⏳ O número +55 84 93300-5713 foi **descartado** pelo usuário; um chip novo será comprado.
+  Até lá, o que depende da Meta (envio real, sincronizar modelos) fica pendente.
+- **Etapa D (comercial), a seguir:** responder com citação, emojis, mídias com Supabase Storage, tela de
   Configurações (canais, departamentos, equipe), relatórios (TMA, TME, volume), mover funções `fn_*` para um schema privado (aviso do advisor), índices nas FKs
   compostas, build do Tailwind (sair do CDN), planos e cobrança, LGPD.

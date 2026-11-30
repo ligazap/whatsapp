@@ -281,6 +281,37 @@ where m.atendimento_id = a.id and a.ultima_msg_cliente_em is null;
 alter table public.mensagens add column if not exists modelo_id uuid references public.modelos_mensagem (id) on delete set null;
 alter table public.mensagens add column if not exists modelo_parametros jsonb;
 
+-- Respostas rápidas (mensagens predefinidas), usadas com "/" no campo de mensagem
+create table if not exists public.respostas_rapidas (
+  id         uuid primary key default gen_random_uuid(),
+  empresa_id uuid not null references public.empresas (id) on delete cascade,
+  atalho     text not null check (atalho ~ '^[a-z0-9_-]{1,30}$'),
+  conteudo   text not null check (char_length(conteudo) between 1 and 4096),
+  criado_em  timestamptz not null default now(),
+  unique (empresa_id, atalho)
+);
+
+-- Notas internas do atendimento (a equipe vê; o cliente nunca recebe)
+create table if not exists public.anotacoes (
+  id             uuid primary key default gen_random_uuid(),
+  empresa_id     uuid not null references public.empresas (id) on delete cascade,
+  atendimento_id uuid not null,
+  usuario_id     uuid references public.usuarios (id) on delete set null,
+  autor_nome     text,
+  texto          text not null check (char_length(texto) between 1 and 2000),
+  criado_em      timestamptz not null default now(),
+  foreign key (atendimento_id, empresa_id) references public.atendimentos (id, empresa_id) on delete cascade
+);
+create index if not exists anotacoes_atendimento_idx on public.anotacoes (atendimento_id, criado_em);
+
+-- Saudação enviada automaticamente quando alguém assume um ticket da fila.
+-- Variáveis: {{atendente}} e {{cliente}} (primeiro nome). Vazio = desligada.
+alter table public.empresas add column if not exists saudacao_automatica text
+  check (saudacao_automatica is null or char_length(saudacao_automatica) <= 1000);
+
+-- Quando o responsável atual assumiu (cronômetro do atendimento no painel)
+alter table public.atendimentos add column if not exists assumido_em timestamptz;
+
 -- Presença real: o front envia um "batimento" a cada minuto (registrar_presenca).
 -- Online = status_online (escolha da pessoa) e visto_em recente.
 alter table public.usuarios add column if not exists visto_em timestamptz;
@@ -408,6 +439,23 @@ create trigger trg_atendimentos_status
   before insert or update of status on public.atendimentos
   for each row execute function public.fn_atendimento_status();
 
+-- 4.2b Marca quando o responsável atual assumiu (cronômetro do atendimento)
+create or replace function public.fn_atendimento_assumido()
+returns trigger language plpgsql set search_path = '' as $$
+begin
+  if new.usuario_id is null or new.status <> 'ativo' then
+    new.assumido_em := null;
+  elsif tg_op = 'INSERT' or new.usuario_id is distinct from old.usuario_id or old.status <> 'ativo' then
+    new.assumido_em := now();
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists trg_atendimentos_assumido on public.atendimentos;
+create trigger trg_atendimentos_assumido
+  before insert or update of usuario_id, status on public.atendimentos
+  for each row execute function public.fn_atendimento_assumido();
+
 -- 4.3 O front-end nunca escolhe a empresa: ela vem sempre da sessão
 create or replace function public.fn_forcar_empresa()
 returns trigger language plpgsql set search_path = '' as $$
@@ -424,7 +472,7 @@ end $$;
 do $$
 declare t text;
 begin
-  foreach t in array array['departamentos', 'usuario_departamentos', 'canais', 'contatos'] loop
+  foreach t in array array['departamentos', 'usuario_departamentos', 'canais', 'contatos', 'respostas_rapidas'] loop
     execute format('drop trigger if exists trg_%s_empresa on public.%I', t, t);
     execute format('create trigger trg_%s_empresa before insert on public.%I
                     for each row execute function public.fn_forcar_empresa()', t, t);
@@ -463,6 +511,28 @@ drop trigger if exists trg_mensagens_antes_inserir on public.mensagens;
 create trigger trg_mensagens_antes_inserir
   before insert on public.mensagens
   for each row execute function public.fn_mensagem_antes_inserir();
+
+-- 4.4b Notas internas: empresa vem do ticket; autor e horário definidos pelo servidor
+create or replace function public.fn_anotacao_antes_inserir()
+returns trigger language plpgsql set search_path = '' as $$
+begin
+  select a.empresa_id into new.empresa_id from public.atendimentos a where a.id = new.atendimento_id;
+  if new.empresa_id is null then
+    raise exception 'Atendimento inexistente.' using errcode = '23503';
+  end if;
+  if current_user = 'authenticated' then
+    new.texto      := btrim(new.texto);
+    new.usuario_id := public.fn_usuario_atual_id();
+    new.autor_nome := (select u.nome from public.usuarios u where u.id = new.usuario_id);
+    new.criado_em  := now();
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists trg_anotacoes_antes_inserir on public.anotacoes;
+create trigger trg_anotacoes_antes_inserir
+  before insert on public.anotacoes
+  for each row execute function public.fn_anotacao_antes_inserir();
 
 -- 4.5 Ao inserir mensagem: atualiza prévia, horário e contador de não lidas do ticket
 create or replace function public.fn_mensagem_apos_inserir()
@@ -763,6 +833,31 @@ begin
   return jsonb_build_object('id', v_at.id, 'codigo', v_at.codigo_ticket, 'existente', v_existente);
 end $$;
 
+-- Helper interno: saudação automática ao assumir (só com a janela de 24 h aberta)
+create or replace function public.fn_enviar_saudacao(p_atendimento_id uuid, p_eu public.usuarios)
+returns void language plpgsql security definer set search_path = '' as $$
+declare
+  v_texto   text;
+  v_at      public.atendimentos;
+  v_cliente text;
+begin
+  select saudacao_automatica into v_texto from public.empresas where id = p_eu.empresa_id;
+  if coalesce(btrim(v_texto), '') = '' then return; end if;
+
+  select * into v_at from public.atendimentos where id = p_atendimento_id;
+  if v_at.ultima_msg_cliente_em is null or v_at.ultima_msg_cliente_em < now() - interval '24 hours' then
+    return; -- fora da janela a Meta recusaria o texto livre
+  end if;
+
+  select nome into v_cliente from public.contatos where id = v_at.contato_id;
+  v_cliente := case when v_cliente ~ '^[+0-9 ()-]+$' then '' else split_part(btrim(v_cliente), ' ', 1) end;
+  v_texto := replace(replace(v_texto, '{{atendente}}', p_eu.nome), '{{cliente}}', v_cliente);
+  v_texto := btrim(regexp_replace(v_texto, '\s+([,.!?])', '\1', 'g'));
+
+  insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, remetente_usuario_id, conteudo, status_leitura)
+  values (p_atendimento_id, 'atendente', 'Automático', p_eu.id, left(v_texto, 4096), 'pendente');
+end $$;
+
 -- 5.2 Assumir da fila (atômico: dois atendentes nunca assumem o mesmo ticket)
 create or replace function public.assumir_atendimento(p_atendimento_id uuid)
 returns void language plpgsql security definer set search_path = '' as $$
@@ -777,6 +872,7 @@ begin
     raise exception 'Outro atendente assumiu este atendimento antes de você.' using errcode = '40001';
   end if;
   perform public.fn_registrar_sistema(p_atendimento_id, v_eu.nome || ' assumiu o atendimento');
+  perform public.fn_enviar_saudacao(p_atendimento_id, v_eu);
 end $$;
 
 -- 5.3 Transferir para departamento e/ou atendente
@@ -927,7 +1023,7 @@ revoke all on all sequences in schema public from anon, authenticated;
 revoke all on all functions in schema public from public, anon, authenticated;
 
 grant select                        on public.empresas to authenticated;
-grant update (nome)                 on public.empresas to authenticated;
+grant update (nome, saudacao_automatica) on public.empresas to authenticated;
 
 grant select, delete                on public.usuarios to authenticated;
 grant update (nome, avatar_url, status_online, funcao, ativo) on public.usuarios to authenticated;
@@ -958,6 +1054,12 @@ grant insert (atendimento_id, conteudo) on public.mensagens to authenticated;
 grant select, delete                on public.convites to authenticated;
 
 grant select                        on public.atendimentos_sinais to authenticated;
+
+grant select, delete                on public.respostas_rapidas to authenticated;
+grant insert (atalho, conteudo), update (atalho, conteudo) on public.respostas_rapidas to authenticated;
+
+grant select, delete                on public.anotacoes to authenticated;
+grant insert (atendimento_id, texto) on public.anotacoes to authenticated;
 
 -- Modelos: só leitura (o backend sincroniza com a Meta)
 grant select                        on public.modelos_mensagem to authenticated;
@@ -1004,6 +1106,8 @@ alter table public.atendimentos_sinais   enable row level security;
 alter table public.status_orfaos         enable row level security;
 alter table public.webhook_registros     enable row level security;
 alter table public.modelos_mensagem      enable row level security;
+alter table public.respostas_rapidas     enable row level security;
+alter table public.anotacoes             enable row level security;
 
 -- Remove políticas antigas (permite reexecutar o script)
 do $$
@@ -1013,7 +1117,7 @@ begin
            where schemaname = 'public'
              and tablename in ('empresas','usuarios','departamentos','usuario_departamentos','canais',
                                'canais_segredos','contatos','atendimentos','mensagens','convites',
-                               'atendimentos_sinais','modelos_mensagem')
+                               'atendimentos_sinais','modelos_mensagem','respostas_rapidas','anotacoes')
   loop
     execute format('drop policy if exists %I on public.%I', p.policyname, p.tablename);
   end loop;
@@ -1113,6 +1217,26 @@ create policy convites_delete on public.convites for delete to authenticated
 -- MODELOS: a equipe da empresa vê os modelos dos seus canais
 create policy modelos_select on public.modelos_mensagem for select to authenticated
   using (empresa_id = (select public.fn_empresa_atual()));
+
+-- RESPOSTAS RÁPIDAS: toda a equipe usa; admin/supervisor mantêm
+create policy respostas_select on public.respostas_rapidas for select to authenticated
+  using (empresa_id = (select public.fn_empresa_atual()));
+create policy respostas_insert on public.respostas_rapidas for insert to authenticated
+  with check (empresa_id = (select public.fn_empresa_atual()) and (select public.fn_is_gestor()));
+create policy respostas_update on public.respostas_rapidas for update to authenticated
+  using (empresa_id = (select public.fn_empresa_atual()) and (select public.fn_is_gestor()))
+  with check (empresa_id = (select public.fn_empresa_atual()));
+create policy respostas_delete on public.respostas_rapidas for delete to authenticated
+  using (empresa_id = (select public.fn_empresa_atual()) and (select public.fn_is_gestor()));
+
+-- NOTAS INTERNAS: quem vê o ticket vê e escreve; apaga o autor ou um gestor
+create policy anotacoes_select on public.anotacoes for select to authenticated
+  using (empresa_id = (select public.fn_empresa_atual()) and public.fn_pode_ver_atendimento(atendimento_id));
+create policy anotacoes_insert on public.anotacoes for insert to authenticated
+  with check (public.fn_pode_ver_atendimento(atendimento_id));
+create policy anotacoes_delete on public.anotacoes for delete to authenticated
+  using (empresa_id = (select public.fn_empresa_atual())
+         and (usuario_id = (select public.fn_usuario_atual_id()) or (select public.fn_is_gestor())));
 
 -- SINAIS: toda a equipe da empresa (só id + status, sem dados do cliente)
 create policy sinais_select on public.atendimentos_sinais for select to authenticated

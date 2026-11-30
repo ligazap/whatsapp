@@ -8,6 +8,7 @@ import { supabase, NOME_PRODUTO } from './supabase-client.js';
 import { exigirSessao, obterPerfil, logout, definirStatusOnline, aoMudarAutenticacao, urlBase } from './auth.js';
 import { iniciarRealtime } from './realtime.js';
 import { inicializarModalAtendimento, abrirModalAtendimento } from './modal-atendimento.js';
+import { inicializarRespostas, carregarRespostas } from './respostas.js';
 import { janelaAberta, carregarModelos, preencherSeletor, montarCampos, lerParametros, validarParametros } from './modelos.js';
 import {
   escaparHtml, iniciais, corAvatar, formatarTelefone, formatarHora, formatarHoraLista,
@@ -20,7 +21,7 @@ import {
 // ---------------------------------------------------------------------------
 const CAMPOS_ATENDIMENTO = `
   id, codigo_ticket, status, contato_id, canal_id, departamento_id, usuario_id,
-  ultima_mensagem, ultima_mensagem_em, ultima_msg_cliente_em, nao_lidas, criado_em, atualizado_em, encerrado_em,
+  ultima_mensagem, ultima_mensagem_em, ultima_msg_cliente_em, assumido_em, nao_lidas, criado_em, atualizado_em, encerrado_em,
   contato:contatos ( id, nome, ddi, numero_telefone, email, observacoes ),
   canal:canais ( id, nome, numero_whatsapp ),
   departamento:departamentos ( id, nome, cor_identificacao ),
@@ -112,6 +113,13 @@ async function iniciar() {
 
   definirStatusOnline(true).then(() => atualizarStatusUI(true)).catch(() => {});
   iniciarPresenca();
+  inicializarRespostas({
+    obterNomes: () => ({ cliente: atual()?.contato?.nome ?? '', atendente: estado.perfil.nome }),
+    inserirNoCampo,
+    podeGerenciar: ehGestor,
+  });
+  carregarRespostas();
+  setInterval(atualizarCronometro, 1000);
   aoMudarAutenticacao((evento) => { if (evento === 'SIGNED_OUT') location.replace('index.html'); });
 
   $('carregamento')?.remove();
@@ -354,7 +362,7 @@ function atualizarTitulo(todos) {
 
 function trocarAba(aba) {
   estado.aba = aba;
-  document.querySelectorAll('.aba').forEach((b) => b.classList.toggle('ativa', b.dataset.aba === aba));
+  document.querySelectorAll('.aba[data-aba]').forEach((b) => b.classList.toggle('ativa', b.dataset.aba === aba));
   renderizarLista();
 }
 
@@ -380,6 +388,7 @@ async function selecionarAtendimento(id) {
     aplicarVisibilidadeDetalhes();
     $('input-mensagem').value = '';
     autoAjustarAltura($('input-mensagem'));
+    carregarNotas(id);
     await carregarMensagens(id);
   }
   marcarComoLido(a);
@@ -679,7 +688,7 @@ function renderizarInfoTicket() {
   const a = atual();
   if (!a) return;
   const linhas = [
-    ['Ticket', `<span class="font-mono">${escaparHtml(a.codigo_ticket)}</span>`],
+    ['Protocolo', `<span class="font-mono">${escaparHtml(a.codigo_ticket)}</span>`],
     ['Status', chipStatus(a.status)],
     ['Canal', escaparHtml(a.canal?.nome ?? '—')],
     ['Departamento', a.departamento ? chipDepartamento(a.departamento) : 'Fila geral'],
@@ -792,12 +801,104 @@ function iniciarPresenca() {
 // ---------------------------------------------------------------------------
 // Convites (admin): gera um link de cadastro que entra direto na empresa
 // ---------------------------------------------------------------------------
-function abrirConvite() {
+// ---------------------------------------------------------------------------
+// Configurações (admin: tudo; supervisor: respostas rápidas)
+// ---------------------------------------------------------------------------
+function trocarAbaConfig(aba) {
+  document.querySelectorAll('[data-config]').forEach((b) => b.classList.toggle('ativa', b.dataset.config === aba));
+  document.querySelectorAll('[data-painel-config]').forEach((p) => p.classList.toggle('hidden', p.dataset.painelConfig !== aba));
+}
+
+async function abrirConfig(aba = 'respostas') {
+  const admin = estado.perfil.funcao === 'admin';
+  document.querySelectorAll('[data-so-admin]').forEach((b) => b.classList.toggle('hidden', !admin));
   $('form-convite').reset();
   $('convite-resultado').classList.add('hidden');
   $('erro-convite').classList.add('hidden');
+  trocarAbaConfig(admin ? aba : 'respostas');
+  carregarRespostas();
+  if (admin) {
+    const { data } = await supabase.from('empresas').select('saudacao_automatica').eq('id', estado.perfil.empresa_id).maybeSingle();
+    $('saudacao-texto').value = data?.saudacao_automatica ?? '';
+  }
   abrirModal($('modal-convite'));
-  setTimeout(() => $('convite-email').focus(), 60);
+}
+
+async function salvarSaudacao() {
+  const texto = $('saudacao-texto').value.trim();
+  const { error } = await supabase.from('empresas')
+    .update({ saudacao_automatica: texto || null }).eq('id', estado.perfil.empresa_id);
+  if (error) return toast(error.message, 'erro');
+  toast(texto ? 'Saudação automática salva.' : 'Saudação automática desligada.', 'sucesso');
+}
+
+// ---------------------------------------------------------------------------
+// Notas internas do atendimento
+// ---------------------------------------------------------------------------
+async function carregarNotas(id) {
+  const el = $('det-notas');
+  el.innerHTML = '';
+  const { data, error } = await supabase.from('anotacoes')
+    .select('id, texto, autor_nome, usuario_id, criado_em').eq('atendimento_id', id).order('criado_em');
+  if (estado.selecionadoId !== id) return;
+  if (error) { el.innerHTML = '<p class="text-xs text-suave">Notas indisponíveis.</p>'; return; }
+  el.innerHTML = data.length
+    ? data.map((n) => `
+        <div class="nota">
+          <div class="whitespace-pre-wrap break-words">${escaparHtml(n.texto)}</div>
+          <div class="nota-meta">
+            <span>${escaparHtml(n.autor_nome ?? '—')} · ${formatarDataHora(n.criado_em)}</span>
+            ${n.usuario_id === estado.perfil.id || ehGestor()
+              ? `<button type="button" class="text-red-400" data-apagar-nota="${n.id}">apagar</button>` : ''}
+          </div>
+        </div>`).join('')
+    : '<p class="text-xs text-suave">Nenhuma nota.</p>';
+}
+
+async function salvarNota(ev) {
+  ev.preventDefault();
+  const a = atual();
+  const texto = $('nota-texto').value.trim();
+  if (!a || !texto) return;
+  const { error } = await supabase.from('anotacoes').insert({ atendimento_id: a.id, texto });
+  if (error) return toast(`Não foi possível salvar a nota: ${error.message}`, 'erro');
+  $('nota-texto').value = '';
+  carregarNotas(a.id);
+}
+
+async function apagarNota(ev) {
+  const botao = ev.target.closest('[data-apagar-nota]');
+  if (!botao || !confirm('Apagar esta nota?')) return;
+  const { error } = await supabase.from('anotacoes').delete().eq('id', botao.dataset.apagarNota);
+  if (error) return toast(error.message, 'erro');
+  carregarNotas(estado.selecionadoId);
+}
+
+// ---------------------------------------------------------------------------
+// Cronômetro: tempo desde que o responsável atual assumiu
+// ---------------------------------------------------------------------------
+function atualizarCronometro() {
+  const a = atual();
+  const el = $('det-cronometro');
+  const ativo = a?.status === 'ativo' && a.assumido_em;
+  el.classList.toggle('hidden', !ativo);
+  if (!ativo) return;
+  const seg = Math.max(0, Math.floor((Date.now() - new Date(a.assumido_em).getTime()) / 1000));
+  const p = (n) => String(n).padStart(2, '0');
+  el.textContent = `${p(Math.floor(seg / 3600))}:${p(Math.floor((seg % 3600) / 60))}:${p(seg % 60)}`;
+}
+
+/** Insere texto no campo de mensagem (respostas rápidas). */
+function inserirNoCampo(texto, { substituir = false } = {}) {
+  const input = $('input-mensagem');
+  if (input.disabled) return toast('A janela de 24 h está fechada: use um modelo aprovado.', 'aviso');
+  if (substituir || !input.value.trim()) input.value = texto;
+  else {
+    const ini = input.selectionStart ?? input.value.length;
+    input.value = input.value.slice(0, ini) + texto + input.value.slice(input.selectionEnd ?? ini);
+  }
+  autoAjustarAltura(input);
+  input.focus();
 }
 
 async function enviarConvite(ev) {
@@ -923,7 +1024,7 @@ function vincularEventos() {
     if (item) selecionarAtendimento(item.dataset.id);
   });
 
-  document.querySelectorAll('.aba').forEach((b) => b.addEventListener('click', () => trocarAba(b.dataset.aba)));
+  document.querySelectorAll('.aba[data-aba]').forEach((b) => b.addEventListener('click', () => trocarAba(b.dataset.aba)));
 
   $('busca').addEventListener('input', debounce((ev) => {
     estado.busca = ev.target.value.trim().toLowerCase();
@@ -965,10 +1066,14 @@ function vincularEventos() {
 
   document.querySelectorAll('.rail-btn[data-view]').forEach((b) => b.addEventListener('click', () => {
     if (b.dataset.view === 'atendimentos') return;
-    if (b.dataset.view === 'configuracoes' && estado.perfil.funcao === 'admin') return abrirConvite();
+    if (b.dataset.view === 'configuracoes' && ehGestor()) return abrirConfig();
     toast(`O módulo "${b.title}" chega na próxima etapa do projeto.`, 'info');
   }));
   $('form-convite').addEventListener('submit', enviarConvite);
+  document.querySelectorAll('[data-config]').forEach((b) => b.addEventListener('click', () => trocarAbaConfig(b.dataset.config)));
+  $('btn-salvar-saudacao').addEventListener('click', salvarSaudacao);
+  $('form-nota').addEventListener('submit', salvarNota);
+  $('det-notas').addEventListener('click', apagarNota);
   $('btn-modelo').addEventListener('click', abrirModalModelo);
   $('modelo-escolha').addEventListener('change', () =>
     montarCampos(modeloEscolhido(), $('modelo-campos'), $('modelo-previa')));

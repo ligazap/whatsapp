@@ -134,10 +134,11 @@
           <div id="aviso-janela" class="hidden mb-2 text-xs text-amber-300 flex flex-wrap items-center gap-2">
             <span>⏰ A janela de 24 h está fechada: o cliente não escreve há mais de 24 h. Pela regra da Meta, só é possível enviar um <strong>modelo aprovado</strong>.</span>
           </div>
+          <div id="sugestoes-respostas" class="sugestoes hidden" role="listbox" aria-label="Respostas rápidas"></div>
           <form id="form-mensagem" class="flex items-end gap-2">
             <button id="btn-modelo" type="button" class="btn-icone shrink-0 mb-1" title="Enviar modelo aprovado"><span data-icone="modelo"></span></button>
             <textarea id="input-mensagem" rows="1" class="campo campo-mensagem flex-1"
-              placeholder="Digite uma mensagem  ·  Enter envia, Shift+Enter quebra linha"></textarea>
+              placeholder="Digite uma mensagem ou / para respostas rápidas  ·  Enter envia"></textarea>
             <button id="btn-enviar" type="submit" class="btn-enviar" title="Enviar"><span data-icone="enviar"></span></button>
           </form>
           <div id="chat-rodape-aviso" class="hidden flex flex-wrap items-center justify-center gap-3 text-sm text-suave py-1.5">
@@ -180,9 +181,27 @@
           <button id="btn-salvar-contato" type="submit" class="btn btn-secundario btn-sm w-full justify-center">Salvar contato</button>
         </form>
 
-        <div class="px-4 py-4">
-          <p class="secao-titulo mb-1">Atendimento</p>
+        <div class="px-4 py-4 border-b border-borda">
+          <div class="flex items-center justify-between mb-1">
+            <p class="secao-titulo">Atendimento</p>
+            <span id="det-cronometro" class="cronometro hidden" title="Tempo desde que o responsável assumiu">00:00:00</span>
+          </div>
           <div id="det-info"></div>
+        </div>
+
+        <div class="px-4 py-4 border-b border-borda">
+          <p class="secao-titulo mb-2">Notas internas <span class="normal-case font-normal tracking-normal">(o cliente não vê)</span></p>
+          <div id="det-notas" class="space-y-2 mb-2 text-sm"></div>
+          <form id="form-nota" class="flex gap-2">
+            <input id="nota-texto" class="campo campo-sm flex-1 min-w-0" maxlength="2000" placeholder="Escreva uma nota…" />
+            <button type="submit" class="btn btn-secundario btn-sm">Salvar</button>
+          </form>
+        </div>
+
+        <div class="px-4 py-4">
+          <p class="secao-titulo mb-2">Respostas rápidas</p>
+          <input id="busca-respostas" type="search" class="campo campo-sm mb-2" placeholder="Buscar resposta…" autocomplete="off" />
+          <div id="det-respostas" class="space-y-1"></div>
         </div>
       </div>
     </aside>
@@ -317,12 +336,45 @@
     <div class="modal-caixa max-w-md">
       <header class="modal-cabecalho">
         <div>
-          <h3 id="titulo-modal-convite" class="text-base font-semibold">Convidar para a equipe</h3>
-          <p class="text-xs text-suave mt-0.5">Gere um link de cadastro que entra direto na sua empresa.</p>
+          <h3 id="titulo-modal-convite" class="text-base font-semibold">Configurações</h3>
+          <p class="text-xs text-suave mt-0.5">Equipe, respostas rápidas e saudação automática.</p>
         </div>
         <button type="button" class="btn-icone -mr-2 -mt-1" data-fechar-modal title="Fechar"><span data-icone="fechar"></span></button>
       </header>
-      <form id="form-convite" class="modal-corpo space-y-4">
+      <div class="abas px-3" role="tablist">
+        <button type="button" class="aba ativa" data-config="respostas">Respostas rápidas</button>
+        <button type="button" class="aba" data-config="equipe" data-so-admin>Equipe</button>
+        <button type="button" class="aba" data-config="saudacao" data-so-admin>Saudação</button>
+      </div>
+
+      <div data-painel-config="respostas" class="modal-corpo space-y-3">
+        <div id="lista-respostas-config" class="space-y-1 max-h-60 overflow-y-auto"></div>
+        <form id="form-resposta" class="space-y-2 border-t border-borda pt-3">
+          <input type="hidden" id="resposta-id" />
+          <div class="flex gap-2 items-center">
+            <span class="text-suave">/</span>
+            <input id="resposta-atalho" class="campo campo-sm w-40" maxlength="30" placeholder="atalho" pattern="[a-z0-9_\-]{1,30}" required />
+            <span class="dica mt-0">letras minúsculas, números, - e _</span>
+          </div>
+          <textarea id="resposta-conteudo" rows="3" maxlength="4096" class="campo campo-sm resize-none" required
+            placeholder="Texto da resposta. Use {{cliente}} e {{atendente}} para preencher os nomes."></textarea>
+          <p id="erro-resposta" class="erro hidden" role="alert"></p>
+          <div class="flex justify-end gap-2">
+            <button type="button" id="btn-limpar-resposta" class="btn btn-secundario btn-sm">Nova</button>
+            <button type="submit" class="btn btn-primario btn-sm">Salvar resposta</button>
+          </div>
+        </form>
+      </div>
+
+      <div data-painel-config="saudacao" class="modal-corpo space-y-3 hidden">
+        <label class="rotulo" for="saudacao-texto">Mensagem enviada automaticamente quando alguém assume uma conversa da fila</label>
+        <textarea id="saudacao-texto" rows="3" maxlength="1000" class="campo resize-none"
+          placeholder="Ex.: Olá {{cliente}}, meu nome é {{atendente}}. Como posso ajudar?"></textarea>
+        <p class="dica">Deixe vazio para desligar. Só é enviada se o cliente escreveu nas últimas 24 h (regra da Meta). Aparece no chat como "Automático".</p>
+        <div class="flex justify-end"><button type="button" id="btn-salvar-saudacao" class="btn btn-primario btn-sm">Salvar saudação</button></div>
+      </div>
+
+      <form id="form-convite" data-painel-config="equipe" class="modal-corpo space-y-4 hidden">
         <div>
           <label class="rotulo" for="convite-email">E-mail da pessoa</label>
           <input id="convite-email" type="email" class="campo" required maxlength="160" placeholder="pessoa@empresa.com" />
