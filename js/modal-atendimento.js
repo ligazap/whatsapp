@@ -7,7 +7,7 @@
  */
 import { supabase } from './supabase-client.js';
 import { toast, abrirModal, fecharModal, escaparHtml, debounce } from './utils.js';
-import { preencherSeletor, montarCampos, lerParametros, validarParametros } from './modelos.js';
+import { montarCampos, lerParametros, validarParametros, JANELA_MS } from './modelos.js';
 
 /** DDIs disponíveis. min/max = quantidade de dígitos do número nacional. */
 export const DDIS = [
@@ -57,23 +57,94 @@ export function inicializarModalAtendimento(opcoes) {
   });
   $('form-atendimento').addEventListener('submit', enviarFormulario);
 
-  document.querySelectorAll('input[name="tipo-inicial"]').forEach((r) => r.addEventListener('change', aplicarTipoInicial));
-  $('campo-canal').addEventListener('change', atualizarModelosDoCanal);
-  $('campo-modelo').addEventListener('change', () => montarCampos(modeloEscolhido(), $('campos-modelo'), $('previa-modelo')));
+  $('categorias-ini').addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-categoria-ini]');
+    if (b && !b.disabled) { categoria = b.dataset.categoriaIni; aplicarTipoInicial(); }
+  });
+  $('lista-modelos-ini').addEventListener('click', (ev) => {
+    const c = ev.target.closest('[data-modelo-ini]');
+    if (!c) return;
+    modeloId = c.dataset.modeloIni;
+    renderizarCartoes();
+    montarCampos(modeloEscolhido(), $('campos-modelo'), $('previa-modelo'));
+  });
+  $('busca-modelo-ini').addEventListener('input', renderizarCartoes);
+  $('ordenar-modelos-ini').addEventListener('click', () => { ordemAsc = !ordemAsc; renderizarCartoes(); });
+  $('campo-canal').addEventListener('change', () => { modeloId = null; aplicarTipoInicial(); atualizarJanela(); });
 }
 
-const tipoInicial = () => document.querySelector('input[name="tipo-inicial"]:checked')?.value ?? 'modelo';
-const modeloEscolhido = () => ctx.obterModelos().find((m) => m.id === $('campo-modelo').value);
+// Estado do "Iniciar conversa"
+let categoria = 'UTILITY';   // SERVICO = texto livre na janela; demais = categorias de modelo da Meta
+let modeloId = null;
+let ordemAsc = true;
+let janelaAte = null;         // até quando a janela de 24 h está aberta
+
+const tipoInicial = () => (categoria === 'SERVICO' ? 'texto' : 'modelo');
+const modeloEscolhido = () => ctx.obterModelos().find((m) => m.id === modeloId);
 
 function aplicarTipoInicial() {
   const modelo = tipoInicial() === 'modelo';
+  document.querySelectorAll('[data-categoria-ini]').forEach((b) => b.classList.toggle('ativa', b.dataset.categoriaIni === categoria));
   $('bloco-inicial-modelo').classList.toggle('hidden', !modelo);
   $('bloco-inicial-texto').classList.toggle('hidden', modelo);
+  if (modelo) renderizarCartoes();
 }
 
 function atualizarModelosDoCanal() {
-  preencherSeletor($('campo-modelo'), ctx.obterModelos(), $('campo-canal').value);
-  montarCampos(null, $('campos-modelo'), $('previa-modelo'));
+  renderizarCartoes();
+  montarCampos(modeloEscolhido(), $('campos-modelo'), $('previa-modelo'));
+}
+
+/** Cartões com prévia dos modelos do canal, da categoria escolhida. */
+function renderizarCartoes() {
+  const termo = $('busca-modelo-ini').value.trim().toLowerCase();
+  const lista = ctx.obterModelos()
+    .filter((m) => m.canal_id === $('campo-canal').value && (m.categoria ?? 'UTILITY') === categoria)
+    .filter((m) => !termo || m.nome.toLowerCase().includes(termo) || (m.corpo ?? '').toLowerCase().includes(termo))
+    .sort((a, b) => a.nome.localeCompare(b.nome) * (ordemAsc ? 1 : -1));
+  if (modeloId && !lista.some((m) => m.id === modeloId)) {
+    modeloId = null;
+    montarCampos(null, $('campos-modelo'), $('previa-modelo'));
+  }
+  $('lista-modelos-ini').innerHTML = lista.length
+    ? lista.map((m) => `
+        <button type="button" class="cartao-modelo ${m.id === modeloId ? 'ativo' : ''}" data-modelo-ini="${m.id}" role="option">
+          <div class="cartao-modelo-topo">${m.id === modeloId ? '◉' : '○'} ${escaparHtml(m.nome)} <span class="ml-auto font-normal opacity-80">${escaparHtml(m.idioma)}</span></div>
+          <div class="cartao-modelo-corpo">${escaparHtml(m.corpo || m.nome)}</div>
+        </button>`).join('')
+    : `<p class="text-sm text-suave col-span-full py-6 text-center">Nenhum modelo aprovado nesta categoria para este canal.<br/>
+         <span class="text-xs">Crie no WhatsApp Manager da Meta; depois de aprovado, ele aparece aqui.</span></p>`;
+}
+
+/** Indicador "Customer Care": a janela de 24 h do número neste canal. */
+async function atualizarJanela() {
+  const el = $('sessao-janela');
+  const texto = $('sessao-janela-texto');
+  const ddi = $('campo-ddi').value;
+  const numero = digitos($('campo-numero').value);
+  const canal = $('campo-canal').value;
+  janelaAte = null;
+  if (numero.length < (infoDdi(ddi)?.min ?? 8) || !canal) {
+    el.className = 'sessao-janela fechada';
+    texto.textContent = 'Informe o número para ver a janela de 24 h.';
+  } else {
+    const { data } = await supabase.rpc('janela_contato', { p_ddi: ddi, p_numero: numero, p_canal_id: canal });
+    if (digitos($('campo-numero').value) !== numero) return; // resposta atrasada
+    const fim = data ? new Date(data).getTime() + JANELA_MS : 0;
+    if (fim > Date.now()) {
+      janelaAte = fim;
+      const min = Math.floor((fim - Date.now()) / 60000);
+      el.className = 'sessao-janela aberta';
+      texto.textContent = `Janela aberta: restam ${Math.floor(min / 60)}h ${String(min % 60).padStart(2, '0')}min desde a última mensagem do cliente.`;
+    } else {
+      el.className = 'sessao-janela fechada';
+      texto.textContent = data ? 'Janela fechada: o cliente não escreve há mais de 24 h. Use um modelo.' : 'Sem conversa recente com este número: use um modelo.';
+    }
+  }
+  const servico = document.querySelector('[data-categoria-ini="SERVICO"]');
+  servico.disabled = !janelaAte;
+  servico.title = janelaAte ? '' : 'Disponível só com a janela de 24 h aberta';
+  if (!janelaAte && categoria === 'SERVICO') { categoria = 'UTILITY'; aplicarTipoInicial(); }
 }
 
 export function abrirModalAtendimento(preset = {}) {
@@ -81,8 +152,12 @@ export function abrirModalAtendimento(preset = {}) {
   $('campo-ddi').value = preset.ddi ?? '55';
   $('campo-numero').value = preset.numero ?? '';
   preencherSelects();
+  categoria = 'UTILITY';
+  modeloId = null;
+  $('busca-modelo-ini').value = '';
   aplicarTipoInicial();
   atualizarModelosDoCanal();
+  atualizarJanela();
   ctx.recarregarModelos?.().then(atualizarModelosDoCanal);
   limparErro();
   $('dica-contato').innerHTML = '&nbsp;';
@@ -147,7 +222,7 @@ async function verificarContato() {
   const numero = digitos($('campo-numero').value);
   const dica = $('dica-contato');
   const info = infoDdi(ddi);
-  if (numero.length < (info?.min ?? 8)) { dica.innerHTML = '&nbsp;'; return; }
+  if (numero.length < (info?.min ?? 8)) { dica.innerHTML = '&nbsp;'; atualizarJanela(); return; }
 
   const { data } = await supabase
     .from('contatos').select('nome')
@@ -160,6 +235,7 @@ async function verificarContato() {
   dica.innerHTML = data
     ? `<span class="text-destaque">●</span> Contato existente: <strong class="text-texto">${escaparHtml(data.nome)}</strong>`
     : '<span class="text-suave">○</span> Novo contato — será cadastrado automaticamente.';
+  atualizarJanela();
 }
 
 function validar({ ddi, numero, canalId, departamentoId, mensagem, tipo, modelo, parametros }) {
@@ -174,7 +250,7 @@ function validar({ ddi, numero, canalId, departamentoId, mensagem, tipo, modelo,
     return 'Celular brasileiro com 11 dígitos deve começar com 9 após o DDD.';
   }
   if (!canalId) return 'Selecione o canal de envio.';
-  if (!departamentoId) return 'Selecione o departamento.';
+  if (!departamentoId) return 'Selecione a equipe.';
   if (tipo === 'modelo') return validarParametros(modelo, parametros);
   if (!mensagem) return 'Escreva a mensagem inicial.';
   if (mensagem.length > LIMITE_MENSAGEM) return `A mensagem excede ${LIMITE_MENSAGEM} caracteres.`;

@@ -433,6 +433,20 @@ select teste.ok('com a equipe desligada, a fila dela some',
 reset role;
 update public.usuarios set funcao = 'supervisor' where email = 'sergio@loja-a.com';
 
+-- Janela de 24 h para o "Iniciar conversa"
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select teste.ok('janela_contato informa a última mensagem do cliente no canal',
+  public.janela_contato('55', '(85) 98000-0099', :'canal_a') is not null);
+select teste.ok('janela_contato de número sem conversa é vazia',
+  public.janela_contato('55', '85911112222', :'canal_a') is null);
+reset role;
+select set_config('request.jwt.claim.sub', teste.uid('bruno@loja-b.com'), false);
+set role authenticated;
+select teste.ok('outra empresa não descobre a janela de contato de A',
+  public.janela_contato('55', '85980000099', :'canal_a') is null);
+reset role;
+
 -- -----------------------------------------------------------------------------
 -- Relatório
 -- -----------------------------------------------------------------------------

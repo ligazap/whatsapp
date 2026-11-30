@@ -211,66 +211,93 @@
     </aside>
   </div>
 
-  <!-- ================= Modal: Criar atendimento ================= -->
+  <!-- ================= Modal: Iniciar conversa ================= -->
   <div id="modal-atendimento" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="titulo-modal-atendimento">
-    <div class="modal-caixa max-w-lg">
+    <div class="modal-caixa max-w-4xl">
       <header class="modal-cabecalho">
         <div>
-          <h3 id="titulo-modal-atendimento" class="text-base font-semibold">Criar atendimento</h3>
-          <p class="text-xs text-suave mt-0.5">Inicie uma conversa ativa com um contato pelo WhatsApp.</p>
+          <h3 id="titulo-modal-atendimento" class="text-base font-semibold">Iniciar conversa</h3>
+          <p class="text-xs text-suave mt-0.5">Escolha o tipo de mensagem para iniciar uma nova conversa pelo WhatsApp.</p>
         </div>
         <button type="button" class="btn-icone -mr-2 -mt-1" data-fechar-modal title="Fechar"><span data-icone="fechar"></span></button>
       </header>
 
-      <form id="form-atendimento" class="modal-corpo space-y-4" novalidate>
-        <div>
-          <label class="rotulo" for="campo-numero">Número do contato</label>
-          <div class="flex gap-2">
-            <select id="campo-ddi" class="campo w-[112px] shrink-0" aria-label="DDI"></select>
-            <input id="campo-numero" class="campo flex-1 min-w-0" inputmode="tel" autocomplete="off" placeholder="(85) 99999-9999" />
+      <form id="form-atendimento" class="modal-corpo grid md:grid-cols-[1fr_1.1fr] gap-5" novalidate>
+        <!-- Coluna esquerda: destino e tipo -->
+        <div class="space-y-3 min-w-0">
+          <div>
+            <label class="rotulo" for="campo-numero">Número do contato</label>
+            <div class="flex gap-2">
+              <select id="campo-ddi" class="campo w-[112px] shrink-0" aria-label="DDI"></select>
+              <input id="campo-numero" class="campo flex-1 min-w-0" inputmode="tel" autocomplete="off" placeholder="(85) 99999-9999" />
+            </div>
+            <p id="dica-contato" class="dica">&nbsp;</p>
           </div>
-          <p id="dica-contato" class="dica">&nbsp;</p>
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="rotulo" for="campo-departamento">Equipe</label>
+              <select id="campo-departamento" class="campo"></select>
+            </div>
+            <div>
+              <label class="rotulo" for="campo-canal">Canal</label>
+              <select id="campo-canal" class="campo"></select>
+            </div>
+          </div>
+
+          <div>
+            <span class="rotulo">Sessão ativa</span>
+            <div id="sessao-janela" class="sessao-janela fechada">
+              <strong>Customer Care</strong>
+              <span id="sessao-janela-texto">Informe o número para ver a janela de 24 h.</span>
+            </div>
+          </div>
+
+          <div>
+            <span class="rotulo">Tipo de mensagem</span>
+            <div id="categorias-ini" class="grid grid-cols-4 gap-1.5" role="radiogroup">
+              <button type="button" class="categoria-ini" data-categoria-ini="SERVICO" style="--cat:#64748b"><b>Serviço</b><span>Grátis*</span><small>Texto livre na janela</small></button>
+              <button type="button" class="categoria-ini" data-categoria-ini="AUTHENTICATION" style="--cat:#ca8a04"><b>Autenticação</b><span>$$</span><small>Modelo</small></button>
+              <button type="button" class="categoria-ini" data-categoria-ini="UTILITY" style="--cat:#ea580c"><b>Utilidade</b><span>$$$</span><small>Modelo</small></button>
+              <button type="button" class="categoria-ini" data-categoria-ini="MARKETING" style="--cat:#dc2626"><b>Marketing</b><span>$$$$</span><small>Modelo</small></button>
+            </div>
+            <p class="dica">* Serviço só funciona com a janela de 24 h aberta. Fora dela, a Meta exige um modelo aprovado. Os custos variam conforme a tabela da Meta.</p>
+          </div>
         </div>
 
-        <div class="grid sm:grid-cols-2 gap-4">
-          <div>
-            <label class="rotulo" for="campo-canal">Canal</label>
-            <select id="campo-canal" class="campo"></select>
-          </div>
-          <div>
-            <label class="rotulo" for="campo-departamento">Departamento</label>
-            <select id="campo-departamento" class="campo"></select>
-          </div>
-        </div>
-
-        <div>
-          <span class="rotulo">Mensagem inicial</span>
-          <div class="flex gap-4 text-sm mb-2" role="radiogroup">
-            <label class="flex items-center gap-1.5"><input type="radio" name="tipo-inicial" value="modelo" checked /> Modelo aprovado</label>
-            <label class="flex items-center gap-1.5"><input type="radio" name="tipo-inicial" value="texto" /> Texto livre</label>
-          </div>
-
+        <!-- Coluna direita: conteúdo -->
+        <div class="min-w-0 space-y-3">
           <div id="bloco-inicial-modelo" class="space-y-3">
-            <select id="campo-modelo" class="campo" aria-label="Modelo"></select>
+            <div class="flex gap-2">
+              <label class="campo-busca flex-1 min-w-0">
+                <input id="busca-modelo-ini" type="search" placeholder="Pesquisar modelo" autocomplete="off" />
+                <span data-icone="busca" data-icone-classe="w-4 h-4 text-suave"></span>
+              </label>
+              <button type="button" id="ordenar-modelos-ini" class="btn-icone" title="Ordenar A–Z / Z–A">A↕Z</button>
+            </div>
+            <div id="lista-modelos-ini" class="lista-modelos" role="listbox"></div>
             <div id="campos-modelo" class="grid sm:grid-cols-2 gap-3"></div>
-            <div id="previa-modelo" class="bolha bolha-saida bolha-texto text-sm min-h-[2.5rem] max-w-none"></div>
-            <p class="dica">Para iniciar uma conversa, a Meta exige um modelo aprovado. Texto livre só funciona se o cliente escreveu nas últimas 24 h.</p>
+            <div>
+              <span class="rotulo">Prévia</span>
+              <div id="previa-modelo" class="bolha bolha-saida bolha-texto text-sm min-h-[2.5rem] max-w-none"></div>
+            </div>
           </div>
 
           <div id="bloco-inicial-texto" class="hidden">
-            <div class="flex justify-end"><span id="contador-mensagem" class="text-[11px] text-suave mb-1.5">0/4096</span></div>
-            <textarea id="campo-mensagem" rows="4" maxlength="4096" class="campo resize-none"
+            <div class="flex justify-between items-end">
+              <label class="rotulo" for="campo-mensagem">Mensagem</label>
+              <span id="contador-mensagem" class="text-[11px] text-suave mb-1.5">0/4096</span>
+            </div>
+            <textarea id="campo-mensagem" rows="8" maxlength="4096" class="campo resize-none"
               placeholder="Olá! Aqui é da equipe de atendimento. Como podemos ajudar?"></textarea>
-            <p class="dica">Se o cliente não escreveu nas últimas 24 h, a Meta recusa texto livre (aparece ⚠ na mensagem).</p>
           </div>
+
+          <p id="erro-atendimento" class="erro hidden" role="alert"></p>
         </div>
 
-        <p id="erro-atendimento" class="erro hidden" role="alert"></p>
-
-        <footer class="flex justify-end gap-2 pt-1">
-          <button type="button" class="btn btn-secundario" data-fechar-modal>Cancelar</button>
-          <button id="btn-criar-atendimento" type="submit" class="btn btn-primario">
-            <span data-icone="enviar" data-icone-classe="w-4 h-4"></span>Criar atendimento
+        <footer class="md:col-span-2 flex justify-end gap-2 pt-1 border-t border-borda">
+          <button type="button" class="btn btn-secundario mt-3" data-fechar-modal>Cancelar</button>
+          <button id="btn-criar-atendimento" type="submit" class="btn btn-primario mt-3">
+            <span data-icone="enviar" data-icone-classe="w-4 h-4"></span>Enviar
           </button>
         </footer>
       </form>

@@ -1058,6 +1058,19 @@ begin
   end if;
 end $$;
 
+-- 5.11 Janela de 24 h de um número neste canal (para o "Iniciar conversa").
+--      Devolve só o horário da última mensagem do cliente, dentro da própria empresa.
+create or replace function public.janela_contato(p_ddi text, p_numero text, p_canal_id uuid)
+returns timestamptz language sql stable security definer set search_path = '' as $$
+  select max(a.ultima_msg_cliente_em)
+  from public.atendimentos a
+  join public.contatos c on c.id = a.contato_id
+  where a.empresa_id = public.fn_empresa_atual()
+    and c.ddi = regexp_replace(coalesce(p_ddi, ''), '\D', '', 'g')
+    and c.numero_telefone = regexp_replace(coalesce(p_numero, ''), '\D', '', 'g')
+    and a.canal_id = p_canal_id
+$$;
+
 -- -----------------------------------------------------------------------------
 -- 6. PRIVILÉGIOS (camada extra além da RLS)
 --    Começa do zero e libera só o necessário, coluna a coluna.
@@ -1132,7 +1145,8 @@ grant execute on function
   public.criar_convite(text, public.funcao_usuario),
   public.definir_token_canal(uuid, text),
   public.registrar_presenca(),
-  public.definir_recebimento_equipe(uuid, boolean)
+  public.definir_recebimento_equipe(uuid, boolean),
+  public.janela_contato(text, text, uuid)
 to authenticated;
 
 -- O backend (service_role) precisa de acesso total às tabelas
