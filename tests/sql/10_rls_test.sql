@@ -277,6 +277,58 @@ select teste.ok('outra empresa não vê sinais de A',
 reset role;
 
 -- -----------------------------------------------------------------------------
+-- Modelos de mensagem (templates) e janela de 24 h
+-- -----------------------------------------------------------------------------
+select empresa_id as emp_a from public.usuarios where email = 'ana@loja-a.com' \gset
+insert into public.modelos_mensagem (empresa_id, canal_id, meta_id, nome, idioma, categoria, status, corpo, qtd_parametros, suportado)
+values (:'emp_a', :'canal_a', 'm1', 'boas_vindas', 'pt_BR', 'UTILITY', 'APPROVED', 'Olá {{1}}, seu pedido {{2}} chegou!', 2, true),
+       (:'emp_a', :'canal_a', 'm2', 'pendente_aprovacao', 'pt_BR', 'UTILITY', 'PENDING', 'Oi', 0, true),
+       (:'emp_a', :'canal_a', 'm3', 'com_imagem', 'pt_BR', 'MARKETING', 'APPROVED', 'Promo', 0, false);
+select id as mod_ok from public.modelos_mensagem where nome = 'boas_vindas' \gset
+select id as mod_pend from public.modelos_mensagem where nome = 'pendente_aprovacao' \gset
+select id as mod_img from public.modelos_mensagem where nome = 'com_imagem' \gset
+
+select teste.ok('mensagem do cliente registra a abertura da janela de 24 h',
+  (select ultima_msg_cliente_em is not null from public.atendimentos where id = :'novo'));
+
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select teste.ok('equipe vê os modelos da própria empresa', (select count(*) = 3 from public.modelos_mensagem));
+select teste.falha('front não grava modelos',
+  $$insert into public.modelos_mensagem (empresa_id, canal_id, meta_id, nome, idioma, status) select empresa_id, canal_id, 'x', 'x', 'pt_BR', 'APPROVED' from public.modelos_mensagem limit 1$$,
+  'permission denied');
+select teste.passa('enviar_modelo com variáveis',
+  format($$select public.enviar_modelo(%L, %L, array['Maria', '#123'])$$, :'novo', :'mod_ok'));
+select teste.ok('modelo vira mensagem pendente com o texto montado',
+  exists (select 1 from public.mensagens where atendimento_id = :'novo' and tipo = 'template'
+          and status_leitura = 'pendente' and conteudo = 'Olá Maria, seu pedido #123 chegou!'
+          and modelo_id = :'mod_ok' and modelo_parametros = '["Maria", "#123"]'::jsonb and remetente_nome = 'Ana Admin'));
+select teste.falha('modelo não aprovado é recusado',
+  format($$select public.enviar_modelo(%L, %L)$$, :'novo', :'mod_pend'), 'não está aprovado');
+select teste.falha('modelo com recurso não suportado é recusado',
+  format($$select public.enviar_modelo(%L, %L)$$, :'novo', :'mod_img'), 'ainda não envia');
+select teste.falha('número errado de variáveis é recusado',
+  format($$select public.enviar_modelo(%L, %L, array['Maria'])$$, :'novo', :'mod_ok'), 'precisa de 2');
+select teste.falha('variável vazia é recusada',
+  format($$select public.enviar_modelo(%L, %L, array['Maria', '  '])$$, :'novo', :'mod_ok'), 'Preencha a variável {{2}}');
+select (public.criar_atendimento('55', '85980000123', :'canal_a', null, null, :'mod_ok', array['João', '#9']) ->> 'existente') as existente_novo \gset
+select teste.ok('novo atendimento já começa com um modelo',
+  :'existente_novo' = 'false'
+  and exists (select 1 from public.mensagens m join public.atendimentos a on a.id = m.atendimento_id
+              join public.contatos c on c.id = a.contato_id
+              where c.numero_telefone = '85980000123' and m.tipo = 'template' and m.conteudo = 'Olá João, seu pedido #9 chegou!'));
+select teste.falha('novo atendimento sem texto e sem modelo é recusado',
+  format($$select public.criar_atendimento('55', '85980000124', %L, null, null)$$, :'canal_a'), 'entre 1 e 4096');
+reset role;
+
+select set_config('request.jwt.claim.sub', teste.uid('bruno@loja-b.com'), false);
+set role authenticated;
+select teste.ok('outra empresa não vê os modelos de A', (select count(*) = 0 from public.modelos_mensagem));
+select teste.falha('outra empresa não usa modelo de A',
+  format($$select public.enviar_modelo(%L, %L, array['x', 'y'])$$, :'novo', :'mod_ok'), 'não pode responder');
+reset role;
+
+-- -----------------------------------------------------------------------------
 -- Relatório
 -- -----------------------------------------------------------------------------
 \o

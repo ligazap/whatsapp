@@ -144,6 +144,19 @@ A cada minuto, uma **varredura** (`pg_cron`) cobre falhas: reenvia mensagens pen
 
 > Não configure também um "Database Webhook" pelo painel: o `integracao.sql` já faz esse papel.
 
+### 7. Modelos de mensagem (templates)
+Pela regra da Meta, a empresa só pode mandar **texto livre** até 24 h depois da última mensagem do cliente. Fora dessa janela, e para **iniciar** conversas, é preciso um **modelo aprovado**.
+
+1. Crie os modelos no **WhatsApp Manager** da Meta (business.facebook.com → WhatsApp Manager → Modelos de mensagem) e aguarde a aprovação.
+2. Informe a conta do WhatsApp (WABA) do canal, uma vez só:
+   ```sql
+   update canais set waba_id_meta = 'ID_DA_CONTA_DO_WHATSAPP' where nome = 'WhatsApp Principal';
+   ```
+3. Os modelos são sincronizados de hora em hora. Para sincronizar na hora, o admin clica em **"↻ Sincronizar com a Meta"** na janela de modelos do chat.
+4. No painel, o botão 📄 ao lado do campo de mensagem abre os modelos. Com a janela fechada, o campo de texto fica bloqueado e só os modelos podem ser enviados. O "Novo atendimento" já começa com um modelo.
+
+O Ligazap envia modelos com texto e variáveis no corpo ({{1}}, {{2}}…), cabeçalho de texto fixo, rodapé e botões fixos. Modelos com imagem, vídeo ou documento no cabeçalho, botões com variável ou variáveis nomeadas aparecem como não suportados.
+
 ---
 
 ## 💻 Rodar localmente

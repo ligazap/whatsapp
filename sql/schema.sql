@@ -247,6 +247,40 @@ create table if not exists public.webhook_registros (
 );
 create index if not exists webhook_registros_recebido_idx on public.webhook_registros (recebido_em desc);
 
+-- Modelos de mensagem (templates) aprovados pela Meta, sincronizados pelo backend.
+-- Fora da janela de 24 h desde a última mensagem do cliente, só modelos são aceitos.
+alter table public.canais add column if not exists waba_id_meta text;  -- conta do WhatsApp (WABA) do número
+
+create table if not exists public.modelos_mensagem (
+  id             uuid primary key default gen_random_uuid(),
+  empresa_id     uuid not null references public.empresas (id) on delete cascade,
+  canal_id       uuid not null,
+  meta_id        text not null,
+  nome           text not null,
+  idioma         text not null,
+  categoria      text,
+  status         text not null,                 -- APPROVED, PENDING, REJECTED, PAUSED, DISABLED…
+  corpo          text,                          -- texto do corpo com {{1}}, {{2}}…
+  qtd_parametros integer not null default 0,
+  suportado      boolean not null default true, -- false: cabeçalho com mídia/variável, botão com variável etc.
+  componentes    jsonb not null default '[]'::jsonb,
+  atualizado_em  timestamptz not null default now(),
+  unique (canal_id, nome, idioma),
+  foreign key (canal_id, empresa_id) references public.canais (id, empresa_id) on delete cascade
+);
+create index if not exists modelos_mensagem_empresa_idx on public.modelos_mensagem (empresa_id);
+
+-- Quando o cliente escreveu pela última vez (abre a janela de 24 h)
+alter table public.atendimentos add column if not exists ultima_msg_cliente_em timestamptz;
+update public.atendimentos a set ultima_msg_cliente_em = m.ultima
+from (select atendimento_id, max(enviado_em) as ultima from public.mensagens
+      where remetente_tipo = 'cliente' group by atendimento_id) m
+where m.atendimento_id = a.id and a.ultima_msg_cliente_em is null;
+
+-- Mensagens enviadas a partir de um modelo
+alter table public.mensagens add column if not exists modelo_id uuid references public.modelos_mensagem (id) on delete set null;
+alter table public.mensagens add column if not exists modelo_parametros jsonb;
+
 -- Presença real: o front envia um "batimento" a cada minuto (registrar_presenca).
 -- Online = status_online (escolha da pessoa) e visto_em recente.
 alter table public.usuarios add column if not exists visto_em timestamptz;
@@ -438,7 +472,10 @@ begin
     update public.atendimentos set
       ultima_mensagem    = left(new.conteudo, 280),
       ultima_mensagem_em = new.enviado_em,
-      nao_lidas          = case when new.remetente_tipo = 'cliente' then nao_lidas + 1 else 0 end
+      nao_lidas          = case when new.remetente_tipo = 'cliente' then nao_lidas + 1 else 0 end,
+      ultima_msg_cliente_em = case when new.remetente_tipo = 'cliente'
+                                   then greatest(coalesce(ultima_msg_cliente_em, new.enviado_em), new.enviado_em)
+                                   else ultima_msg_cliente_em end
     where id = new.atendimento_id;
   end if;
   return new;
@@ -569,9 +606,70 @@ begin
   return v;
 end $$;
 
--- 5.1 Criar atendimento ativo (modal "Novo atendimento")
+-- Helper interno: grava uma mensagem de MODELO aprovado (valida e monta o texto)
+create or replace function public.fn_inserir_modelo(
+  p_atendimento_id uuid, p_modelo_id uuid, p_parametros text[], p_eu public.usuarios
+) returns uuid language plpgsql security definer set search_path = '' as $$
+declare
+  v_modelo public.modelos_mensagem;
+  v_canal  uuid;
+  v_params text[] := coalesce(p_parametros, array[]::text[]);
+  v_texto  text;
+  v_id     uuid;
+begin
+  select canal_id into v_canal from public.atendimentos
+  where id = p_atendimento_id and empresa_id = p_eu.empresa_id;
+
+  select * into v_modelo from public.modelos_mensagem
+  where id = p_modelo_id and empresa_id = p_eu.empresa_id;
+  if not found or v_modelo.canal_id is distinct from v_canal then
+    raise exception 'Modelo inválido para este canal.' using errcode = '22023';
+  end if;
+  if v_modelo.status <> 'APPROVED' then
+    raise exception 'O modelo "%" não está aprovado pela Meta.', v_modelo.nome using errcode = '22023';
+  end if;
+  if not v_modelo.suportado then
+    raise exception 'O modelo "%" usa recursos que o Ligazap ainda não envia (mídia ou botões com variáveis).', v_modelo.nome
+      using errcode = '22023';
+  end if;
+  if coalesce(array_length(v_params, 1), 0) <> v_modelo.qtd_parametros then
+    raise exception 'O modelo "%" precisa de % variável(is).', v_modelo.nome, v_modelo.qtd_parametros using errcode = '22023';
+  end if;
+
+  v_texto := coalesce(v_modelo.corpo, v_modelo.nome);
+  for i in 1 .. coalesce(array_length(v_params, 1), 0) loop
+    v_params[i] := btrim(coalesce(v_params[i], ''));
+    if char_length(v_params[i]) not between 1 and 1024 then
+      raise exception 'Preencha a variável {{%}} (até 1024 caracteres).', i using errcode = '22023';
+    end if;
+    v_texto := replace(v_texto, '{{' || i || '}}', v_params[i]);
+  end loop;
+
+  insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, remetente_usuario_id,
+                                conteudo, tipo, status_leitura, modelo_id, modelo_parametros)
+  values (p_atendimento_id, 'atendente', p_eu.nome, p_eu.id,
+          v_texto, 'template', 'pendente', v_modelo.id, to_jsonb(v_params))
+  returning id into v_id;
+  return v_id;
+end $$;
+
+-- 5.0 Enviar um modelo aprovado num ticket (fora da janela de 24 h, por exemplo)
+create or replace function public.enviar_modelo(p_atendimento_id uuid, p_modelo_id uuid, p_parametros text[] default null)
+returns uuid language plpgsql security definer set search_path = '' as $$
+declare v_eu public.usuarios := public.fn_exigir_usuario();
+begin
+  if not public.fn_pode_responder(p_atendimento_id) then
+    raise exception 'Você não pode responder este atendimento.' using errcode = '42501';
+  end if;
+  return public.fn_inserir_modelo(p_atendimento_id, p_modelo_id, p_parametros, v_eu);
+end $$;
+
+-- 5.1 Criar atendimento ativo (modal "Novo atendimento").
+--     Mensagem inicial: texto livre (p_mensagem) OU modelo aprovado (p_modelo_id + p_parametros).
+drop function if exists public.criar_atendimento(text, text, uuid, uuid, text);
 create or replace function public.criar_atendimento(
-  p_ddi text, p_numero text, p_canal_id uuid, p_departamento_id uuid, p_mensagem text
+  p_ddi text, p_numero text, p_canal_id uuid, p_departamento_id uuid, p_mensagem text default null,
+  p_modelo_id uuid default null, p_parametros text[] default null
 ) returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
   v_eu        public.usuarios := public.fn_exigir_usuario();
@@ -587,7 +685,7 @@ begin
   if v_ddi !~ '^[0-9]{1,4}$' or v_numero !~ '^[0-9]{4,15}$' then
     raise exception 'Número de telefone inválido.' using errcode = '22023';
   end if;
-  if char_length(v_msg) not between 1 and 4096 then
+  if p_modelo_id is null and char_length(v_msg) not between 1 and 4096 then
     raise exception 'A mensagem inicial deve ter entre 1 e 4096 caracteres.' using errcode = '22023';
   end if;
 
@@ -655,8 +753,12 @@ begin
   end if;
 
   -- Mensagem inicial: "pendente" → o backend envia pela Cloud API
-  insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, remetente_usuario_id, conteudo, status_leitura)
-  values (v_at.id, 'atendente', v_eu.nome, v_eu.id, v_msg, 'pendente');
+  if p_modelo_id is not null then
+    perform public.fn_inserir_modelo(v_at.id, p_modelo_id, p_parametros, v_eu);
+  else
+    insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, remetente_usuario_id, conteudo, status_leitura)
+    values (v_at.id, 'atendente', v_eu.nome, v_eu.id, v_msg, 'pendente');
+  end if;
 
   return jsonb_build_object('id', v_at.id, 'codigo', v_at.codigo_ticket, 'existente', v_existente);
 end $$;
@@ -857,6 +959,9 @@ grant select, delete                on public.convites to authenticated;
 
 grant select                        on public.atendimentos_sinais to authenticated;
 
+-- Modelos: só leitura (o backend sincroniza com a Meta)
+grant select                        on public.modelos_mensagem to authenticated;
+
 -- Funções usadas pelas políticas RLS (precisam ser executáveis pelo usuário logado)
 grant execute on function
   public.fn_usuario_atual_id(), public.fn_empresa_atual(), public.fn_is_admin(),
@@ -866,7 +971,8 @@ to authenticated;
 
 -- RPCs públicas da aplicação
 grant execute on function
-  public.criar_atendimento(text, text, uuid, uuid, text),
+  public.criar_atendimento(text, text, uuid, uuid, text, uuid, text[]),
+  public.enviar_modelo(uuid, uuid, text[]),
   public.assumir_atendimento(uuid),
   public.transferir_atendimento(uuid, uuid, uuid),
   public.encerrar_atendimento(uuid),
@@ -897,6 +1003,7 @@ alter table public.convites              enable row level security;
 alter table public.atendimentos_sinais   enable row level security;
 alter table public.status_orfaos         enable row level security;
 alter table public.webhook_registros     enable row level security;
+alter table public.modelos_mensagem      enable row level security;
 
 -- Remove políticas antigas (permite reexecutar o script)
 do $$
@@ -906,7 +1013,7 @@ begin
            where schemaname = 'public'
              and tablename in ('empresas','usuarios','departamentos','usuario_departamentos','canais',
                                'canais_segredos','contatos','atendimentos','mensagens','convites',
-                               'atendimentos_sinais')
+                               'atendimentos_sinais','modelos_mensagem')
   loop
     execute format('drop policy if exists %I on public.%I', p.policyname, p.tablename);
   end loop;
@@ -1002,6 +1109,10 @@ create policy convites_select on public.convites for select to authenticated
   using (empresa_id = (select public.fn_empresa_atual()) and (select public.fn_is_admin()));
 create policy convites_delete on public.convites for delete to authenticated
   using (empresa_id = (select public.fn_empresa_atual()) and (select public.fn_is_admin()));
+
+-- MODELOS: a equipe da empresa vê os modelos dos seus canais
+create policy modelos_select on public.modelos_mensagem for select to authenticated
+  using (empresa_id = (select public.fn_empresa_atual()));
 
 -- SINAIS: toda a equipe da empresa (só id + status, sem dados do cliente)
 create policy sinais_select on public.atendimentos_sinais for select to authenticated

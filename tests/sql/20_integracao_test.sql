@@ -51,6 +51,20 @@ do $$ begin execute (select command from cron.job where jobname = 'ligazap-varre
 select teste.ok('varredura chama o backend com tipo=varredura',
   (select body ->> 'tipo' = 'varredura' from net.chamadas order by id desc limit 1));
 
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select teste.passa('admin pede sincronização de modelos', 'select public.sincronizar_modelos()');
+reset role;
+select teste.ok('sincronização chama o backend com a empresa do admin',
+  (select body ->> 'tipo' = 'sincronizar_modelos' and body ->> 'empresa_id' = (select empresa_id::text from public.usuarios where email = 'ana@loja-a.com')
+   from net.chamadas order by id desc limit 1));
+select set_config('request.jwt.claim.sub', teste.uid('sergio@loja-a.com'), false);
+set role authenticated;
+select teste.falha('não-admin não pede sincronização', 'select public.sincronizar_modelos()', 'Apenas administradores');
+reset role;
+select teste.ok('sincronização de modelos agendada de hora em hora',
+  exists (select 1 from cron.job where jobname = 'ligazap-sincronizar-modelos'));
+
 update vault.decrypted_secrets set decrypted_secret = 'https://falhar.exemplo' where name = 'ligazap_backend_url';
 set role authenticated;
 select teste.passa('falha de rede não impede gravar a mensagem',

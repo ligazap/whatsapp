@@ -10,6 +10,7 @@ const UNICOS = {
   mensagens: [['wa_message_id']],
   status_orfaos: [['wa_message_id', 'status']],
   canais_segredos: [['canal_id']],
+  modelos_mensagem: [['canal_id', 'nome', 'idioma']],
 };
 
 const PADROES = {
@@ -88,6 +89,11 @@ export function criarSupabaseFalso(inicial = {}) {
         const novos = [];
         for (const d of [].concat(this.dados)) {
           const linha = { id: randomUUID(), ...(PADROES[nome]?.() ?? {}), ...d };
+          if (this.op === 'upsert' && this.opcoes.onConflict && !this.opcoes.ignoreDuplicates) {
+            const cols = this.opcoes.onConflict.split(',');
+            const existente = tabela(nome).find((r) => cols.every((c) => r[c] === linha[c]));
+            if (existente) { Object.assign(existente, d); novos.push(existente); continue; }
+          }
           if (violaUnico(nome, linha)) {
             if (this.op === 'upsert' && this.opcoes.ignoreDuplicates) continue;
             return { data: null, error: { code: '23505', message: 'duplicate key value' } };

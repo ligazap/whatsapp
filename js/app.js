@@ -8,6 +8,7 @@ import { supabase, NOME_PRODUTO } from './supabase-client.js';
 import { exigirSessao, obterPerfil, logout, definirStatusOnline, aoMudarAutenticacao, urlBase } from './auth.js';
 import { iniciarRealtime } from './realtime.js';
 import { inicializarModalAtendimento, abrirModalAtendimento } from './modal-atendimento.js';
+import { janelaAberta, carregarModelos, preencherSeletor, montarCampos, lerParametros, validarParametros } from './modelos.js';
 import {
   escaparHtml, iniciais, corAvatar, formatarTelefone, formatarHora, formatarHoraLista,
   formatarSeparador, formatarDataHora, debounce, toast, abrirModal, fecharModal,
@@ -19,7 +20,7 @@ import {
 // ---------------------------------------------------------------------------
 const CAMPOS_ATENDIMENTO = `
   id, codigo_ticket, status, contato_id, canal_id, departamento_id, usuario_id,
-  ultima_mensagem, ultima_mensagem_em, nao_lidas, criado_em, atualizado_em, encerrado_em,
+  ultima_mensagem, ultima_mensagem_em, ultima_msg_cliente_em, nao_lidas, criado_em, atualizado_em, encerrado_em,
   contato:contatos ( id, nome, ddi, numero_telefone, email, observacoes ),
   canal:canais ( id, nome, numero_whatsapp ),
   departamento:departamentos ( id, nome, cor_identificacao ),
@@ -33,6 +34,7 @@ const estado = {
   departamentos: [],
   canais: [],
   usuarios: [],
+  modelos: [],
   aba: 'meus',
   busca: '',
   filtroDepartamento: '',
@@ -77,7 +79,7 @@ async function iniciar() {
   renderizarPerfil();
 
   try {
-    await Promise.all([carregarDepartamentos(), carregarCanais(), carregarUsuarios()]);
+    await Promise.all([carregarDepartamentos(), carregarCanais(), carregarUsuarios(), atualizarModelos()]);
     preencherFiltros();
     await carregarAtendimentos();
   } catch (e) {
@@ -90,6 +92,8 @@ async function iniciar() {
   inicializarModalAtendimento({
     obterCanais: () => estado.canais,
     obterDepartamentos: () => estado.departamentos,
+    obterModelos: () => estado.modelos,
+    recarregarModelos: atualizarModelos,
     onCriado: async (id) => {
       await recarregarAtendimento(id);
       trocarAba('meus');
@@ -158,6 +162,16 @@ async function carregarCanais() {
   const { data, error } = await supabase.from('canais').select('id, nome, numero_whatsapp, status').order('nome');
   if (error) throw error;
   estado.canais = data;
+}
+
+/** Modelos aprovados. Uma falha aqui não impede o painel de abrir. */
+async function atualizarModelos() {
+  try {
+    estado.modelos = await carregarModelos();
+  } catch (e) {
+    console.warn('Modelos indisponíveis:', e.message);
+    estado.modelos = [];
+  }
 }
 
 async function carregarUsuarios() {
@@ -489,6 +503,16 @@ function renderizarCabecalho() {
   const pode = podeResponder(a);
   mostrar('form-mensagem', pode);
   mostrar('chat-rodape-aviso', !pode);
+
+  // Janela de 24 h fechada: só modelo aprovado
+  const janela = janelaAberta(a);
+  mostrar('aviso-janela', pode && !janela);
+  const input = $('input-mensagem');
+  input.disabled = pode && !janela;
+  input.placeholder = janela
+    ? 'Digite uma mensagem  ·  Enter envia, Shift+Enter quebra linha'
+    : 'Janela de 24 h fechada: use o botão de modelo ao lado';
+  $('btn-modelo').classList.toggle('text-destaque', pode && !janela);
   if (!pode) {
     const textos = {
       pendente: 'Este atendimento está na fila. Assuma para responder ao cliente.',
@@ -596,7 +620,9 @@ async function enviarMensagem(ev) {
   const a = atual();
   const input = $('input-mensagem');
   const texto = input.value.trim();
-  if (!a || !texto || !podeResponder(a)) return;
+  if (!a || !podeResponder(a)) return;
+  if (!janelaAberta(a)) { abrirModalModelo(); return; }
+  if (!texto) return;
 
   input.value = '';
   autoAjustarAltura(input);
@@ -689,6 +715,58 @@ async function salvarContato(ev) {
   renderizarCabecalho();
   renderizarDetalhesContato();
   toast('Contato atualizado.', 'sucesso');
+}
+
+// ---------------------------------------------------------------------------
+// Modelos de mensagem (templates)
+// ---------------------------------------------------------------------------
+const modeloEscolhido = () => estado.modelos.find((m) => m.id === $('modelo-escolha').value);
+
+async function abrirModalModelo() {
+  const a = atual();
+  if (!a || !podeResponder(a)) return;
+  await atualizarModelos();
+  const qtd = preencherSeletor($('modelo-escolha'), estado.modelos, a.canal_id);
+  montarCampos(null, $('modelo-campos'), $('modelo-previa'));
+  mostrar('modelo-sem', qtd === 0);
+  mostrar('btn-sincronizar-modelos', estado.perfil.funcao === 'admin');
+  $('erro-modelo').classList.add('hidden');
+  abrirModal($('modal-modelo'));
+}
+
+async function enviarModelo(ev) {
+  ev.preventDefault();
+  const a = atual();
+  const modelo = modeloEscolhido();
+  const parametros = lerParametros($('modelo-campos'));
+  const erro = validarParametros(modelo, parametros);
+  const elErro = $('erro-modelo');
+  if (erro) { elErro.textContent = erro; elErro.classList.remove('hidden'); return; }
+
+  const botao = $('btn-enviar-modelo');
+  botao.disabled = true;
+  const { error } = await supabase.rpc('enviar_modelo', {
+    p_atendimento_id: a.id, p_modelo_id: modelo.id, p_parametros: parametros,
+  });
+  botao.disabled = false;
+  if (error) { elErro.textContent = error.message; elErro.classList.remove('hidden'); return; }
+  fecharModal($('modal-modelo'));
+  toast(`Modelo "${modelo.nome}" enviado.`, 'sucesso');
+}
+
+async function sincronizarModelosAgora() {
+  const { error } = await supabase.rpc('sincronizar_modelos');
+  if (error) return toast(error.message, 'erro');
+  toast('Sincronizando com a Meta…', 'info', 2500);
+  setTimeout(async () => {
+    await atualizarModelos();
+    const a = atual();
+    if (a) {
+      const qtd = preencherSeletor($('modelo-escolha'), estado.modelos, a.canal_id);
+      mostrar('modelo-sem', qtd === 0);
+    }
+    toast('Modelos atualizados.', 'sucesso', 2500);
+  }, 4000);
 }
 
 // ---------------------------------------------------------------------------
@@ -891,6 +969,11 @@ function vincularEventos() {
     toast(`O módulo "${b.title}" chega na próxima etapa do projeto.`, 'info');
   }));
   $('form-convite').addEventListener('submit', enviarConvite);
+  $('btn-modelo').addEventListener('click', abrirModalModelo);
+  $('modelo-escolha').addEventListener('change', () =>
+    montarCampos(modeloEscolhido(), $('modelo-campos'), $('modelo-previa')));
+  $('form-modelo').addEventListener('submit', enviarModelo);
+  $('btn-sincronizar-modelos').addEventListener('click', sincronizarModelosAgora);
   $('btn-copiar-convite').addEventListener('click', copiarConvite);
 
   document.addEventListener('visibilitychange', () => { if (!document.hidden) marcarComoLido(atual()); });

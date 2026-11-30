@@ -131,7 +131,11 @@
         <div id="chat-mensagens" class="chat-fundo flex-1 overflow-y-auto px-3 sm:px-8 lg:px-14 py-4 flex flex-col"></div>
 
         <footer class="chat-rodape">
+          <div id="aviso-janela" class="hidden mb-2 text-xs text-amber-300 flex flex-wrap items-center gap-2">
+            <span>⏰ A janela de 24 h está fechada: o cliente não escreve há mais de 24 h. Pela regra da Meta, só é possível enviar um <strong>modelo aprovado</strong>.</span>
+          </div>
           <form id="form-mensagem" class="flex items-end gap-2">
+            <button id="btn-modelo" type="button" class="btn-icone shrink-0 mb-1" title="Enviar modelo aprovado"><span data-icone="modelo"></span></button>
             <textarea id="input-mensagem" rows="1" class="campo campo-mensagem flex-1"
               placeholder="Digite uma mensagem  ·  Enter envia, Shift+Enter quebra linha"></textarea>
             <button id="btn-enviar" type="submit" class="btn-enviar" title="Enviar"><span data-icone="enviar"></span></button>
@@ -217,13 +221,25 @@
         </div>
 
         <div>
-          <div class="flex items-center justify-between">
-            <label class="rotulo" for="campo-mensagem">Mensagem inicial</label>
-            <span id="contador-mensagem" class="text-[11px] text-suave mb-1.5">0/4096</span>
+          <span class="rotulo">Mensagem inicial</span>
+          <div class="flex gap-4 text-sm mb-2" role="radiogroup">
+            <label class="flex items-center gap-1.5"><input type="radio" name="tipo-inicial" value="modelo" checked /> Modelo aprovado</label>
+            <label class="flex items-center gap-1.5"><input type="radio" name="tipo-inicial" value="texto" /> Texto livre</label>
           </div>
-          <textarea id="campo-mensagem" rows="4" maxlength="4096" class="campo resize-none"
-            placeholder="Olá! Aqui é da equipe de atendimento. Como podemos ajudar?"></textarea>
-          <p class="dica">Fora da janela de 24h desde a última mensagem do cliente, a Meta exige um template aprovado.</p>
+
+          <div id="bloco-inicial-modelo" class="space-y-3">
+            <select id="campo-modelo" class="campo" aria-label="Modelo"></select>
+            <div id="campos-modelo" class="grid sm:grid-cols-2 gap-3"></div>
+            <div id="previa-modelo" class="bolha bolha-saida bolha-texto text-sm min-h-[2.5rem] max-w-none"></div>
+            <p class="dica">Para iniciar uma conversa, a Meta exige um modelo aprovado. Texto livre só funciona se o cliente escreveu nas últimas 24 h.</p>
+          </div>
+
+          <div id="bloco-inicial-texto" class="hidden">
+            <div class="flex justify-end"><span id="contador-mensagem" class="text-[11px] text-suave mb-1.5">0/4096</span></div>
+            <textarea id="campo-mensagem" rows="4" maxlength="4096" class="campo resize-none"
+              placeholder="Olá! Aqui é da equipe de atendimento. Como podemos ajudar?"></textarea>
+            <p class="dica">Se o cliente não escreveu nas últimas 24 h, a Meta recusa texto livre (aparece ⚠ na mensagem).</p>
+          </div>
         </div>
 
         <p id="erro-atendimento" class="erro hidden" role="alert"></p>
@@ -261,6 +277,36 @@
         <footer class="flex justify-end gap-2 pt-1">
           <button type="button" class="btn btn-secundario" data-fechar-modal>Cancelar</button>
           <button id="btn-confirmar-transferencia" type="submit" class="btn btn-primario">Transferir</button>
+        </footer>
+      </form>
+    </div>
+  </div>
+
+  <!-- ================= Modal: Enviar modelo ================= -->
+  <div id="modal-modelo" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="titulo-modal-modelo">
+    <div class="modal-caixa max-w-lg">
+      <header class="modal-cabecalho">
+        <div>
+          <h3 id="titulo-modal-modelo" class="text-base font-semibold">Enviar modelo aprovado</h3>
+          <p class="text-xs text-suave mt-0.5">Modelos criados e aprovados no WhatsApp Manager da Meta.</p>
+        </div>
+        <button type="button" class="btn-icone -mr-2 -mt-1" data-fechar-modal title="Fechar"><span data-icone="fechar"></span></button>
+      </header>
+      <form id="form-modelo" class="modal-corpo space-y-4">
+        <select id="modelo-escolha" class="campo" aria-label="Modelo"></select>
+        <div id="modelo-campos" class="grid sm:grid-cols-2 gap-3"></div>
+        <div>
+          <span class="rotulo">Prévia</span>
+          <div id="modelo-previa" class="bolha bolha-saida bolha-texto text-sm min-h-[2.5rem] max-w-none"></div>
+        </div>
+        <p id="modelo-sem" class="dica hidden">Nenhum modelo aprovado para este canal. Crie no <strong>WhatsApp Manager</strong> da Meta e, depois de aprovado, clique em "Sincronizar com a Meta".</p>
+        <p id="erro-modelo" class="erro hidden" role="alert"></p>
+        <footer class="flex flex-wrap justify-between items-center gap-2 pt-1">
+          <button id="btn-sincronizar-modelos" type="button" class="link text-xs hidden">↻ Sincronizar com a Meta</button>
+          <div class="flex gap-2 ml-auto">
+            <button type="button" class="btn btn-secundario" data-fechar-modal>Cancelar</button>
+            <button id="btn-enviar-modelo" type="submit" class="btn btn-primario"><span data-icone="enviar" data-icone-classe="w-4 h-4"></span>Enviar</button>
+          </div>
         </footer>
       </form>
     </div>

@@ -12,7 +12,7 @@ process.env.META_VERIFY_TOKEN = 'token-verificacao';
 process.env.SUPABASE_WEBHOOK_SECRET = 'segredo-do-banco';
 delete process.env.META_PERMITIR_SEM_ASSINATURA;
 
-const { processarRequisicao, definirClienteSupabase, varrerMensagens } = await import('../webhook.js');
+const { processarRequisicao, definirClienteSupabase, varrerMensagens, sincronizarModelos, analisarModelo, traduzirErroMeta } = await import('../webhook.js');
 
 const EMPRESA = 'emp-1';
 const CANAL = 'canal-1';
@@ -20,17 +20,23 @@ let db;
 let chamadasMeta;
 let respostaMeta;
 let duranteEnvio; // callback executado "no meio" da chamada à Meta (simula corridas)
+let modelosMeta;   // resposta de GET /{waba}/message_templates (por URL)
 
 beforeEach(() => {
   db = criarSupabaseFalso({
-    canais: [{ id: CANAL, empresa_id: EMPRESA, nome: 'Principal', status: 'ativo', phone_number_id_meta: 'PNID_A' }],
+    canais: [{ id: CANAL, empresa_id: EMPRESA, nome: 'Principal', status: 'ativo', phone_number_id_meta: 'PNID_A', waba_id_meta: 'WABA_A' }],
     canais_segredos: [{ canal_id: CANAL, token_meta: 'EAAG-token-de-teste' }],
   });
   definirClienteSupabase(db);
   chamadasMeta = [];
   duranteEnvio = null;
   respostaMeta = () => ({ status: 200, corpo: { messages: [{ id: `wamid.SAIDA${chamadasMeta.length}` }] } });
-  globalThis.fetch = async (url, opcoes) => {
+  modelosMeta = () => ({ status: 200, corpo: { data: [] } });
+  globalThis.fetch = async (url, opcoes = {}) => {
+    if (url.includes('/message_templates')) {
+      const r = modelosMeta(url);
+      return { ok: r.status < 300, status: r.status, json: async () => r.corpo };
+    }
     chamadasMeta.push({ url, opcoes, corpo: JSON.parse(opcoes.body) });
     if (duranteEnvio) await duranteEnvio();
     const r = respostaMeta();
@@ -187,7 +193,7 @@ test('fora da janela de 24h: erro com dica de template', async () => {
   respostaMeta = () => ({ status: 400, corpo: { error: { code: 131047, message: 'Re-engagement message' } } });
   await avisoEnvio(m.id);
   assert.equal(m.status_leitura, 'erro');
-  assert.match(m.erro_detalhe, /131047.*template aprovado/);
+  assert.match(m.erro_detalhe, /janela de 24 h.*modelo aprovado.*código 131047/);
 });
 
 test('canal sem token: erro claro, sem chamar a Meta', async () => {
@@ -226,7 +232,7 @@ test('falha informada pela Meta depois do envio vira erro com detalhe', async ()
     errors: [{ code: 131026, title: 'Message undeliverable', error_data: { details: 'Número sem WhatsApp' } }],
   }));
   assert.equal(m.status_leitura, 'erro');
-  assert.match(m.erro_detalhe, /131026.*Número sem WhatsApp/);
+  assert.match(m.erro_detalhe, /não entregue.*código 131026/);
 });
 
 test('status que chega ANTES de gravarmos o wa_message_id não se perde', async () => {
@@ -280,4 +286,87 @@ test('verificação do webhook pela Meta (GET hub.challenge)', async () => {
   assert.deepEqual([ok.status, ok.body], [200, '987']);
   const ruim = await processarRequisicao({ method: 'GET', query: { 'hub.mode': 'subscribe', 'hub.verify_token': 'x', 'hub.challenge': '987' } });
   assert.equal(ruim.status, 403);
+});
+
+// ---------------------------------------------------------------- modelos (templates)
+const TEMPLATE_PEDIDO = {
+  id: '111', name: 'pedido_enviado', language: 'pt_BR', status: 'APPROVED', category: 'UTILITY',
+  components: [
+    { type: 'HEADER', format: 'TEXT', text: 'Seu pedido' },
+    { type: 'BODY', text: 'Olá {{1}}, o pedido {{2}} saiu para entrega.' },
+    { type: 'FOOTER', text: 'Loja' },
+    { type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: 'Obrigado' }] },
+  ],
+};
+const TEMPLATE_IMAGEM = {
+  id: '222', name: 'promo_imagem', language: 'pt_BR', status: 'APPROVED', category: 'MARKETING',
+  components: [{ type: 'HEADER', format: 'IMAGE' }, { type: 'BODY', text: 'Promoção!' }],
+};
+
+test('analisarModelo: variáveis do corpo e recursos não suportados', () => {
+  const ok = analisarModelo(TEMPLATE_PEDIDO);
+  assert.deepEqual([ok.qtd_parametros, ok.suportado, ok.corpo], [2, true, 'Olá {{1}}, o pedido {{2}} saiu para entrega.']);
+  assert.equal(analisarModelo(TEMPLATE_IMAGEM).suportado, false, 'cabeçalho com imagem');
+  assert.equal(analisarModelo({ ...TEMPLATE_PEDIDO, parameter_format: 'NAMED' }).suportado, false, 'variáveis nomeadas');
+  assert.equal(analisarModelo({ id: 3, name: 'x', language: 'pt_BR', components: [
+    { type: 'BODY', text: 'Oi' }, { type: 'BUTTONS', buttons: [{ type: 'URL', url: 'https://x.com/{{1}}' }] }] }).suportado, false, 'botão com variável');
+});
+
+test('sincronização copia os modelos da Meta, com paginação, e remove os apagados', async () => {
+  modelosMeta = (url) => url.includes('after=pg2')
+    ? { status: 200, corpo: { data: [TEMPLATE_IMAGEM] } }
+    : { status: 200, corpo: { data: [TEMPLATE_PEDIDO], paging: { next: 'https://graph.facebook.com/v21.0/WABA_A/message_templates?after=pg2' } } };
+  db.tabelas.modelos_mensagem = [{ id: 'velho', empresa_id: EMPRESA, canal_id: CANAL, nome: 'apagado_na_meta', idioma: 'pt_BR', status: 'APPROVED' }];
+
+  const r = await sincronizarModelos();
+  assert.deepEqual(r, { canais: 1, modelos: 2, removidos: 1, erros: [] });
+  const nomes = db.tabelas.modelos_mensagem.map((m) => `${m.nome}:${m.suportado}:${m.empresa_id}`).sort();
+  assert.deepEqual(nomes, [`pedido_enviado:true:${EMPRESA}`, `promo_imagem:false:${EMPRESA}`]);
+
+  // Segunda sincronização atualiza (não duplica)
+  modelosMeta = () => ({ status: 200, corpo: { data: [{ ...TEMPLATE_PEDIDO, status: 'PAUSED' }] } });
+  await sincronizarModelos();
+  assert.deepEqual(db.tabelas.modelos_mensagem.map((m) => `${m.nome}:${m.status}`), ['pedido_enviado:PAUSED']);
+});
+
+test('sincronização com erro da Meta não apaga os modelos existentes', async () => {
+  db.tabelas.modelos_mensagem = [{ id: 'm1', empresa_id: EMPRESA, canal_id: CANAL, nome: 'pedido_enviado', idioma: 'pt_BR', status: 'APPROVED' }];
+  modelosMeta = () => ({ status: 400, corpo: { error: { code: 100, message: 'Object does not exist' } } });
+  const r = await sincronizarModelos();
+  assert.equal(r.canais, 0);
+  assert.match(r.erros[0], /Principal: Parâmetro inválido/);
+  assert.equal(db.tabelas.modelos_mensagem.length, 1);
+});
+
+test('mensagem de modelo é enviada como template, com as variáveis no corpo', async () => {
+  const m = criarConversaComPendente({ conteudo: 'Olá Maria, o pedido #9 saiu para entrega.' });
+  db.tabelas.modelos_mensagem = [{ id: 'mod-1', empresa_id: EMPRESA, canal_id: CANAL, nome: 'pedido_enviado', idioma: 'pt_BR', status: 'APPROVED' }];
+  Object.assign(m, { tipo: 'template', modelo_id: 'mod-1', modelo_parametros: ['Maria', '#9'] });
+  await avisoEnvio(m.id);
+  const { corpo } = chamadasMeta[0];
+  assert.equal(corpo.type, 'template');
+  assert.deepEqual(corpo.template, {
+    name: 'pedido_enviado', language: { code: 'pt_BR' },
+    components: [{ type: 'body', parameters: [{ type: 'text', text: 'Maria' }, { type: 'text', text: '#9' }] }],
+  });
+  assert.equal(corpo.text, undefined);
+  assert.equal(m.status_leitura, 'enviada');
+});
+
+test('rota de sincronização exige o segredo do banco e fica no diário', async () => {
+  const sem = await processarRequisicao({ method: 'POST', rawBody: JSON.stringify({ tipo: 'sincronizar_modelos' }) });
+  assert.equal(sem.status, 401);
+  const com = await processarRequisicao({
+    method: 'POST', headers: { 'x-webhook-secret': process.env.SUPABASE_WEBHOOK_SECRET },
+    rawBody: JSON.stringify({ tipo: 'sincronizar_modelos', empresa_id: EMPRESA }),
+  });
+  assert.equal(com.status, 200);
+  assert.equal(db.tabelas.webhook_registros.at(-1).origem, 'modelos');
+});
+
+test('erros da Meta traduzidos e avisos da conta guardados no diário', async () => {
+  assert.match(traduzirErroMeta(130497, 'restricted'), /não pode enviar mensagens para clientes deste país\. \(código 130497\)/);
+  assert.equal(traduzirErroMeta(999999, 'Algo novo'), '999999 – Algo novo');
+  await postMeta({ object: 'whatsapp_business_account', entry: [{ id: 'W', changes: [{ field: 'account_update', value: { event: 'DISABLED_UPDATE', ban_info: { waba_ban_state: 'SCHEDULE_FOR_DISABLE' } } }] }] });
+  assert.match(db.tabelas.webhook_registros.at(-1).detalhe, /account_update.*DISABLED_UPDATE/);
 });

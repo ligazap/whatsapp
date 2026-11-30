@@ -67,6 +67,27 @@ create trigger trg_mensagens_avisar_envio
   after insert on public.mensagens
   for each row execute function public.fn_mensagem_avisar_envio();
 
+-- Sincronizar modelos de mensagem com a Meta agora (admin; senão, roda de hora em hora)
+create or replace function public.sincronizar_modelos()
+returns void language plpgsql security definer set search_path = '' as $$
+declare v_eu public.usuarios := public.fn_exigir_usuario();
+begin
+  if v_eu.funcao <> 'admin' then
+    raise exception 'Apenas administradores podem sincronizar modelos.' using errcode = '42501';
+  end if;
+  perform public.fn_avisar_backend(jsonb_build_object('tipo', 'sincronizar_modelos', 'empresa_id', v_eu.empresa_id));
+end $$;
+
+revoke all on function public.sincronizar_modelos() from public, anon;
+grant execute on function public.sincronizar_modelos() to authenticated;
+
+-- Sincronização automática dos modelos de todas as empresas, de hora em hora
+select cron.schedule(
+  'ligazap-sincronizar-modelos',
+  '23 * * * *',
+  $$ select public.fn_avisar_backend('{"tipo": "sincronizar_modelos"}'::jsonb) $$
+);
+
 -- Varredura a cada minuto (cron.schedule com o mesmo nome substitui o agendamento)
 select cron.schedule(
   'ligazap-varredura',

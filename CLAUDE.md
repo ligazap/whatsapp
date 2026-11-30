@@ -33,6 +33,11 @@ também ficam em português.
   mensagem (`pendente → enviando`, atômico), envia à Graph API e grava `wa_message_id`.
 - **Status:** a Meta manda sent/delivered/read/failed, que nunca regridem. Status que chegam
   antes do `wa_message_id` vão para `status_orfaos` e são aplicados ao fim do envio.
+- **Modelos (templates):** o backend copia os modelos da Meta para `modelos_mensagem` (de hora em
+  hora e pela RPC `sincronizar_modelos`, só admin). Fora da janela de 24 h desde a última mensagem do
+  cliente (`atendimentos.ultima_msg_cliente_em`), o painel só permite `enviar_modelo`. O envio usa
+  `type: template` com as variáveis do corpo. Modelos com mídia no cabeçalho, botões com variável ou
+  variáveis nomeadas ficam com `suportado = false`.
 - **Varredura** (`pg_cron`, a cada minuto): reenvia pendentes > 30 s, expira pendentes > 1 h,
   marca como erro envios travados > 5 min (sem reenviar) e limpa órfãos e o diário.
 
@@ -96,12 +101,15 @@ avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy co
 
 ### Testes (rode antes de todo commit que mexa no código)
 ```bash
-tests/sql/run.sh                 # banco: 61 de segurança + 11 de integração (Postgres local do hook)
-cd backend && npm test           # webhook: 20 testes, com Supabase falso e Meta simulada
+tests/sql/run.sh                 # banco: 74 de segurança + 15 de integração (Postgres local do hook)
+cd backend && npm test           # webhook: 26 testes, com Supabase falso e Meta simulada
 ```
 O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem.
 
 ### Mudou o banco?
+> Ordem obrigatória ao aplicar: **`schema.sql` e depois `integracao.sql`**. O `schema.sql` revoga
+> os privilégios de todas as funções e o `integracao.sql` devolve os de `sincronizar_modelos`.
+
 1. Edite `sql/schema.sql` (ou `integracao.sql`), mantendo-o **idempotente**: `if not exists`,
    `create or replace`, `add column if not exists`.
 2. Acrescente testes em `tests/sql/10_rls_test.sql` ou `20_integracao_test.sql`. Os stubs do
@@ -158,7 +166,8 @@ select jobname, schedule, active from cron.job;
 - ⏳ Meta: adicionar **forma de pagamento** (necessária para a empresa iniciar conversas) e fazer a
   **verificação da empresa**.
 - ⏳ Recomendado: girar o token permanente da Meta (foi colado no chat) e gravá-lo pelo SQL Editor.
-- **Etapa D (comercial):** templates (envio fora de 24 h), mídias com Supabase Storage, tela de
-  Configurações (canais, departamentos, equipe), relatórios (TMA, TME, volume), mensagens de erro da Meta
-  traduzidas no painel, mover funções `fn_*` para um schema privado (aviso do advisor), índices nas FKs
+- ✅ Etapa D, parte 1: modelos de mensagem (templates), janela de 24 h no painel e erros da Meta
+  em português; diário guarda o conteúdo de `account_update`.
+- **Etapa D (comercial), a seguir:** mídias com Supabase Storage, tela de
+  Configurações (canais, departamentos, equipe), relatórios (TMA, TME, volume), mover funções `fn_*` para um schema privado (aviso do advisor), índices nas FKs
   compostas, build do Tailwind (sair do CDN), planos e cobrança, LGPD.

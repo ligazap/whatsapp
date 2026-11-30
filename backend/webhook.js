@@ -11,6 +11,8 @@
  *   3. POST do Supabase (trigger com pg_net, ver sql/integracao.sql) — INSERT em mensagens
  *        • mensagem de atendente com status "pendente" → envia pela Cloud API
  *   4. POST { "tipo": "varredura" } (pg_cron, a cada minuto)
+ *   5. POST { "tipo": "sincronizar_modelos" } (pg_cron de hora em hora ou RPC do admin)
+ *        • copia os modelos de mensagem (templates) da Meta para modelos_mensagem
  *        • reenvia mensagens que ficaram "pendente" e encerra envios travados
  *
  * O núcleo (processarRequisicao) não depende de framework. Adaptadores:
@@ -135,6 +137,20 @@ async function tratarRequisicao({ method, query = {}, headers = {}, rawBody = ''
     }
   }
 
+  // --- Sincronização dos modelos de mensagem ------------------------------
+  if (corpo.tipo === 'sincronizar_modelos') {
+    if (!segredoIgual(headers['x-webhook-secret'], process.env.SUPABASE_WEBHOOK_SECRET)) {
+      return { status: 401, body: 'Segredo inválido', registro: { origem: 'modelos', detalhe: 'segredo diferente do SUPABASE_WEBHOOK_SECRET' } };
+    }
+    try {
+      const r = await sincronizarModelos({ empresaId: corpo.empresa_id });
+      return { status: 200, body: { ok: true, ...r }, registro: { origem: 'modelos', detalhe: JSON.stringify(r) } };
+    } catch (e) {
+      console.error('[modelos] erro:', e);
+      return { status: 500, body: { ok: false, erro: e.message }, registro: { origem: 'modelos', detalhe: `erro: ${e.message}` } };
+    }
+  }
+
   return { status: 400, body: 'Evento não reconhecido', registro: { origem: 'desconhecida', detalhe: rawBody.slice(0, 200) } };
 }
 
@@ -187,7 +203,8 @@ async function processarEventoMeta(corpo) {
   for (const entry of corpo.entry ?? []) {
     for (const change of entry.changes ?? []) {
       if (change.field !== 'messages') {
-        resumo.push(`campo "${change.field}" ignorado`);
+        // Avisos da conta (account_update, qualidade, modelos…) ficam guardados no diário
+        resumo.push(`campo "${change.field}": ${JSON.stringify(change.value ?? {}).slice(0, 300)}`);
         continue;
       }
       const valor = change.value ?? {};
@@ -360,6 +377,40 @@ export function extrairConteudo(msg) {
 
 const MAPA_STATUS = { sent: 'enviada', delivered: 'entregue', read: 'lida', failed: 'erro' };
 
+/** Erros mais comuns da Cloud API, explicados em português para o atendente. */
+const ERROS_META = {
+  10: 'O token não tem permissão para este número. Confira os ativos do usuário do sistema na Meta.',
+  100: 'Parâmetro inválido: confira o número do cliente e o Phone Number ID do canal.',
+  190: 'Token da Meta expirado ou inválido. Gere um novo token para o canal.',
+  200: 'O token não tem permissão para este número. Confira os ativos do usuário do sistema na Meta.',
+  368: 'A conta foi bloqueada temporariamente pela Meta por violação de política.',
+  130429: 'Limite de envios por segundo atingido. Tente novamente em instantes.',
+  130472: 'O cliente faz parte de um experimento da Meta e não recebeu esta mensagem de marketing.',
+  130497: 'A conta da empresa não pode enviar mensagens para clientes deste país.',
+  131026: 'Mensagem não entregue: o número pode não ter WhatsApp, estar com o app desatualizado ou ter bloqueado a empresa.',
+  131031: 'A conta do WhatsApp da empresa está bloqueada ou restrita pela Meta.',
+  131042: 'Problema de pagamento na conta da Meta. Confira a forma de pagamento.',
+  131047: 'Fora da janela de 24 h desde a última mensagem do cliente: envie um modelo aprovado.',
+  131048: 'Limite de envios atingido por denúncias de spam. Aguarde antes de enviar de novo.',
+  131049: 'A Meta não entregou esta mensagem de marketing para preservar a experiência do cliente.',
+  131051: 'Tipo de mensagem não suportado pelo WhatsApp.',
+  131056: 'Muitas mensagens para o mesmo cliente em pouco tempo. Aguarde um pouco.',
+  132000: 'A quantidade de variáveis não confere com o modelo aprovado.',
+  132001: 'O modelo não existe na Meta (ou não existe neste idioma). Sincronize os modelos.',
+  132005: 'O texto do modelo com as variáveis ficou longo demais.',
+  132007: 'O conteúdo do modelo viola a política da Meta.',
+  132012: 'Formato das variáveis do modelo inválido.',
+  132015: 'O modelo está pausado na Meta por baixa qualidade.',
+  132016: 'O modelo foi desativado na Meta.',
+  133010: 'O número da empresa não está registrado na Cloud API.',
+};
+
+export function traduzirErroMeta(codigo, mensagem) {
+  const pt = ERROS_META[Number(codigo)];
+  if (pt) return `${pt} (código ${codigo})`;
+  return `${codigo ?? ''} – ${mensagem ?? 'Erro na Cloud API'}`.replace(/^ – /, '');
+}
+
 const ORDEM_STATUS = { enviada: 1, entregue: 2, lida: 3, erro: 4 };
 
 async function atualizarStatusEnvio(st) {
@@ -369,7 +420,9 @@ async function atualizarStatusEnvio(st) {
   const atualizacao = { status_leitura: novo };
   if (novo === 'erro') {
     const e = st.errors?.[0];
-    atualizacao.erro_detalhe = e ? `${e.code} – ${e.title}${e.error_data?.details ? ` (${e.error_data.details})` : ''}` : 'Falha no envio';
+    atualizacao.erro_detalhe = e
+      ? traduzirErroMeta(e.code, `${e.title}${e.error_data?.details ? ` (${e.error_data.details})` : ''}`)
+      : 'Falha no envio';
   }
 
   if (await aplicarStatus(st.id, novo, atualizacao)) return;
@@ -441,7 +494,7 @@ async function enviarMensagemSaida(registro) {
     .eq('status_leitura', 'pendente')
     .eq('remetente_tipo', 'atendente')
     .is('wa_message_id', null)
-    .select('id, atendimento_id, conteudo')
+    .select('id, atendimento_id, conteudo, tipo, modelo_id, modelo_parametros')
     .maybeSingle();
   if (erroReserva) throw erroReserva;
   if (!msg) return { ok: true, ignorado: 'já processada' };
@@ -466,6 +519,25 @@ async function enviarMensagemSaida(registro) {
     if (!at.canal?.phone_number_id_meta || !segredo?.token_meta) return falhar('Canal sem phone_number_id ou token configurado.');
     if (at.canal.status === 'inativo') return falhar('Canal inativo.');
 
+    let conteudoMeta = { type: 'text', text: { preview_url: true, body: msg.conteudo } };
+    if (msg.tipo === 'template') {
+      const { data: modelo, error: erroModelo } = await db()
+        .from('modelos_mensagem').select('nome, idioma').eq('id', msg.modelo_id).maybeSingle();
+      if (erroModelo) throw erroModelo;
+      if (!modelo) return falhar('O modelo desta mensagem não existe mais. Sincronize os modelos e envie de novo.');
+      const params = Array.isArray(msg.modelo_parametros) ? msg.modelo_parametros : [];
+      conteudoMeta = {
+        type: 'template',
+        template: {
+          name: modelo.nome,
+          language: { code: modelo.idioma },
+          ...(params.length
+            ? { components: [{ type: 'body', parameters: params.map((t) => ({ type: 'text', text: String(t) })) }] }
+            : {}),
+        },
+      };
+    }
+
     const resposta = await fetch(
       `https://graph.facebook.com/${GRAPH_API_VERSION}/${encodeURIComponent(at.canal.phone_number_id_meta)}/messages`,
       {
@@ -475,8 +547,7 @@ async function enviarMensagemSaida(registro) {
           messaging_product: 'whatsapp',
           recipient_type: 'individual',
           to: `${at.contato.ddi}${at.contato.numero_telefone}`,
-          type: 'text',
-          text: { preview_url: true, body: msg.conteudo },
+          ...conteudoMeta,
         }),
         signal: AbortSignal.timeout(15000),
       },
@@ -485,9 +556,7 @@ async function enviarMensagemSaida(registro) {
     const json = await resposta.json().catch(() => ({}));
     if (!resposta.ok) {
       const e = json.error ?? {};
-      // 131047 = fora da janela de 24h → é preciso usar template aprovado
-      const dica = e.code === 131047 ? ' — fora da janela de 24h, use um template aprovado.' : '';
-      return falhar(`${e.code ?? resposta.status} – ${e.message ?? 'Erro na Cloud API'}${dica}`);
+      return falhar(traduzirErroMeta(e.code ?? resposta.status, e.message));
     }
 
     const waId = json.messages?.[0]?.id;
@@ -502,6 +571,91 @@ async function enviarMensagemSaida(registro) {
     console.error('[saida] falha ao enviar:', e);
     return falhar(`Falha ao contatar a Meta: ${e.message ?? e}`);
   }
+}
+
+// ===========================================================================
+// Modelos de mensagem (templates): Meta → modelos_mensagem
+// ===========================================================================
+const TIPOS_COMPONENTE = ['HEADER', 'BODY', 'FOOTER', 'BUTTONS'];
+const BOTOES_NAO_SUPORTADOS = ['COPY_CODE', 'OTP', 'FLOW', 'CATALOG', 'MPM', 'SPM'];
+
+/** Converte um template da Meta no formato da tabela e diz se o Ligazap consegue enviá-lo. */
+export function analisarModelo(t) {
+  const componentes = t.components ?? [];
+  const corpo = componentes.find((c) => c.type === 'BODY')?.text ?? '';
+  const numeros = [...corpo.matchAll(/\{\{(\d+)\}\}/g)].map((m) => Number(m[1]));
+  let suportado = t.parameter_format !== 'NAMED' && !/\{\{\s*[^0-9}\s]/.test(corpo);
+  for (const c of componentes) {
+    if (!TIPOS_COMPONENTE.includes(c.type)) suportado = false;
+    if (c.type === 'HEADER' && (c.format !== 'TEXT' || /\{\{/.test(c.text ?? ''))) suportado = false;
+    if (c.type === 'BUTTONS' && (c.buttons ?? []).some((b) => BOTOES_NAO_SUPORTADOS.includes(b.type) || /\{\{/.test(b.url ?? ''))) {
+      suportado = false;
+    }
+  }
+  return {
+    meta_id: String(t.id),
+    nome: t.name,
+    idioma: t.language,
+    categoria: t.category ?? null,
+    status: t.status ?? 'UNKNOWN',
+    corpo,
+    qtd_parametros: numeros.length ? Math.max(...numeros) : 0,
+    suportado,
+    componentes,
+  };
+}
+
+export async function sincronizarModelos({ empresaId } = {}) {
+  let consulta = db().from('canais').select('id, empresa_id, nome, waba_id_meta');
+  if (empresaId) consulta = consulta.eq('empresa_id', empresaId);
+  const { data: canais, error } = await consulta;
+  if (error) throw error;
+
+  const resultado = { canais: 0, modelos: 0, removidos: 0, erros: [] };
+  for (const canal of canais.filter((c) => c.waba_id_meta)) {
+    const { data: segredo } = await db().from('canais_segredos').select('token_meta').eq('canal_id', canal.id).maybeSingle();
+    if (!segredo?.token_meta) { resultado.erros.push(`${canal.nome}: sem token`); continue; }
+
+    const modelos = [];
+    let url = `https://graph.facebook.com/${GRAPH_API_VERSION}/${encodeURIComponent(canal.waba_id_meta)}/message_templates`
+      + '?fields=id,name,language,status,category,components,parameter_format&limit=100';
+    let falhou = false;
+    while (url) {
+      const resposta = await fetch(url, { headers: { Authorization: `Bearer ${segredo.token_meta}` }, signal: AbortSignal.timeout(15000) });
+      const json = await resposta.json().catch(() => ({}));
+      if (!resposta.ok) {
+        resultado.erros.push(`${canal.nome}: ${traduzirErroMeta(json.error?.code ?? resposta.status, json.error?.message)}`);
+        falhou = true;
+        break;
+      }
+      modelos.push(...(json.data ?? []));
+      url = json.paging?.next ?? null;
+    }
+    if (falhou) continue; // não apaga nada se a leitura falhou
+
+    const agora = new Date().toISOString();
+    const linhas = modelos.map((t) => ({ ...analisarModelo(t), empresa_id: canal.empresa_id, canal_id: canal.id, atualizado_em: agora }));
+    if (linhas.length) {
+      const { error: erroUpsert } = await db().from('modelos_mensagem').upsert(linhas, { onConflict: 'canal_id,nome,idioma' });
+      if (erroUpsert) throw erroUpsert;
+    }
+
+    // Modelos apagados na Meta saem da lista
+    const { data: existentes, error: erroExistentes } = await db()
+      .from('modelos_mensagem').select('id, nome, idioma').eq('canal_id', canal.id);
+    if (erroExistentes) throw erroExistentes;
+    const vigentes = new Set(linhas.map((l) => `${l.nome}|${l.idioma}`));
+    const sobras = existentes.filter((m) => !vigentes.has(`${m.nome}|${m.idioma}`)).map((m) => m.id);
+    if (sobras.length) {
+      const { error: erroApagar } = await db().from('modelos_mensagem').delete().in('id', sobras);
+      if (erroApagar) throw erroApagar;
+    }
+
+    resultado.canais += 1;
+    resultado.modelos += linhas.length;
+    resultado.removidos += sobras.length;
+  }
+  return resultado;
 }
 
 // ===========================================================================
