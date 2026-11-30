@@ -87,18 +87,17 @@ o valor: mande `Authorization: Bearer proxy-injected`.
 
 ## Fluxo de trabalho
 
+### Início de sessão automático
+`.claude/hooks/session-start.sh` (registrado em `.claude/settings.json`) roda ao abrir cada sessão na nuvem:
+instala as dependências do backend, sobe o Postgres local de testes (exporta `PGHOST`/`PGPORT`/`PGUSER`)
+e **confere os vínculos**: GitHub `ligazap/whatsapp`, Supabase `lcrypjoyqcjriplgoawh`, Vercel `whatsapp`
+(último deploy) e `/health` do backend. O resumo aparece no contexto da sessão. Se algo vier com ⚠️,
+avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy com erro).
+
 ### Testes (rode antes de todo commit que mexa no código)
 ```bash
-# Banco: 61 de segurança + 11 de integração (precisa de Postgres 16 local)
-PGHOST=/var/tmp/ligazap-pg PGPORT=54329 PGUSER=postgres tests/sql/run.sh
-# Webhook: 20 testes, com Supabase falso e Meta simulada
-cd backend && npm ci && npm test
-```
-Para subir o Postgres local numa sessão nova:
-```bash
-P=/var/tmp/ligazap-pg; mkdir -p $P && chown postgres $P
-[ -d $P/data ] || su postgres -c "/usr/lib/postgresql/16/bin/initdb -D $P/data -A trust -U postgres"
-su postgres -c "/usr/lib/postgresql/16/bin/pg_ctl -D $P/data -o '-k $P -p 54329 -c listen_addresses=' -l $P/log start"
+tests/sql/run.sh                 # banco: 61 de segurança + 11 de integração (Postgres local do hook)
+cd backend && npm test           # webhook: 20 testes, com Supabase falso e Meta simulada
 ```
 O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem.
 
