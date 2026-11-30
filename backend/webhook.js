@@ -624,7 +624,12 @@ export async function sincronizarModelos({ empresaId } = {}) {
       const resposta = await fetch(url, { headers: { Authorization: `Bearer ${segredo.token_meta}` }, signal: AbortSignal.timeout(15000) });
       const json = await resposta.json().catch(() => ({}));
       if (!resposta.ok) {
-        resultado.erros.push(`${canal.nome}: ${traduzirErroMeta(json.error?.code ?? resposta.status, json.error?.message)}`);
+        const codigo = json.error?.code ?? resposta.status;
+        const explicacao = [100, 10, 200].includes(codigo)
+          ? `o token do canal não tem acesso à conta do WhatsApp ${canal.waba_id_meta} (ou o ID está errado). `
+            + `Na Meta, confira os ativos do usuário do sistema (código ${codigo})`
+          : traduzirErroMeta(codigo, json.error?.message);
+        resultado.erros.push(`${canal.nome}: ${explicacao}`);
         falhou = true;
         break;
       }

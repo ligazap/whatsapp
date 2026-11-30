@@ -334,7 +334,7 @@ test('sincronização com erro da Meta não apaga os modelos existentes', async 
   modelosMeta = () => ({ status: 400, corpo: { error: { code: 100, message: 'Object does not exist' } } });
   const r = await sincronizarModelos();
   assert.equal(r.canais, 0);
-  assert.match(r.erros[0], /Principal: Parâmetro inválido/);
+  assert.match(r.erros[0], /Principal: o token do canal não tem acesso à conta do WhatsApp WABA_A/);
   assert.equal(db.tabelas.modelos_mensagem.length, 1);
 });
 
