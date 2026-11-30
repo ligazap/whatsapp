@@ -1,0 +1,165 @@
+# Ligazap: instruções para o Claude Code
+
+Ligazap é um multiatendimento de WhatsApp em SaaS **multiempresa**: uma caixa de entrada
+compartilhada por vários atendentes, com fila por departamento, transferências e tempo real.
+O produto é comercial. Segurança e isolamento entre empresas vêm antes de conveniência.
+
+Fale com o usuário em **português do Brasil**. Commits, comentários e textos da interface
+também ficam em português.
+
+> ⚠️ **Este repositório é PÚBLICO.** Nunca grave token, chave, senha ou segredo em arquivo
+> versionado, inclusive neste. IDs de projeto ou conta e URLs podem ir; credenciais, nunca.
+
+---
+
+## Arquitetura
+
+| Camada | Onde | Detalhes |
+|---|---|---|
+| Front-end | GitHub Pages: https://ligazap.github.io/whatsapp/ | HTML + Tailwind (CDN) + ES Modules em `js/`. Publicado pelo workflow `.github/workflows/ci-pages.yml` (só `index.html`, `dashboard.html`, `css/`, `js/`, `.nojekyll`) |
+| Banco / Auth / Realtime | Supabase, projeto **"Liga WhatsApp"**, ref **`lcrypjoyqcjriplgoawh`** (sa-east-1) | `sql/schema.sql` + `sql/integracao.sql` |
+| Backend do webhook | Vercel, projeto **`whatsapp`**: https://whatsapp-ligazap.vercel.app/api/webhook | `backend/` (Root Directory = `backend`). Deploy automático a cada push na `main` |
+| WhatsApp | Meta Cloud API, app **Ligazap** (id `1646875792967465`) | Produção: WABA `1626804632516847`, número **+55 84 93300-5713** (phone_number_id `1543979222121419`) |
+
+> 🛑 **Supabase: use SEMPRE e SÓ o projeto `lcrypjoyqcjriplgoawh`.** A organização do
+> Supabase também contém o projeto do **Protocolo** (outro sistema). Não leia nem altere
+> nada nele. Escreva o ref explicitamente em todo comando.
+
+### Fluxo de mensagens
+- **Entrada:** Meta → `POST /api/webhook` (valida `X-Hub-Signature-256`) → cria ou acha o
+  contato e o ticket `pendente` → grava em `mensagens` → o Realtime atualiza o painel.
+- **Saída:** o atendente grava a mensagem (`pendente`) → o trigger `trg_mensagens_avisar_envio`
+  chama o backend via `pg_net` (URL e segredo vêm do **Vault**) → o backend **reserva** a
+  mensagem (`pendente → enviando`, atômico), envia à Graph API e grava `wa_message_id`.
+- **Status:** a Meta manda sent/delivered/read/failed, que nunca regridem. Status que chegam
+  antes do `wa_message_id` vão para `status_orfaos` e são aplicados ao fim do envio.
+- **Varredura** (`pg_cron`, a cada minuto): reenvia pendentes > 30 s, expira pendentes > 1 h,
+  marca como erro envios travados > 5 min (sem reenviar) e limpa órfãos e o diário.
+
+### Arquivos principais
+- `sql/schema.sql`: tabelas, triggers, RPCs, grants, RLS, Realtime. **Reexecutável** e preserva dados.
+- `sql/integracao.sql`: `fn_avisar_backend`, trigger de envio e agendamentos do pg_cron.
+- `sql/seed.sql`: dados de teste de UMA empresa (apaga os dados dessa empresa; nunca rode em cliente real).
+- `backend/webhook.js`: núcleo (`processarRequisicao`, `varrerMensagens`); `api/webhook.js` = Vercel; `server.js` = Fastify.
+- `js/app.js` (painel), `js/login.js`, `js/auth.js`, `js/realtime.js`, `js/modal-atendimento.js`, `js/supabase-client.js`.
+
+---
+
+## Regras de segurança (não quebre)
+
+1. **Isolamento por empresa:** toda tabela de negócio tem `empresa_id`, com FKs compostas
+   `(id, empresa_id)`. O front nunca escolhe a empresa: o trigger `fn_forcar_empresa` define pela sessão.
+2. **Atendimentos só mudam por RPC** `SECURITY DEFINER` (`criar_atendimento`, `assumir_atendimento`,
+   `transferir_atendimento`, `encerrar_atendimento`, `reabrir_atendimento`, `marcar_como_lido`).
+   O front tem apenas `select` em `atendimentos`.
+3. **Mensagens:** o front só insere `(atendimento_id, conteudo)`. O trigger
+   `fn_mensagem_antes_inserir` define remetente, status e horário quando `current_user = 'authenticated'`.
+   Esse trigger **não pode** ser `SECURITY DEFINER`, senão `current_user` muda e a proteção some.
+4. **Grants por coluna** e `anon` sem acesso a nada. Todo objeto novo: revogue tudo e conceda o mínimo.
+5. Tabelas só do backend (`canais_segredos`, `status_orfaos`, `webhook_registros`): RLS ligada,
+   **sem políticas e sem grants** para `authenticated`. O aviso "RLS sem política" do Supabase é proposital.
+6. `service_role` **somente** na Vercel. Nunca no front, nunca em arquivo.
+7. A CSP fica em `index.html` e `dashboard.html`. Ao trocar o projeto Supabase, atualize `connect-src`.
+8. Todo conteúdo exibido passa por `escaparHtml`.
+
+---
+
+## Acesso nas sessões do Claude Code (nuvem)
+
+O ambiente **`ligazap-whatsapp`** guarda credenciais que o proxy injeta sozinho. Você nunca vê
+o valor: mande `Authorization: Bearer proxy-injected`.
+- `api.supabase.com`: token de acesso pessoal restrito ao projeto. Rodar SQL:
+  ```bash
+  python3 -c 'import json,sys; print(json.dumps({"query": sys.argv[1]}))' "select 1" | \
+  curl -s -X POST https://api.supabase.com/v1/projects/lcrypjoyqcjriplgoawh/database/query \
+    -H "Authorization: Bearer proxy-injected" -H "Content-Type: application/json" --data-binary @-
+  ```
+- `api.vercel.com`: token da Vercel (projeto `whatsapp`, time `team_g4YEccO1omaxy8wPjzaMzI35`).
+- Hosts liberados: o Supabase do projeto, `whatsapp-ligazap.vercel.app`, `graph.facebook.com`, CDNs do front.
+- **Token da Meta** (System User, permanente): fica em `canais_segredos`. Para chamar a Graph API,
+  leia o token do banco **dentro do mesmo script** e use direto, sem imprimir.
+- **Segredos nunca aparecem na saída.** Para copiar um segredo entre serviços (por exemplo, Vault →
+  variável da Vercel), passe o valor por dentro de um script, sem `print`.
+- **Peça confirmação ao usuário antes** de qualquer comando que apague ou altere dados no Supabase,
+  mude a proteção da Vercel ou mude configuração na Meta. Leituras não precisam de confirmação.
+
+---
+
+## Fluxo de trabalho
+
+### Testes (rode antes de todo commit que mexa no código)
+```bash
+# Banco: 61 de segurança + 11 de integração (precisa de Postgres 16 local)
+PGHOST=/var/tmp/ligazap-pg PGPORT=54329 PGUSER=postgres tests/sql/run.sh
+# Webhook: 20 testes, com Supabase falso e Meta simulada
+cd backend && npm ci && npm test
+```
+Para subir o Postgres local numa sessão nova:
+```bash
+P=/var/tmp/ligazap-pg; mkdir -p $P && chown postgres $P
+[ -d $P/data ] || su postgres -c "/usr/lib/postgresql/16/bin/initdb -D $P/data -A trust -U postgres"
+su postgres -c "/usr/lib/postgresql/16/bin/pg_ctl -D $P/data -o '-k $P -p 54329 -c listen_addresses=' -l $P/log start"
+```
+O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem.
+
+### Mudou o banco?
+1. Edite `sql/schema.sql` (ou `integracao.sql`), mantendo-o **idempotente**: `if not exists`,
+   `create or replace`, `add column if not exists`.
+2. Acrescente testes em `tests/sql/10_rls_test.sql` ou `20_integracao_test.sql`. Os stubs do
+   Supabase, Vault, pg_net e pg_cron ficam em `tests/sql/00_supabase_stub.sql`.
+3. Rode os testes. Com a confirmação do usuário, aplique no Supabase (projeto `lcrypjoyqcjriplgoawh`).
+   Aplique **antes** do front ou backend novo entrar no ar.
+4. Rode `get_advisors` (security e performance) se o conector do Supabase estiver disponível.
+
+### Mudou o backend?
+Push na `main` → a Vercel publica sozinha. Confira com `GET /health` e pelo diário (`webhook_registros`).
+
+### Commits
+Mensagens em português, assunto curto no imperativo e corpo explicando o porquê. Atualize o
+`README.md` quando o passo a passo de configuração mudar.
+
+---
+
+## Diagnóstico (onde olhar quando algo não funciona)
+
+```sql
+-- O que chegou ao backend (Meta, banco, varredura) e por que algo foi recusado. Guarda 7 dias.
+select recebido_em, origem, http_status, detalhe from webhook_registros order by id desc limit 20;
+-- Mensagens com erro de envio (o motivo também aparece no ⚠ do painel)
+select conteudo, status_leitura, erro_detalhe, enviado_em from mensagens
+where remetente_tipo = 'atendente' order by enviado_em desc limit 10;
+-- Respostas HTTP das chamadas do banco ao backend (pg_net)
+select status_code, content, created from net._http_response order by created desc limit 10;
+-- Agendamentos e execuções
+select jobname, schedule, active from cron.job;
+```
+
+### Armadilhas já encontradas
+- **Vercel Deployment Protection** ligada na produção = a Meta e o banco recebem um redirecionamento para o
+  login, e nada chega. Deve ficar desligada (ou só para Preview).
+- **WABA sem o app inscrito:** a Meta não envia webhooks. Confira com
+  `GET /{WABA_ID}/subscribed_apps`; inscreva com `POST` no mesmo endpoint. A chave "Assinar webhooks" do painel faz o mesmo.
+- **Erro 130497** ("restricted from messaging users in this country"): número de fora do Brasil (por exemplo,
+  o de teste +1 555) enviando para usuário brasileiro. Use número brasileiro.
+- **Número da empresa não manda mensagem para si mesmo** (erro 100 "Invalid parameter"). Para testar, o
+  cliente precisa ser outro número.
+- **Token temporário da Meta** expira em cerca de 1 a 24 h. Produção usa o token permanente de System User.
+- `SUPABASE_WEBHOOK_SECRET` na Vercel **tem que ser igual** ao segredo `ligazap_webhook_secret` do Vault.
+- Janela de 24 h: fora dela, a Meta só aceita **template aprovado**.
+
+---
+
+## Estado atual e próximos passos
+
+- ✅ Etapas A (banco multiempresa, RLS, RPCs, convites), B (tempo real, presença, CSP, deploy) e
+  C (integração pg_net/pg_cron/Vault, varredura, testes do webhook) concluídas.
+- ✅ Produção configurada: número brasileiro conectado, app inscrito, canal "WhatsApp Principal"
+  apontando para `1543979222121419`, token permanente gravado.
+- ⏳ **Teste ponta a ponta pendente:** falta um segundo número de WhatsApp para fazer o papel de cliente.
+- ⏳ Meta: adicionar **forma de pagamento** (necessária para a empresa iniciar conversas) e fazer a
+  **verificação da empresa**.
+- ⏳ Recomendado: girar o token permanente da Meta (foi colado no chat) e gravá-lo pelo SQL Editor.
+- **Etapa D (comercial):** templates (envio fora de 24 h), mídias com Supabase Storage, tela de
+  Configurações (canais, departamentos, equipe), relatórios (TMA, TME, volume), mensagens de erro da Meta
+  traduzidas no painel, mover funções `fn_*` para um schema privado (aviso do advisor), índices nas FKs
+  compostas, build do Tailwind (sair do CDN), planos e cobrança, LGPD.
