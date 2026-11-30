@@ -101,7 +101,7 @@ avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy co
 
 ### Testes (rode antes de todo commit que mexa no código)
 ```bash
-tests/sql/run.sh                 # banco: 100 de segurança + 15 de integração (Postgres local do hook)
+tests/sql/run.sh                 # banco: 117 de segurança + 16 de integração (Postgres local do hook)
 cd backend && npm test           # webhook: 26 testes, com Supabase falso e Meta simulada
 ```
 O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem.
@@ -189,10 +189,12 @@ select jobname, schedule, active from cron.job;
   de modelo com pesquisa, ordenação, variáveis e prévia.
 - 🧭 Para reproduzir o IZ.chat: preferir vídeo curto de tela + roteiro das regras + manual; nunca
   copiar código/marca deles nem usar dados reais de pacientes.
+- ✅ Etapa D, parte 6: fila de espera com posição atualizada (`processar_fila_espera`, pg_cron a cada
+  minuto + na hora em que o cliente escreve; `empresas.fila_mensagem` com {{posicao}} e
+  `fila_intervalo_min`), tabulação obrigatória quando há motivos (`motivos` tipo encerramento,
+  `encerrar_atendimento(id, motivo)`), pausas com motivo (`definir_pausa`, `usuarios.pausa_*`).
+  Os motivos reais da Liga ficam só no banco (repositório público).
 - **Roteiro (mapeado a partir da estrutura do IZ.chat, ordem de prioridade):**
-  1. Fila de espera com posição (mensagem automática "Você é o número N na fila").
-  2. Finalizar com motivo (tabulação) — base dos relatórios.
-  3. Pausas com motivo (ex.: almoço), com horário de início.
   4. Campos personalizados por empresa (variáveis do atendimento: nome do paciente, operadora,
      validade da autorização, especialidade, profissional…), exibidos em "Variáveis".
   5. Transferir com abas Agentes/Equipes, aviso de equipe sem agentes online e motivo.

@@ -95,6 +95,13 @@ select cron.schedule(
   $$ select public.fn_avisar_backend('{"tipo": "varredura"}'::jsonb) $$
 );
 
+-- Fila de espera: avisa/atualiza a posição dos clientes a cada minuto
+select cron.schedule(
+  'ligazap-fila-espera',
+  '* * * * *',
+  $$ select public.processar_fila_espera() $$
+);
+
 -- Limpeza diária do histórico do pg_cron (a varredura gera ~1.400 registros por dia)
 select cron.schedule(
   'ligazap-limpar-historico-cron',

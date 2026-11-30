@@ -340,6 +340,35 @@ create table if not exists public.contato_etiquetas (
 -- O atendente escolhe de quais equipes (departamentos) recebe a fila
 alter table public.usuario_departamentos add column if not exists recebendo boolean not null default true;
 
+-- Motivos configuráveis por empresa: de encerramento (tabulação) e de pausa
+create table if not exists public.motivos (
+  id         uuid primary key default gen_random_uuid(),
+  empresa_id uuid not null references public.empresas (id) on delete cascade,
+  tipo       text not null check (tipo in ('encerramento', 'pausa')),
+  nome       text not null check (char_length(nome) between 1 and 80),
+  ordem      integer not null default 0,
+  ativo      boolean not null default true,
+  criado_em  timestamptz not null default now(),
+  unique (empresa_id, tipo, nome)
+);
+alter table public.atendimentos add column if not exists motivo_encerramento_id uuid
+  references public.motivos (id) on delete set null;
+
+-- Fila de espera: quando entrou na fila e qual posição já foi avisada ao cliente
+alter table public.atendimentos add column if not exists entrou_fila_em timestamptz;
+alter table public.atendimentos add column if not exists posicao_avisada integer;
+alter table public.atendimentos add column if not exists posicao_avisada_em timestamptz;
+update public.atendimentos set entrou_fila_em = criado_em where status = 'pendente' and entrou_fila_em is null;
+-- Mensagem com {{posicao}}; vazio = desligada. Atualização no máximo a cada N minutos.
+alter table public.empresas add column if not exists fila_mensagem text
+  check (fila_mensagem is null or char_length(fila_mensagem) <= 500);
+alter table public.empresas add column if not exists fila_intervalo_min integer not null default 10
+  check (fila_intervalo_min between 1 and 240);
+
+-- Pausa do atendente com motivo
+alter table public.usuarios add column if not exists pausa_motivo text;
+alter table public.usuarios add column if not exists pausa_desde timestamptz;
+
 -- Presença real: o front envia um "batimento" a cada minuto (registrar_presenca).
 -- Online = status_online (escolha da pessoa) e visto_em recente.
 alter table public.usuarios add column if not exists visto_em timestamptz;
@@ -479,6 +508,12 @@ begin
   if new.assumido_em is not null and new.primeiro_atendimento_em is null then
     new.primeiro_atendimento_em := new.assumido_em;
   end if;
+  -- Entrou (ou voltou) para a fila: recomeça a contagem de posição
+  if new.status = 'pendente' and (tg_op = 'INSERT' or old.status <> 'pendente') then
+    new.entrou_fila_em := now();
+    new.posicao_avisada := null;
+    new.posicao_avisada_em := null;
+  end if;
   return new;
 end $$;
 
@@ -504,7 +539,7 @@ do $$
 declare t text;
 begin
   foreach t in array array['departamentos', 'usuario_departamentos', 'canais', 'contatos', 'respostas_rapidas',
-                           'etiquetas', 'contato_etiquetas'] loop
+                           'etiquetas', 'contato_etiquetas', 'motivos'] loop
     execute format('drop trigger if exists trg_%s_empresa on public.%I', t, t);
     execute format('create trigger trg_%s_empresa before insert on public.%I
                     for each row execute function public.fn_forcar_empresa()', t, t);
@@ -566,6 +601,39 @@ create trigger trg_anotacoes_antes_inserir
   before insert on public.anotacoes
   for each row execute function public.fn_anotacao_antes_inserir();
 
+-- 4.4c Fila de espera: avisa (e atualiza) a posição do cliente na fila da equipe.
+--      Chamada pelo pg_cron a cada minuto e na hora em que o cliente escreve.
+create or replace function public.processar_fila_espera(p_atendimento_id uuid default null)
+returns integer language plpgsql security definer set search_path = '' as $$
+declare
+  r record;
+  v_enviados integer := 0;
+begin
+  for r in
+    with fila as (
+      select a.id, a.posicao_avisada, a.posicao_avisada_em, a.ultima_msg_cliente_em,
+             e.fila_mensagem, e.fila_intervalo_min,
+             row_number() over (partition by a.empresa_id, a.departamento_id
+                                order by coalesce(a.entrou_fila_em, a.criado_em), a.criado_em) as posicao
+      from public.atendimentos a
+      join public.empresas e on e.id = a.empresa_id
+      where a.status = 'pendente' and coalesce(btrim(e.fila_mensagem), '') <> ''
+    )
+    select * from fila
+    where (p_atendimento_id is null or id = p_atendimento_id)
+      and ultima_msg_cliente_em > now() - interval '24 hours'      -- janela da Meta aberta
+      and (posicao_avisada is null
+           or (posicao < posicao_avisada
+               and posicao_avisada_em < now() - make_interval(mins => fila_intervalo_min)))
+  loop
+    insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, conteudo, status_leitura)
+    values (r.id, 'atendente', 'Automático', replace(r.fila_mensagem, '{{posicao}}', r.posicao::text), 'pendente');
+    update public.atendimentos set posicao_avisada = r.posicao, posicao_avisada_em = now() where id = r.id;
+    v_enviados := v_enviados + 1;
+  end loop;
+  return v_enviados;
+end $$;
+
 -- 4.5 Ao inserir mensagem: atualiza prévia, horário e contador de não lidas do ticket
 create or replace function public.fn_mensagem_apos_inserir()
 returns trigger language plpgsql security definer set search_path = '' as $$
@@ -574,11 +642,20 @@ begin
     update public.atendimentos set
       ultima_mensagem    = left(new.conteudo, 280),
       ultima_mensagem_em = new.enviado_em,
-      nao_lidas          = case when new.remetente_tipo = 'cliente' then nao_lidas + 1 else 0 end,
+      -- Mensagens automáticas (sem usuário) não zeram o contador de não lidas da equipe
+      nao_lidas          = case when new.remetente_tipo = 'cliente' then nao_lidas + 1
+                                when new.remetente_usuario_id is null then nao_lidas else 0 end,
       ultima_msg_cliente_em = case when new.remetente_tipo = 'cliente'
                                    then greatest(coalesce(ultima_msg_cliente_em, new.enviado_em), new.enviado_em)
                                    else ultima_msg_cliente_em end
     where id = new.atendimento_id;
+  end if;
+  -- Cliente escreveu e está na fila sem aviso de posição: avisa na hora
+  if new.remetente_tipo = 'cliente' and exists (
+    select 1 from public.atendimentos a
+    where a.id = new.atendimento_id and a.status = 'pendente' and a.posicao_avisada is null
+  ) then
+    perform public.processar_fila_espera(new.atendimento_id);
   end if;
   return new;
 end $$;
@@ -951,9 +1028,10 @@ begin
 end $$;
 
 -- 5.4 Encerrar
-create or replace function public.encerrar_atendimento(p_atendimento_id uuid)
+drop function if exists public.encerrar_atendimento(uuid);
+create or replace function public.encerrar_atendimento(p_atendimento_id uuid, p_motivo_id uuid default null)
 returns void language plpgsql security definer set search_path = '' as $$
-declare v_eu public.usuarios := public.fn_exigir_usuario(); v_at public.atendimentos;
+declare v_eu public.usuarios := public.fn_exigir_usuario(); v_at public.atendimentos; v_motivo text;
 begin
   select * into v_at from public.atendimentos
   where id = p_atendimento_id and empresa_id = v_eu.empresa_id for update;
@@ -961,8 +1039,17 @@ begin
      or (v_at.usuario_id is distinct from v_eu.id and not public.fn_is_gestor()) then
     raise exception 'Você não pode encerrar este atendimento.' using errcode = '42501';
   end if;
-  perform public.fn_registrar_sistema(p_atendimento_id, 'Atendimento encerrado por ' || v_eu.nome);
-  update public.atendimentos set status = 'encerrado' where id = p_atendimento_id;
+  -- Tabulação: se a empresa tem motivos de encerramento, um deles é obrigatório
+  if p_motivo_id is not null then
+    select nome into v_motivo from public.motivos
+    where id = p_motivo_id and empresa_id = v_eu.empresa_id and tipo = 'encerramento' and ativo;
+    if not found then raise exception 'Motivo de encerramento inválido.' using errcode = '22023'; end if;
+  elsif exists (select 1 from public.motivos where empresa_id = v_eu.empresa_id and tipo = 'encerramento' and ativo) then
+    raise exception 'Escolha o motivo do encerramento (tabulação).' using errcode = '22023';
+  end if;
+  perform public.fn_registrar_sistema(p_atendimento_id,
+    'Atendimento encerrado por ' || v_eu.nome || coalesce(' · Motivo: ' || v_motivo, ''));
+  update public.atendimentos set status = 'encerrado', motivo_encerramento_id = p_motivo_id where id = p_atendimento_id;
 end $$;
 
 -- 5.5 Reabrir (volta para quem reabriu)
@@ -1058,6 +1145,21 @@ begin
   end if;
 end $$;
 
+-- 5.12 Pausa com motivo (p_motivo_id nulo = voltar a ficar disponível)
+create or replace function public.definir_pausa(p_motivo_id uuid default null)
+returns void language plpgsql security definer set search_path = '' as $$
+declare v_eu public.usuarios := public.fn_exigir_usuario(); v_motivo text;
+begin
+  if p_motivo_id is null then
+    update public.usuarios set status_online = true, pausa_motivo = null, pausa_desde = null where id = v_eu.id;
+    return;
+  end if;
+  select nome into v_motivo from public.motivos
+  where id = p_motivo_id and empresa_id = v_eu.empresa_id and tipo = 'pausa' and ativo;
+  if not found then raise exception 'Motivo de pausa inválido.' using errcode = '22023'; end if;
+  update public.usuarios set status_online = false, pausa_motivo = v_motivo, pausa_desde = now() where id = v_eu.id;
+end $$;
+
 -- 5.11 Janela de 24 h de um número neste canal (para o "Iniciar conversa").
 --      Devolve só o horário da última mensagem do cliente, dentro da própria empresa.
 create or replace function public.janela_contato(p_ddi text, p_numero text, p_canal_id uuid)
@@ -1080,7 +1182,7 @@ revoke all on all sequences in schema public from anon, authenticated;
 revoke all on all functions in schema public from public, anon, authenticated;
 
 grant select                        on public.empresas to authenticated;
-grant update (nome, saudacao_automatica) on public.empresas to authenticated;
+grant update (nome, saudacao_automatica, fila_mensagem, fila_intervalo_min) on public.empresas to authenticated;
 
 grant select, delete                on public.usuarios to authenticated;
 grant update (nome, avatar_url, status_online, funcao, ativo) on public.usuarios to authenticated;
@@ -1117,6 +1219,9 @@ grant insert (atalho, conteudo), update (atalho, conteudo) on public.respostas_r
 
 grant select, delete                on public.anotacoes to authenticated;
 
+grant select, delete                on public.motivos to authenticated;
+grant insert (tipo, nome, ordem, ativo), update (nome, ordem, ativo) on public.motivos to authenticated;
+
 grant select, delete                on public.etiquetas to authenticated;
 grant insert (nome, cor_identificacao), update (nome, cor_identificacao) on public.etiquetas to authenticated;
 grant select, delete                on public.contato_etiquetas to authenticated;
@@ -1139,7 +1244,8 @@ grant execute on function
   public.enviar_modelo(uuid, uuid, text[]),
   public.assumir_atendimento(uuid),
   public.transferir_atendimento(uuid, uuid, uuid),
-  public.encerrar_atendimento(uuid),
+  public.encerrar_atendimento(uuid, uuid),
+  public.definir_pausa(uuid),
   public.reabrir_atendimento(uuid),
   public.marcar_como_lido(uuid),
   public.criar_convite(text, public.funcao_usuario),
@@ -1173,6 +1279,7 @@ alter table public.modelos_mensagem      enable row level security;
 alter table public.respostas_rapidas     enable row level security;
 alter table public.anotacoes             enable row level security;
 alter table public.etiquetas             enable row level security;
+alter table public.motivos               enable row level security;
 alter table public.contato_etiquetas     enable row level security;
 
 -- Remove políticas antigas (permite reexecutar o script)
@@ -1184,7 +1291,7 @@ begin
              and tablename in ('empresas','usuarios','departamentos','usuario_departamentos','canais',
                                'canais_segredos','contatos','atendimentos','mensagens','convites',
                                'atendimentos_sinais','modelos_mensagem','respostas_rapidas','anotacoes',
-                               'etiquetas','contato_etiquetas')
+                               'etiquetas','contato_etiquetas','motivos')
   loop
     execute format('drop policy if exists %I on public.%I', p.policyname, p.tablename);
   end loop;
@@ -1304,6 +1411,17 @@ create policy anotacoes_insert on public.anotacoes for insert to authenticated
 create policy anotacoes_delete on public.anotacoes for delete to authenticated
   using (empresa_id = (select public.fn_empresa_atual())
          and (usuario_id = (select public.fn_usuario_atual_id()) or (select public.fn_is_gestor())));
+
+-- MOTIVOS (tabulação e pausa): a equipe usa; admin/supervisor mantêm
+create policy motivos_select on public.motivos for select to authenticated
+  using (empresa_id = (select public.fn_empresa_atual()));
+create policy motivos_insert on public.motivos for insert to authenticated
+  with check (empresa_id = (select public.fn_empresa_atual()) and (select public.fn_is_gestor()));
+create policy motivos_update on public.motivos for update to authenticated
+  using (empresa_id = (select public.fn_empresa_atual()) and (select public.fn_is_gestor()))
+  with check (empresa_id = (select public.fn_empresa_atual()));
+create policy motivos_delete on public.motivos for delete to authenticated
+  using (empresa_id = (select public.fn_empresa_atual()) and (select public.fn_is_gestor()));
 
 -- ETIQUETAS: a equipe vê e marca contatos; admin/supervisor criam e editam
 create policy etiquetas_select on public.etiquetas for select to authenticated

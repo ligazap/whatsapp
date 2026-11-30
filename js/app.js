@@ -38,6 +38,7 @@ const estado = {
   canais: [],
   usuarios: [],
   modelos: [],
+  motivos: [],
   etiquetas: [],
   contatoEtiquetas: new Map(), // contato_id → Set(etiqueta_id)
   aba: 'meus',
@@ -156,7 +157,11 @@ function atualizarStatusUI(online) {
   const dot = $('rail-status-dot');
   dot.classList.toggle('online', online);
   dot.classList.toggle('offline', !online);
-  $('perfil-status').textContent = online ? '● Disponível' : '⏸ Em pausa';
+  $('perfil-status').textContent = online ? '● Disponível'
+    : `⏸ ${estado.perfil.pausa_motivo ?? 'Em pausa'}${estado.perfil.pausa_desde ? ' · ' : ''}`;
+  if (!online && estado.perfil.pausa_desde) {
+    $('perfil-status').insertAdjacentHTML('beforeend', `<span data-desde="${escaparHtml(estado.perfil.pausa_desde)}"></span>`);
+  }
   $('btn-pausa').title = online ? 'Pausar (ficar indisponível)' : 'Voltar a ficar disponível';
   $('btn-pausa').innerHTML = icone(online ? 'pausa' : 'play');
 }
@@ -650,13 +655,36 @@ const acaoAssumir = () => comTrava(async () => {
   $('input-mensagem').focus();
 });
 
+/** Finalizar: com motivos cadastrados, abre a Tabulação; senão, só confirma. */
 const acaoEncerrar = () => comTrava(async () => {
   const a = atual();
-  if (!a || !confirm(`Encerrar o atendimento ${a.codigo_ticket} de ${a.contato?.nome}?`)) return;
-  await rpc('encerrar_atendimento', { p_atendimento_id: a.id });
+  if (!a) return;
+  await carregarMotivos();
+  const motivos = estado.motivos.filter((m) => m.tipo === 'encerramento' && m.ativo);
+  if (motivos.length) {
+    $('tabulacao-ticket').textContent = `${a.codigo_ticket} · ${a.contato?.nome ?? ''}: escolha o motivo para finalizar.`;
+    $('lista-tabulacao').innerHTML = motivos
+      .map((m) => `<button type="button" data-tabular="${m.id}">${escaparHtml(m.nome)}</button>`).join('');
+    abrirModal($('modal-tabulacao'));
+    return;
+  }
+  if (!confirm(`Encerrar o atendimento ${a.codigo_ticket} de ${a.contato?.nome}?`)) return;
+  await finalizar(a, null);
+});
+
+async function finalizar(a, motivoId) {
+  await rpc('encerrar_atendimento', { p_atendimento_id: a.id, p_motivo_id: motivoId });
   toast(`Atendimento ${a.codigo_ticket} encerrado.`, 'sucesso');
   await recarregarAtendimento(a.id);
-});
+}
+
+async function tabular(ev) {
+  const b = ev.target.closest('[data-tabular]');
+  const a = atual();
+  if (!b || !a) return;
+  fecharModal($('modal-tabulacao'));
+  try { await finalizar(a, b.dataset.tabular); } catch (e) { toast(e.message, 'erro'); }
+}
 
 const acaoReabrir = () => comTrava(async () => {
   const a = atual();
@@ -921,19 +949,107 @@ async function abrirConfig(aba = 'respostas') {
   trocarAbaConfig(admin ? aba : 'respostas');
   carregarRespostas();
   renderizarEtiquetasConfig();
+  carregarMotivos().then(renderizarMotivosConfig);
   if (admin) {
-    const { data } = await supabase.from('empresas').select('saudacao_automatica').eq('id', estado.perfil.empresa_id).maybeSingle();
+    const { data } = await supabase.from('empresas')
+      .select('saudacao_automatica, fila_mensagem, fila_intervalo_min').eq('id', estado.perfil.empresa_id).maybeSingle();
     $('saudacao-texto').value = data?.saudacao_automatica ?? '';
+    $('fila-texto').value = data?.fila_mensagem ?? '';
+    $('fila-intervalo').value = data?.fila_intervalo_min ?? 10;
   }
   abrirModal($('modal-convite'));
 }
 
 async function salvarSaudacao() {
   const texto = $('saudacao-texto').value.trim();
+  const fila = $('fila-texto').value.trim();
+  const intervalo = Math.min(240, Math.max(1, Number($('fila-intervalo').value) || 10));
+  if (fila && !fila.includes('{{posicao}}')) return toast('A mensagem da fila precisa ter {{posicao}}.', 'aviso');
   const { error } = await supabase.from('empresas')
-    .update({ saudacao_automatica: texto || null }).eq('id', estado.perfil.empresa_id);
+    .update({ saudacao_automatica: texto || null, fila_mensagem: fila || null, fila_intervalo_min: intervalo })
+    .eq('id', estado.perfil.empresa_id);
   if (error) return toast(error.message, 'erro');
-  toast(texto ? 'Saudação automática salva.' : 'Saudação automática desligada.', 'sucesso');
+  toast('Mensagens automáticas salvas.', 'sucesso');
+}
+
+// ---------------------------------------------------------------------------
+// Motivos (tabulação e pausa)
+// ---------------------------------------------------------------------------
+async function carregarMotivos() {
+  const { data, error } = await supabase.from('motivos').select('id, tipo, nome, ordem, ativo').order('ordem').order('nome');
+  estado.motivos = error ? [] : data;
+}
+
+function renderizarMotivosConfig() {
+  const gestor = ehGestor();
+  for (const tipo of ['encerramento', 'pausa']) {
+    const lista = estado.motivos.filter((m) => m.tipo === tipo);
+    $(`lista-motivos-${tipo}`).innerHTML = lista.length
+      ? lista.map((m) => `<div class="motivo-config"><span>${escaparHtml(m.nome)}</span>
+          ${gestor ? `<button type="button" class="text-xs text-red-500" data-apagar-motivo="${m.id}">apagar</button>` : ''}</div>`).join('')
+      : '<p class="text-xs text-suave px-2">Nenhum motivo.</p>';
+  }
+  $('form-motivo').classList.toggle('hidden', !gestor);
+}
+
+async function criarMotivo(ev) {
+  ev.preventDefault();
+  const tipo = $('motivo-tipo').value;
+  const ordem = estado.motivos.filter((m) => m.tipo === tipo).length + 1;
+  const { error } = await supabase.from('motivos').insert({ tipo, nome: $('motivo-nome').value.trim(), ordem });
+  if (error) return toast(error.code === '23505' ? 'Esse motivo já existe.' : error.message, 'erro');
+  $('motivo-nome').value = '';
+  await carregarMotivos();
+  renderizarMotivosConfig();
+}
+
+async function apagarMotivo(ev) {
+  const b = ev.target.closest('[data-apagar-motivo]');
+  if (!b) return;
+  const m = estado.motivos.find((x) => x.id === b.dataset.apagarMotivo);
+  if (!confirm(`Apagar o motivo "${m.nome}"?`)) return;
+  const { error } = await supabase.from('motivos').delete().eq('id', m.id);
+  if (error) return toast(error.message, 'erro');
+  await carregarMotivos();
+  renderizarMotivosConfig();
+}
+
+// ---------------------------------------------------------------------------
+// Pausa com motivo
+// ---------------------------------------------------------------------------
+async function abrirMenuPausa(ev) {
+  ev?.stopPropagation();
+  if (!estado.perfil.status_online) return voltarDaPausa();
+  await carregarMotivos();
+  const motivos = estado.motivos.filter((m) => m.tipo === 'pausa' && m.ativo);
+  if (!motivos.length) return alternarDisponibilidade(); // sem motivos cadastrados: pausa simples
+  const menu = $('menu-pausa');
+  menu.innerHTML = '<p class="secao-titulo px-2 py-1">Pausar por qual motivo?</p>'
+    + motivos.map((m) => `<button type="button" class="menu-item" data-pausa="${m.id}">${icone('pausa', 'w-4 h-4')}${escaparHtml(m.nome)}</button>`).join('');
+  const r = $('btn-pausa').getBoundingClientRect();
+  menu.classList.remove('hidden');
+  menu.style.left = `${Math.max(8, r.right - menu.offsetWidth)}px`;
+  menu.style.top = `${r.bottom + 4}px`;
+}
+
+async function entrarEmPausa(ev) {
+  const b = ev.target.closest('[data-pausa]');
+  if (!b) return;
+  $('menu-pausa').classList.add('hidden');
+  const { error } = await supabase.rpc('definir_pausa', { p_motivo_id: b.dataset.pausa });
+  if (error) return toast(error.message, 'erro');
+  const m = estado.motivos.find((x) => x.id === b.dataset.pausa);
+  Object.assign(estado.perfil, { pausa_motivo: m?.nome, pausa_desde: new Date().toISOString() });
+  atualizarStatusUI(false);
+  toast(`Em pausa: ${m?.nome ?? ''}.`, 'info', 2000);
+}
+
+async function voltarDaPausa() {
+  const { error } = await supabase.rpc('definir_pausa', { p_motivo_id: null });
+  if (error) return toast(error.message, 'erro');
+  Object.assign(estado.perfil, { pausa_motivo: null, pausa_desde: null });
+  atualizarStatusUI(true);
+  toast('Você está disponível.', 'info', 2000);
 }
 
 // ---------------------------------------------------------------------------
@@ -1176,7 +1292,7 @@ async function carregarLinhaDoTempo(ev) {
   const lista = $('historico-lista');
   lista.innerHTML = '<div class="spinner mx-auto"></div>';
   let consulta = supabase.from('atendimentos')
-    .select('id, codigo_ticket, status, criado_em, encerrado_em, primeiro_atendimento_em, ultima_mensagem, canal:canais ( nome ), responsavel:usuarios ( nome ), departamento:departamentos ( nome )')
+    .select('id, codigo_ticket, status, criado_em, encerrado_em, primeiro_atendimento_em, ultima_mensagem, canal:canais ( nome ), responsavel:usuarios ( nome ), departamento:departamentos ( nome ), motivo:motivos ( nome )')
     .eq('contato_id', a.contato_id)
     .order('criado_em', { ascending: false })
     .limit(Number($('historico-limite').value) || 10);
@@ -1207,6 +1323,7 @@ async function carregarLinhaDoTempo(ev) {
             <span>🚩 Status: ${situacao[h.status] ?? h.status}</span>
             <span>👥 Equipe: ${escaparHtml(h.departamento?.nome ?? 'Fila geral')}</span>
             ${tme ? `<span title="Tempo de espera até ser atendido">⏱ TME: ${tme}</span>` : ''}
+            ${h.motivo ? `<span>🏁 Tabulação: ${escaparHtml(h.motivo.nome)}</span>` : ''}
             <span class="ml-auto">${formatarDataHora(h.criado_em)}</span>
           </span>
         </span>
@@ -1327,7 +1444,10 @@ function tratarEventoUsuario(payload) {
   const u = payload.new;
   const i = estado.usuarios.findIndex((x) => x.id === u.id);
   if (i >= 0) estado.usuarios[i] = { ...estado.usuarios[i], ...u };
-  if (u.id === estado.perfil.id) atualizarStatusUI(u.status_online);
+  if (u.id === estado.perfil.id) {
+    if ('pausa_motivo' in u) Object.assign(estado.perfil, { pausa_motivo: u.pausa_motivo, pausa_desde: u.pausa_desde });
+    atualizarStatusUI(u.status_online);
+  }
 }
 
 function tratarStatusRealtime(status) {
@@ -1409,7 +1529,12 @@ function vincularEventos() {
   $('btn-modelo').addEventListener('click', abrirModalModelo);
   $('btn-historico').addEventListener('click', abrirHistorico);
   $('historico-lista').addEventListener('click', abrirDoHistorico);
-  $('btn-pausa').addEventListener('click', alternarDisponibilidade);
+  $('btn-pausa').addEventListener('click', abrirMenuPausa);
+  $('menu-pausa').addEventListener('click', entrarEmPausa);
+  $('lista-tabulacao').addEventListener('click', tabular);
+  $('form-motivo').addEventListener('submit', criarMotivo);
+  $('lista-motivos-encerramento').addEventListener('click', apagarMotivo);
+  $('lista-motivos-pausa').addEventListener('click', apagarMotivo);
   $('btn-status').addEventListener('click', alternarMenuPerfil);
   $('perfil-abrir-menu').addEventListener('click', alternarMenuPerfil);
   $('opcao-som').addEventListener('click', alternarSom);
@@ -1430,6 +1555,7 @@ function vincularEventos() {
   document.addEventListener('click', (ev) => {
     if (!ev.target.closest('#menu-contexto, [data-menu]')) $('menu-contexto').classList.add('hidden');
     if (!ev.target.closest('#menu-perfil, #btn-status, #perfil-abrir-menu')) $('menu-perfil').classList.add('hidden');
+    if (!ev.target.closest('#menu-pausa, #btn-pausa')) $('menu-pausa').classList.add('hidden');
   });
   $('btn-filtros').addEventListener('click', () => $('painel-filtros').classList.toggle('hidden'));
   $('btn-tema').addEventListener('click', alternarTema);

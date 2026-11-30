@@ -545,3 +545,10 @@ details[open] > summary::before { content: '▾ '; }
 .cartao-modelo.ativo { border-color: rgb(var(--cor-destaque)); box-shadow: 0 0 0 2px rgb(var(--cor-destaque)); }
 .cartao-modelo-topo { background: rgb(var(--cor-destaque-forte)); color: #fff; font-size: .75rem; font-weight: 700; padding: .4rem .6rem; display: flex; gap: .35rem; align-items: center; }
 .cartao-modelo-corpo { font-size: .72rem; padding: .5rem .6rem; color: rgb(var(--cor-texto)); white-space: pre-wrap; max-height: 120px; overflow: hidden; background: rgb(var(--cor-chat)); }
+
+/* Tabulação */
+.lista-motivos { display: flex; flex-direction: column; }
+.lista-motivos button { text-align: left; padding: .6rem .4rem; border-bottom: 1px solid rgb(var(--cor-borda)); color: rgb(var(--cor-avatar)); font-size: .92rem; }
+.lista-motivos button:hover { background: rgb(var(--cor-elevado)); }
+.motivo-config { display: flex; justify-content: space-between; align-items: center; padding: .3rem .5rem; border-radius: 8px; font-size: .85rem; }
+.motivo-config:hover { background: rgb(var(--cor-elevado)); }

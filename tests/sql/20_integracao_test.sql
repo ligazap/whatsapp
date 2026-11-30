@@ -62,6 +62,8 @@ select set_config('request.jwt.claim.sub', teste.uid('sergio@loja-a.com'), false
 set role authenticated;
 select teste.falha('não-admin não pede sincronização', 'select public.sincronizar_modelos()', 'Apenas administradores');
 reset role;
+select teste.ok('fila de espera processada a cada minuto',
+  exists (select 1 from cron.job where jobname = 'ligazap-fila-espera' and schedule = '* * * * *'));
 select teste.ok('sincronização de modelos agendada de hora em hora',
   exists (select 1 from cron.job where jobname = 'ligazap-sincronizar-modelos'));
 

@@ -332,6 +332,23 @@
     </div>
   </div>
 
+  <!-- ================= Tabulação (motivo do encerramento) ================= -->
+  <div id="modal-tabulacao" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="titulo-modal-tabulacao">
+    <div class="modal-caixa max-w-md">
+      <header class="modal-cabecalho">
+        <div>
+          <h3 id="titulo-modal-tabulacao" class="text-base font-semibold">Tabulação</h3>
+          <p id="tabulacao-ticket" class="text-xs text-suave mt-0.5">Escolha o motivo para finalizar o atendimento.</p>
+        </div>
+        <button type="button" class="btn-icone -mr-2 -mt-1" data-fechar-modal title="Fechar"><span data-icone="fechar"></span></button>
+      </header>
+      <div id="lista-tabulacao" class="modal-corpo lista-motivos"></div>
+    </div>
+  </div>
+
+  <!-- ================= Menu de pausa ================= -->
+  <div id="menu-pausa" class="menu-contexto hidden" role="menu"></div>
+
   <!-- ================= Menu de contexto do cartão ================= -->
   <div id="menu-contexto" class="menu-contexto hidden" role="menu">
     <button type="button" class="menu-item" data-acao="modelo"><span data-icone="modelo" data-icone-classe="w-4 h-4"></span>Enviar modelo de mensagem</button>
@@ -443,7 +460,8 @@
         <button type="button" class="aba ativa" data-config="respostas">Respostas rápidas</button>
         <button type="button" class="aba" data-config="etiquetas">Etiquetas</button>
         <button type="button" class="aba" data-config="equipe" data-so-admin>Equipe</button>
-        <button type="button" class="aba" data-config="saudacao" data-so-admin>Saudação</button>
+        <button type="button" class="aba" data-config="motivos">Motivos</button>
+        <button type="button" class="aba" data-config="saudacao" data-so-admin>Automáticas</button>
       </div>
 
       <div data-painel-config="respostas" class="modal-corpo space-y-3">
@@ -475,12 +493,39 @@
         <p class="dica">Clique em uma etiqueta para apagá-la. A equipe marca os contatos em "Editar contato".</p>
       </div>
 
+      <div data-painel-config="motivos" class="modal-corpo space-y-4 hidden">
+        <div>
+          <p class="secao-titulo mb-1">Motivos de encerramento (tabulação)</p>
+          <div id="lista-motivos-encerramento" class="space-y-1"></div>
+        </div>
+        <div>
+          <p class="secao-titulo mb-1">Motivos de pausa</p>
+          <div id="lista-motivos-pausa" class="space-y-1"></div>
+        </div>
+        <form id="form-motivo" class="flex gap-2 items-center border-t border-borda pt-3">
+          <select id="motivo-tipo" class="campo campo-sm w-40"><option value="encerramento">Encerramento</option><option value="pausa">Pausa</option></select>
+          <input id="motivo-nome" class="campo campo-sm flex-1" maxlength="80" placeholder="Novo motivo" required />
+          <button class="btn btn-primario btn-sm">Adicionar</button>
+        </form>
+        <p class="dica">Com pelo menos um motivo de encerramento, finalizar passa a exigir a tabulação.</p>
+      </div>
+
       <div data-painel-config="saudacao" class="modal-corpo space-y-3 hidden">
         <label class="rotulo" for="saudacao-texto">Mensagem enviada automaticamente quando alguém assume uma conversa da fila</label>
         <textarea id="saudacao-texto" rows="3" maxlength="1000" class="campo resize-none"
           placeholder="Ex.: Olá {{cliente}}, meu nome é {{atendente}}. Como posso ajudar?"></textarea>
         <p class="dica">Deixe vazio para desligar. Só é enviada se o cliente escreveu nas últimas 24 h (regra da Meta). Aparece no chat como "Automático".</p>
-        <div class="flex justify-end"><button type="button" id="btn-salvar-saudacao" class="btn btn-primario btn-sm">Salvar saudação</button></div>
+        <hr class="border-borda" />
+        <label class="rotulo" for="fila-texto">Posição na fila de espera (enviada ao cliente e atualizada quando a posição melhora)</label>
+        <textarea id="fila-texto" rows="2" maxlength="500" class="campo resize-none"
+          placeholder="Ex.: Olá! Você é o número {{posicao}} na fila de espera."></textarea>
+        <div class="flex items-center gap-2 text-sm">
+          <label for="fila-intervalo">Atualizar no máximo a cada</label>
+          <input id="fila-intervalo" type="number" min="1" max="240" class="campo campo-sm w-20" value="10" />
+          <span>minutos</span>
+        </div>
+        <p class="dica">Deixe vazio para desligar. A posição é contada dentro da fila da equipe.</p>
+        <div class="flex justify-end"><button type="button" id="btn-salvar-saudacao" class="btn btn-primario btn-sm">Salvar mensagens automáticas</button></div>
       </div>
 
       <form id="form-convite" data-painel-config="equipe" class="modal-corpo space-y-4 hidden">

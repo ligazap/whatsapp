@@ -448,6 +448,68 @@ select teste.ok('outra empresa não descobre a janela de contato de A',
 reset role;
 
 -- -----------------------------------------------------------------------------
+-- Fila de espera com posição, tabulação e pausas
+-- -----------------------------------------------------------------------------
+update public.empresas set fila_mensagem = 'Olá! Você é o número {{posicao}} na fila de espera.', fila_intervalo_min = 10 where id = :'emp_a';
+select id as dep_fin from public.departamentos where nome = 'Financeiro' and empresa_id = :'emp_a' \gset
+set role service_role;
+insert into public.contatos (empresa_id, nome, ddi, numero_telefone) values
+  (:'emp_a', 'Fila Um', '55', '85980000701'), (:'emp_a', 'Fila Dois', '55', '85980000702');
+insert into public.atendimentos (empresa_id, contato_id, canal_id, departamento_id, status)
+select :'emp_a', id, :'canal_a', :'dep_fin', 'pendente' from public.contatos where numero_telefone = '85980000701' returning id as f1 \gset
+insert into public.atendimentos (empresa_id, contato_id, canal_id, departamento_id, status)
+select :'emp_a', id, :'canal_a', :'dep_fin', 'pendente' from public.contatos where numero_telefone = '85980000702' returning id as f2 \gset
+insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, conteudo, status_leitura, wa_message_id)
+values (:'f1', 'cliente', 'Fila Um', 'Oi', 'entregue', 'wamid.F1');
+insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, conteudo, status_leitura, wa_message_id)
+values (:'f2', 'cliente', 'Fila Dois', 'Oi', 'entregue', 'wamid.F2');
+reset role;
+select teste.ok('cliente que entra na fila recebe a posição na hora',
+  exists (select 1 from public.mensagens where atendimento_id = :'f1' and remetente_nome = 'Automático' and conteudo = 'Olá! Você é o número 1 na fila de espera.')
+  and exists (select 1 from public.mensagens where atendimento_id = :'f2' and conteudo = 'Olá! Você é o número 2 na fila de espera.'));
+select teste.ok('aviso automático não zera o contador de não lidas', (select nao_lidas = 1 from public.atendimentos where id = :'f2'));
+select public.processar_fila_espera(); -- avisa também os tickets do seed que estão na fila
+select teste.ok('sem mudança de posição, nada é reenviado', public.processar_fila_espera(:'f2') = 0);
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select public.assumir_atendimento(:'f1');
+reset role;
+select teste.ok('posição melhorou mas o intervalo mínimo ainda não passou', public.processar_fila_espera(:'f2') = 0);
+update public.atendimentos set posicao_avisada_em = now() - interval '11 minutes' where id = :'f2';
+select public.processar_fila_espera(:'f2') as enviados_f2 \gset
+select teste.ok('após o intervalo, a posição atualizada é enviada',
+  :enviados_f2 = 1
+  and exists (select 1 from public.mensagens where atendimento_id = :'f2' and conteudo = 'Olá! Você é o número 1 na fila de espera.'));
+
+-- Tabulação
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select teste.passa('admin cadastra motivos', $$insert into public.motivos (tipo, nome, ordem) values ('encerramento', 'Reagendamento', 1), ('encerramento', 'Saber Valores', 2), ('pausa', 'Almoço', 1)$$);
+select id as mot_reag from public.motivos where nome = 'Reagendamento' \gset
+select id as mot_almoco from public.motivos where nome = 'Almoço' \gset
+select teste.falha('com motivos cadastrados, encerrar exige tabulação',
+  format('select public.encerrar_atendimento(%L)', :'f1'), 'Escolha o motivo');
+select teste.falha('motivo de pausa não serve para encerrar',
+  format('select public.encerrar_atendimento(%L, %L)', :'f1', :'mot_almoco'), 'inválido');
+select teste.passa('encerrar com motivo', format('select public.encerrar_atendimento(%L, %L)', :'f1', :'mot_reag'));
+select teste.ok('motivo gravado no atendimento e no histórico',
+  (select motivo_encerramento_id = :'mot_reag' from public.atendimentos where id = :'f1')
+  and exists (select 1 from public.mensagens where atendimento_id = :'f1' and conteudo like '%Motivo: Reagendamento'));
+-- Pausas
+select teste.passa('entrar em pausa com motivo', format('select public.definir_pausa(%L)', :'mot_almoco'));
+select teste.ok('pausa registrada', (select not status_online and pausa_motivo = 'Almoço' and pausa_desde is not null from public.usuarios where email = 'ana@loja-a.com'));
+select teste.passa('voltar da pausa', 'select public.definir_pausa(null)');
+select teste.ok('disponível de novo', (select status_online and pausa_motivo is null from public.usuarios where email = 'ana@loja-a.com'));
+select teste.falha('motivo de encerramento não serve para pausa', format('select public.definir_pausa(%L)', :'mot_reag'), 'inválido');
+reset role;
+select set_config('request.jwt.claim.sub', teste.uid('bruno@loja-b.com'), false);
+set role authenticated;
+select teste.ok('outra empresa não vê os motivos de A', (select count(*) = 0 from public.motivos));
+select teste.falha('outra empresa não usa motivo de A', format('select public.definir_pausa(%L)', :'mot_almoco'), 'inválido');
+reset role;
+delete from public.motivos where empresa_id = :'emp_a';
+
+-- -----------------------------------------------------------------------------
 -- Relatório
 -- -----------------------------------------------------------------------------
 \o
