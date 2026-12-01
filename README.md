@@ -29,6 +29,7 @@ ligazap/
 │   ├── contatos.js          # Módulo Contatos (ficha, grupos, vínculos, LGPD)
 │   ├── relatorios.js        # Relatórios (TME, TMA, NPS, CSV)
 │   ├── config-cadastros.js  # Configurações: usuários, equipes, canais, privacidade
+│   ├── config/              # Seções carregadas sob demanda: empresa, feriados, histórico, aviso de não salvo e busca
 │   ├── pausas.js            # Pausas, escala por atendente e alertas
 │   ├── anotacoes.js         # Anotações do paciente (tipos, fixar, lembrete)
 │   ├── agendamentos.js      # Mensagens agendadas
@@ -245,4 +246,5 @@ Os dois rodam automaticamente no GitHub Actions a cada push.
 - **Etapa B – Front-end** ✅ sinais de mudança (fila sempre atualizada), presença por batimento, CSP, deploy só do front via GitHub Actions
 - **Etapa C – Webhook** ✅ integração via pg_net/pg_cron/Vault, varredura de mensagens presas, corrida do status "sent", testes automatizados · ⏳ deploy na Vercel e conexão com a Meta
 - **Etapa D – Comercial** ✅ templates, mídias, contatos, relatórios, configurações completas, LGPD, funções do WhatsApp, agendamentos, pausas com escala
-- **Próximas:** configurações otimizadas e auditoria · agendamentos 2.0 · automações (menu de boas-vindas, encerramento por inatividade, distribuição, feriados) · atendimento inteligente (IA) · planos, licenças e painel do fornecedor
+- **Etapa 1 – Configurações otimizadas** ✅ seção Empresa (nome e fuso), feriados com sugestões de Natal/RN, histórico de alterações, aviso de alterações não salvas, busca e carregamento por seção
+- **Próximas:** agendamentos 2.0 · automações (menu de boas-vindas, encerramento por inatividade, distribuição) · atendimento inteligente (IA) · planos, licenças e painel do fornecedor

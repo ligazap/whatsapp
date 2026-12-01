@@ -21,6 +21,7 @@ import {
 import { inicializarAnotacoes, carregarAnotacoes } from './anotacoes.js';
 import { inicializarAgendamentos, abrirAgendar, abrirAgendadas } from './agendamentos.js';
 import { inicializarCadastros, carregarCadastros, carregarConvites } from './config-cadastros.js';
+import { inicializarAlteracoes, inicializarBusca, podeSair, limpar as limparAlteracoes } from './config/alteracoes.js';
 import { inicializarRelatorios, mostrarRelatorios } from './relatorios.js';
 import { inicializarContatos, mostrarContatos, abrirFicha } from './contatos.js';
 import { inicializarMidias, htmlMidia, textoVisivel, hidratarMidias, abrirGaleria, limpar as limparAnexos } from './midias.js';
@@ -1130,39 +1131,83 @@ function iniciarPresenca() {
 // ---------------------------------------------------------------------------
 // Configurações (admin: tudo; supervisor: respostas rápidas)
 // ---------------------------------------------------------------------------
+// Cada seção carrega só quando é aberta (uma vez por abertura da janela). As seções novas
+// ficam em js/config/ e são baixadas sob demanda.
+let secoesCarregadas = new Set();
+let cadastrosPromessa = null;
+const carregarCadastrosUmaVez = () => (cadastrosPromessa ??= carregarCadastros());
+const ctxConfig = {
+  perfil: () => estado.perfil,
+  aoMudarEmpresa: ({ nome }) => { if (estado.perfil.empresa) estado.perfil.empresa.nome = nome; renderizarPerfil(); },
+};
+const CARREGAR_CONFIG = {
+  respostas: () => carregarRespostas(),
+  etiquetas: () => renderizarEtiquetasConfig(),
+  motivos: () => carregarMotivos().then(renderizarMotivosConfig),
+  variaveis: () => carregarCampos().then(renderizarCamposConfig),
+  equipe: carregarCadastrosUmaVez,
+  equipes: carregarCadastrosUmaVez,
+  canais: carregarCadastrosUmaVez,
+  privacidade: carregarCadastrosUmaVez,
+  pausas: () => carregarPausasConfig(),
+  horarios: () => carregarHorariosConfig(),
+  saudacao: () => carregarSaudacaoConfig(),
+  empresa: () => import('./config/empresa.js').then((m) => m.carregar(ctxConfig)),
+  feriados: () => import('./config/feriados.js').then((m) => m.carregar(ctxConfig)),
+  historico: () => import('./config/historico.js').then((m) => m.carregar(ctxConfig)),
+};
+
+async function carregarSecaoConfig(aba) {
+  if (secoesCarregadas.has(aba)) return;
+  secoesCarregadas.add(aba);
+  try {
+    await CARREGAR_CONFIG[aba]?.();
+    limparAlteracoes(aba); // valores recém-carregados não contam como alteração
+  } catch (e) {
+    secoesCarregadas.delete(aba);
+    console.error(e);
+    toast('Não foi possível carregar esta seção. Tente de novo.', 'erro');
+  }
+}
+
+const secaoConfigAtual = () => document.querySelector('.config-nav [data-config].ativa')?.dataset.config;
+
 function trocarAbaConfig(aba) {
+  const atual = secaoConfigAtual();
+  if (atual && atual !== aba && !podeSair(atual)) return;
   document.querySelectorAll('[data-config]').forEach((b) => b.classList.toggle('ativa', b.dataset.config === aba));
   document.querySelectorAll('[data-painel-config]').forEach((p) => p.classList.toggle('hidden', p.dataset.painelConfig !== aba));
   document.querySelector('.config-conteudo')?.scrollTo({ top: 0 });
+  carregarSecaoConfig(aba);
 }
 
-async function abrirConfig(aba = 'respostas') {
+let limparBuscaConfig = () => {};
+async function abrirConfig(aba) {
   const admin = estado.perfil.funcao === 'admin';
   document.querySelectorAll('[data-so-admin]').forEach((b) => b.classList.toggle('hidden', !admin));
   $('form-convite').reset();
   $('convite-resultado').classList.add('hidden');
   $('erro-convite').classList.add('hidden');
-  trocarAbaConfig(admin ? aba : 'respostas');
-  carregarRespostas();
-  renderizarEtiquetasConfig();
-  carregarMotivos().then(renderizarMotivosConfig);
-  carregarCampos().then(renderizarCamposConfig);
-  if (admin) carregarHorariosConfig();
-  carregarCadastros();
-  carregarPausasConfig();
-  if (admin) {
-    const { data } = await supabase.from('empresas')
-      .select('saudacao_automatica, fila_mensagem, fila_intervalo_min, nps_ativo, nps_pergunta, nps_agradecimento, assinar_mensagens, confirmar_leitura').eq('id', estado.perfil.empresa_id).maybeSingle();
-    $('saudacao-texto').value = data?.saudacao_automatica ?? '';
-    $('fila-texto').value = data?.fila_mensagem ?? '';
-    $('fila-intervalo').value = data?.fila_intervalo_min ?? 10;
-    $('nps-ativo').checked = Boolean(data?.nps_ativo);
-    $('assinar-mensagens').checked = Boolean(data?.assinar_mensagens);
-    $('confirmar-leitura').checked = data?.confirmar_leitura !== false;
-    $('nps-pergunta').value = data?.nps_pergunta ?? '';
-    $('nps-agradecimento').value = data?.nps_agradecimento ?? '';
-  }
+  secoesCarregadas = new Set();
+  cadastrosPromessa = null;
+  limparAlteracoes();
+  limparBuscaConfig();
+  document.querySelectorAll('.config-nav [data-config]').forEach((b) => b.classList.remove('ativa'));
+  trocarAbaConfig(admin ? (aba ?? 'empresa') : 'respostas');
   abrirModal($('modal-convite'));
+}
+
+async function carregarSaudacaoConfig() {
+  const { data } = await supabase.from('empresas')
+    .select('saudacao_automatica, fila_mensagem, fila_intervalo_min, nps_ativo, nps_pergunta, nps_agradecimento, assinar_mensagens, confirmar_leitura').eq('id', estado.perfil.empresa_id).maybeSingle();
+  $('saudacao-texto').value = data?.saudacao_automatica ?? '';
+  $('fila-texto').value = data?.fila_mensagem ?? '';
+  $('fila-intervalo').value = data?.fila_intervalo_min ?? 10;
+  $('nps-ativo').checked = Boolean(data?.nps_ativo);
+  $('assinar-mensagens').checked = Boolean(data?.assinar_mensagens);
+  $('confirmar-leitura').checked = data?.confirmar_leitura !== false;
+  $('nps-pergunta').value = data?.nps_pergunta ?? '';
+  $('nps-agradecimento').value = data?.nps_agradecimento ?? '';
 }
 
 async function salvarSaudacao() {
@@ -1181,6 +1226,7 @@ async function salvarSaudacao() {
     })
     .eq('id', estado.perfil.empresa_id);
   if (error) return toast(error.message, 'erro');
+  limparAlteracoes('saudacao');
   toast('Mensagens automáticas salvas.', 'sucesso');
 }
 
@@ -1312,6 +1358,7 @@ async function salvarHorarios() {
     const rr = await supabase.from('departamentos').update({ horario_inicio: i, horario_fim: f }).eq('id', linha.dataset.horEquipe);
     if (rr.error) erros.push(rr.error.message);
   }
+  if (!erros.length) limparAlteracoes('horarios');
   toast(erros.length ? `Alguns horários não foram salvos: ${erros[0]}` : 'Horários salvos.', erros.length ? 'erro' : 'sucesso');
 }
 
@@ -1921,6 +1968,9 @@ function vincularEventos() {
   });
   $('form-convite').addEventListener('submit', enviarConvite);
   document.querySelectorAll('[data-config]').forEach((b) => b.addEventListener('click', () => trocarAbaConfig(b.dataset.config)));
+  inicializarAlteracoes();
+  limparBuscaConfig = inicializarBusca(trocarAbaConfig) ?? limparBuscaConfig;
+  $('modal-convite').antesDeFechar = () => podeSair();
   $('btn-salvar-saudacao').addEventListener('click', salvarSaudacao);
   $('btn-modelo').addEventListener('click', abrirModalModelo);
   $('btn-historico').addEventListener('click', abrirHistorico);
@@ -1934,7 +1984,12 @@ function vincularEventos() {
   $('form-campo').addEventListener('submit', criarCampo);
   $('lista-campos-config').addEventListener('click', apagarCampo);
   $('btn-salvar-horarios').addEventListener('click', salvarHorarios);
-  $('hor-dias').addEventListener('click', (ev) => ev.target.closest('[data-dia]')?.classList.toggle('ativo'));
+  $('hor-dias').addEventListener('click', (ev) => {
+    const dia = ev.target.closest('[data-dia]');
+    if (!dia) return;
+    dia.classList.toggle('ativo');
+    dia.dispatchEvent(new Event('input', { bubbles: true })); // conta como alteração não salva
+  });
   $('det-variaveis').addEventListener('click', cliqueVariaveis);
   $('lista-motivos-encerramento').addEventListener('click', apagarMotivo);
   $('btn-status').addEventListener('click', alternarMenuPerfil);

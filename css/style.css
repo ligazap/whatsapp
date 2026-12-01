@@ -16,6 +16,7 @@
   --cor-bolha-saida: 217 253 211;   /* #d9fdd3 */
   --cor-bolha-entrada: 255 255 255;
   --cor-perigo: 220 38 38;
+  --cor-aviso: 180 83 9;
   --cor-alerta: 234 88 12;          /* laranja do cronômetro */
   --cor-rail: 233 237 239;
   --cor-lista: 247 248 250;
@@ -37,6 +38,7 @@
   --cor-bolha-saida: 0 92 75;       /* #005c4b */
   --cor-bolha-entrada: 32 44 51;
   --cor-perigo: 239 68 68;
+  --cor-aviso: 245 158 11;
   --cor-alerta: 245 166 35;
   --cor-rail: 17 27 33;
   --cor-lista: 17 27 33;
@@ -833,11 +835,43 @@ body.modo-relatorios #painel-lista, body.modo-relatorios #painel-chat, body.modo
 .config-bloco-topo p { font-size: .78rem; color: rgb(var(--cor-suave)); margin-top: .2rem; line-height: 1.45; }
 .config-salvar { display: flex; justify-content: flex-end; position: sticky; bottom: -2rem; padding: .8rem 0 .2rem;
   background: linear-gradient(to top, rgb(var(--cor-painel)) 70%, transparent); }
+/* Etapa 1: busca no menu, aviso de alterações não salvas, feriados e histórico */
+.config-busca { display: flex; align-items: center; gap: .45rem; margin: 0 .1rem .4rem; padding: .45rem .65rem; border-radius: 10px;
+  background: rgb(var(--cor-elevado)); color: rgb(var(--cor-suave)); }
+.config-busca input { flex: 1; min-width: 0; background: transparent; border: 0; outline: none; font-size: .84rem; color: rgb(var(--cor-texto)); }
+.config-busca:focus-within { box-shadow: 0 0 0 2px rgb(var(--cor-destaque) / .45); }
+.config-item.filtrado, .config-grupo.filtrado { display: none; }
+.config-item.nao-salvo b::after { content: ' ●'; color: rgb(var(--cor-aviso, 217 119 6)); }
+.config-salvar { align-items: center; gap: .9rem; }
+.config-aviso-salvar { display: none; font-size: .8rem; font-weight: 600; color: rgb(var(--cor-aviso, 217 119 6)); }
+.config-salvar.com-alteracoes .config-aviso-salvar { display: inline; }
+.config-bloco .config-salvar { position: static; background: none; padding: .6rem 0 0; }
+.config-alerta { font-size: .84rem; padding: .7rem .9rem; border-radius: 10px; line-height: 1.45;
+  background: rgb(var(--cor-aviso, 217 119 6) / .12); border: 1px solid rgb(var(--cor-aviso, 217 119 6) / .35); }
+.empresa-info { display: flex; gap: 1.5rem; margin-top: .9rem; font-size: .8rem; }
+.empresa-info dt { color: rgb(var(--cor-suave)); }
+.empresa-info dd { font-weight: 600; text-transform: capitalize; }
+.feriado-data { display: flex; flex-direction: column; align-items: center; justify-content: center; min-width: 3.4rem; padding: .2rem .35rem;
+  border-radius: 8px; background: rgb(var(--cor-destaque) / .1); color: rgb(var(--cor-destaque-forte)); font-weight: 700; font-size: .8rem;
+  font-variant-numeric: tabular-nums; line-height: 1.15; }
+.feriado-data small { font-weight: 500; font-size: .66rem; color: rgb(var(--cor-suave)); }
+.sugestao-feriado { display: flex; align-items: center; gap: .6rem; padding: .35rem .4rem; border-radius: 8px; cursor: pointer; }
+.sugestao-feriado:hover { background: rgb(var(--cor-elevado)); }
+.sugestao-feriado input { width: 1rem; height: 1rem; flex-shrink: 0; }
+.selo-confira { flex-shrink: 0; font-size: .65rem; font-weight: 700; padding: .12rem .45rem; border-radius: 999px;
+  background: rgb(var(--cor-aviso, 217 119 6) / .15); color: rgb(var(--cor-aviso, 217 119 6)); }
+.historico-linha { padding: .6rem .75rem; border-radius: 10px; border: 1px solid rgb(var(--cor-borda)); }
+.historico-mudancas { margin-top: .35rem; padding-left: 1rem; list-style: disc; font-size: .8rem; color: rgb(var(--cor-suave)); }
+.historico-mudancas b { color: rgb(var(--cor-texto)); font-weight: 600; }
+.selo-secao { font-size: .66rem; font-weight: 600; padding: .1rem .45rem; border-radius: 999px; margin-left: .25rem;
+  background: rgb(var(--cor-elevado)); color: rgb(var(--cor-suave)); white-space: nowrap; }
+
 @media (max-width: 1000px) { .config-grade { grid-template-columns: 1fr; } }
 @media (max-width: 760px) {
   .config-corpo { flex-direction: column; }
   .config-nav { width: 100%; display: flex; gap: .3rem; overflow-x: auto; padding: .5rem; border-right: 0; border-bottom: 1px solid rgb(var(--cor-borda)); }
   .config-grupo { display: none; }
+  .config-busca { flex: 0 0 11rem; margin: 0; }
   .config-item { width: auto; flex-shrink: 0; }
   .config-item small { display: none; }
   .config-conteudo { padding: 1rem; }

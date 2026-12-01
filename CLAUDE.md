@@ -107,7 +107,7 @@ avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy co
 
 ### Testes (rode antes de todo commit que mexa no código)
 ```bash
-tests/sql/run.sh                 # banco: 221 de segurança + 54 de integração (Postgres local do hook)
+tests/sql/run.sh                 # banco: 244 de segurança + 54 de integração (Postgres local do hook)
 cd backend && npm test           # webhook: 47 testes, com Supabase falso e Meta simulada
 ```
 O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem.
@@ -299,3 +299,12 @@ select jobname, schedule, active from cron.job;
   prazo de guarda `empresas.retencao_dias` (30 a 3650 dias; pg_cron `ligazap-prazo-guarda` às 05:41 UTC limpa
   texto e arquivos de atendimentos encerrados e mantém números para relatórios). Aba Configurações → Privacidade.
   Fora do escopo por enquanto: outros canais (Instagram, Telegram etc.) e ligações.
+- ✅ Etapa 1 (Configurações otimizadas): seções novas em `js/config/` baixadas sob demanda (`empresa.js`, `feriados.js`,
+  `historico.js`) e cada seção só carrega quando aberta; `alteracoes.js` = padrão único de salvar (blocos `[data-salvavel]`,
+  aviso "Alterações não salvas", confirmação ao trocar de seção ou fechar; `fecharModal` respeita `el.antesDeFechar`) e busca
+  no menu. Empresa: nome e `fuso` (só fusos do Brasil, constraint `empresas_fuso_brasil`). Feriados (`feriados`: data,
+  nome, `anual`; só admin grava, todos leem): com horário configurado, feriado = fora do expediente (`privado.fn_feriado`
+  em `fn_em_expediente`) e o aviso usa `empresas.mensagem_feriado` com {{feriado}} (senão a de fora do expediente).
+  Sugestões de Natal/RN calculadas no front (Páscoa) para o admin conferir; pontos facultativos vêm desmarcados.
+  Histórico `config_registros` (trigger `privado.fn_registrar_config` nas tabelas de configuração; só registra ações com
+  `auth.uid()`; só admin lê; ninguém grava; 1 ano, limpo em `fn_aplicar_prazo_guarda`); troca de token registra só "novo token".

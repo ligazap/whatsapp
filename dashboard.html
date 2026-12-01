@@ -824,6 +824,24 @@
       </header>
       <div class="config-corpo">
         <nav class="config-nav" aria-label="Seções das configurações">
+          <div class="config-busca">
+            <span data-icone="busca" data-icone-classe="w-4 h-4"></span>
+            <input id="config-busca" type="search" placeholder="Buscar configuração…" aria-label="Buscar nas configurações" autocomplete="off" />
+          </div>
+          <p id="config-busca-vazia" class="text-xs text-suave px-2 py-3 hidden">Nada encontrado. Tente outra palavra.</p>
+          <p class="config-grupo" data-so-admin>Empresa</p>
+          <button type="button" class="config-item" data-config="empresa" data-so-admin>
+            <span class="config-item-icone" data-icone="predio" data-icone-classe="w-5 h-5"></span>
+            <span class="min-w-0"><b>Dados da empresa</b><small>Nome e fuso horário</small></span>
+          </button>
+          <button type="button" class="config-item" data-config="horarios" data-so-admin>
+            <span class="config-item-icone" data-icone="relogio" data-icone-classe="w-5 h-5"></span>
+            <span class="min-w-0"><b>Horário de atendimento</b><small>Expediente e aviso</small></span>
+          </button>
+          <button type="button" class="config-item" data-config="feriados" data-so-admin>
+            <span class="config-item-icone" data-icone="calendario" data-icone-classe="w-5 h-5"></span>
+            <span class="min-w-0"><b>Feriados</b><small>Dias sem atendimento</small></span>
+          </button>
           <p class="config-grupo">Atendimento</p>
           <button type="button" class="config-item ativa" data-config="respostas">
             <span class="config-item-icone" data-icone="nota" data-icone-classe="w-5 h-5"></span>
@@ -859,10 +877,6 @@
             <span class="config-item-icone" data-icone="whatsapp" data-icone-classe="w-5 h-5"></span>
             <span class="min-w-0"><b>Canais</b><small>Números e token da Meta</small></span>
           </button>
-          <button type="button" class="config-item" data-config="horarios" data-so-admin>
-            <span class="config-item-icone" data-icone="relogio" data-icone-classe="w-5 h-5"></span>
-            <span class="min-w-0"><b>Horário de atendimento</b><small>Expediente e aviso</small></span>
-          </button>
           <button type="button" class="config-item" data-config="saudacao" data-so-admin>
             <span class="config-item-icone" data-icone="enviar" data-icone-classe="w-5 h-5"></span>
             <span class="min-w-0"><b>Mensagens automáticas</b><small>Saudação, fila, NPS</small></span>
@@ -871,6 +885,10 @@
           <button type="button" class="config-item" data-config="privacidade" data-so-admin>
             <span class="config-item-icone" data-icone="cadeado" data-icone-classe="w-5 h-5"></span>
             <span class="min-w-0"><b>Privacidade (LGPD)</b><small>Prazo de guarda e registro</small></span>
+          </button>
+          <button type="button" class="config-item" data-config="historico" data-so-admin>
+            <span class="config-item-icone" data-icone="historico" data-icone-classe="w-5 h-5"></span>
+            <span class="min-w-0"><b>Histórico de alterações</b><small>Quem mudou o quê e quando</small></span>
           </button>
         </nav>
 
@@ -1125,9 +1143,9 @@
           </section>
         </div>
 
-        <div data-painel-config="horarios" class="config-painel hidden">
+        <div data-painel-config="horarios" class="config-painel hidden" data-salvavel>
           <header class="config-topo">
-            <div><h4>Horário de atendimento</h4><p>Define o expediente. Fora dele, o paciente recebe uma mensagem automática (no máximo 1 a cada 12 h por conversa) e o aviso de posição na fila fica suspenso. Fuso: Nordeste (UTC−3).</p></div>
+            <div><h4>Horário de atendimento</h4><p>Define o expediente. Fora dele, o paciente recebe uma mensagem automática (no máximo 1 a cada 12 h por conversa) e o aviso de posição na fila fica suspenso. O fuso e os feriados ficam em <b>Empresa → Dados da empresa</b> e <b>Feriados</b>.</p></div>
             <span class="config-quem" title="Quem pode alterar esta seção">Altera: administrador</span>
           </header>
           <div class="config-grade">
@@ -1151,7 +1169,7 @@
           <div class="config-salvar"><button type="button" id="btn-salvar-horarios" class="btn btn-primario">Salvar horários</button></div>
         </div>
 
-        <div data-painel-config="saudacao" class="config-painel hidden">
+        <div data-painel-config="saudacao" class="config-painel hidden" data-salvavel>
           <header class="config-topo">
             <div><h4>Mensagens automáticas</h4><p>Mensagens que o LigaZap envia sozinho ao paciente. Só saem com a janela de 24 h aberta (regra do WhatsApp) e aparecem no chat como "Automático". Deixe um texto vazio para desligar.</p></div>
             <span class="config-quem" title="Quem pode alterar esta seção">Altera: administrador</span>
@@ -1197,6 +1215,82 @@
           <div class="config-salvar"><button type="button" id="btn-salvar-saudacao" class="btn btn-primario">Salvar mensagens automáticas</button></div>
         </div>
 
+
+        <div data-painel-config="empresa" class="config-painel hidden" data-salvavel>
+          <header class="config-topo">
+            <div><h4>Dados da empresa</h4><p>O nome aparece no seu perfil e no de toda a equipe. O fuso horário vale para o expediente, os feriados, as pausas, as mensagens agendadas e os relatórios.</p></div>
+            <span class="config-quem" title="Quem pode alterar esta seção">Altera: administrador</span>
+          </header>
+          <div class="config-grade">
+          <section class="config-bloco">
+            <div class="config-bloco-topo"><h5>Identificação</h5></div>
+            <label class="rotulo" for="empresa-nome">Nome da empresa</label>
+            <input id="empresa-nome" class="campo campo-sm" maxlength="120" required />
+            <dl class="empresa-info">
+              <div><dt>Plano</dt><dd id="empresa-plano">—</dd></div>
+              <div><dt>Cliente desde</dt><dd id="empresa-desde">—</dd></div>
+            </dl>
+          </section>
+          <section class="config-bloco">
+            <div class="config-bloco-topo"><h5>Fuso horário</h5><p>Escolha o do lugar onde a equipe atende. O Rio Grande do Norte usa o do Nordeste.</p></div>
+            <label class="rotulo" for="empresa-fuso">Fuso</label>
+            <select id="empresa-fuso" class="campo campo-sm"></select>
+            <p id="empresa-fuso-agora" class="dica"></p>
+          </section>
+          </div>
+          <div class="config-salvar"><button type="button" id="btn-salvar-empresa" class="btn btn-primario">Salvar dados da empresa</button></div>
+        </div>
+
+        <div data-painel-config="feriados" class="config-painel hidden">
+          <header class="config-topo">
+            <div><h4>Feriados</h4><p>Nos feriados a empresa fica fora do expediente: o paciente recebe a mensagem de feriado (ou a de fora do expediente) e o aviso de posição na fila fica suspenso. Feriados nacionais, estaduais e municipais mudam de cidade para cidade: <b>confira as sugestões antes de adicionar</b>.</p></div>
+            <span class="config-quem" title="Quem pode alterar esta seção">Altera: administrador · Todos veem</span>
+          </header>
+          <p id="feriados-sem-horario" class="config-alerta hidden">⚠️ A empresa ainda não tem horário de atendimento. Sem horário, o LigaZap considera o atendimento sempre aberto e os feriados não têm efeito. Configure em <b>Empresa → Horário de atendimento</b>.</p>
+          <div class="config-grade">
+          <section class="config-bloco">
+            <div class="config-bloco-topo flex items-start justify-between gap-2"><div><h5>Feriados cadastrados</h5><p>Os de data fixa repetem todo ano. Os de data móvel (Carnaval, Sexta-feira Santa) valem só no ano cadastrado.</p></div>
+              <small id="feriados-contagem" class="text-suave whitespace-nowrap"></small></div>
+            <div id="lista-feriados" class="space-y-1 max-h-[46vh] overflow-y-auto"></div>
+          </section>
+          <section class="config-bloco">
+            <div class="config-bloco-topo flex items-start justify-between gap-2"><div><h5>Sugestões para Natal (RN)</h5><p>Nacionais, do Rio Grande do Norte e do município de Natal. Os pontos facultativos vêm desmarcados.</p></div>
+              <select id="feriados-ano" class="campo campo-sm w-auto" aria-label="Ano das sugestões" data-nao-altera></select></div>
+            <div id="lista-sugestoes-feriados" class="space-y-1 max-h-[38vh] overflow-y-auto"></div>
+            <div class="flex justify-end mt-2"><button type="button" id="btn-adicionar-sugestoes" class="btn btn-primario btn-sm">Adicionar os marcados</button></div>
+          </section>
+          <section class="config-bloco">
+            <div class="config-bloco-topo"><h5>Adicionar outro feriado</h5><p>Ex.: aniversário da cidade, recesso de fim de ano ou um dia de folga da empresa.</p></div>
+            <form id="form-feriado" class="flex flex-wrap gap-2 items-end">
+              <div><label class="rotulo" for="feriado-data">Data</label><input id="feriado-data" type="date" class="campo campo-sm" required /></div>
+              <div class="flex-1 min-w-[10rem]"><label class="rotulo" for="feriado-nome">Nome</label><input id="feriado-nome" class="campo campo-sm" maxlength="80" required placeholder="Ex.: Recesso" /></div>
+              <label class="flex items-center gap-2 text-sm pb-1.5"><input id="feriado-anual" type="checkbox" class="w-4 h-4" /> Repete todo ano</label>
+              <button class="btn btn-primario btn-sm">Adicionar</button>
+            </form>
+          </section>
+          <section class="config-bloco" data-salvavel>
+            <div class="config-bloco-topo"><h5>Mensagem de feriado</h5><p>Enviada ao paciente que escreve num feriado (no máximo 1 a cada 12 h por conversa). Use <b>{{feriado}}</b> para o nome do feriado. Em branco, vale a mensagem de fora do expediente.</p></div>
+            <textarea id="feriado-mensagem" rows="3" maxlength="1000" class="campo resize-none"
+              placeholder="Ex.: Olá! Hoje é {{feriado}} e não há atendimento. Responderemos no próximo dia útil."></textarea>
+            <div class="config-salvar"><button type="button" id="btn-salvar-feriado-msg" class="btn btn-primario btn-sm">Salvar mensagem</button></div>
+          </section>
+          </div>
+        </div>
+
+        <div data-painel-config="historico" class="config-painel hidden">
+          <header class="config-topo">
+            <div><h4>Histórico de alterações</h4><p>Quem mudou cada configuração, quando, com o valor anterior e o novo. Registrado automaticamente pelo banco; ninguém consegue alterar ou apagar. Guardado por 1 ano. O token da Meta aparece só como "novo token", nunca o valor.</p></div>
+            <span class="config-quem" title="Quem pode ver esta seção">Veem: administradores</span>
+          </header>
+          <section class="config-bloco">
+            <div class="flex flex-wrap gap-2 mb-3">
+              <select id="historico-secao" class="campo campo-sm w-auto" aria-label="Filtrar por seção"></select>
+              <input id="historico-pessoa" type="search" class="campo campo-sm flex-1 min-w-[10rem]" placeholder="Filtrar por pessoa" aria-label="Filtrar por pessoa" />
+            </div>
+            <div id="lista-historico" class="space-y-2"></div>
+            <div class="flex justify-center mt-3"><button type="button" id="btn-historico-mais" class="btn btn-secundario btn-sm hidden">Carregar mais</button></div>
+          </section>
+        </div>
         <div data-painel-config="privacidade" class="config-painel hidden">
           <header class="config-topo">
             <div><h4>Privacidade (LGPD)</h4><p>Ferramentas para a Lei Geral de Proteção de Dados. Pedidos do titular (ver ou apagar os próprios dados) são atendidos na ficha do contato: <b>Contatos → ficha → Exportar dados / Anonimizar</b>.</p></div>

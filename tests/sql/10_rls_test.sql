@@ -933,6 +933,73 @@ reset role;
 select teste.ok('prévia da lista sabe quem mandou a última e acompanha o status (lida)',
   (select ultima_remetente = 'atendente' and ultima_status = 'lida' and ultima_mensagem_id = :'msg_tick'::uuid from public.atendimentos where id = :'tk_nota'));
 
+-- Etapa 1: feriados, fuso e histórico das configurações
+select funcao as funcao_sergio from public.usuarios where email = 'sergio@loja-a.com' \gset
+update public.usuarios set funcao = 'atendente' where email = 'sergio@loja-a.com';
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select teste.passa('admin cadastra feriado anual (Natal)', $$insert into public.feriados (data, nome, anual) values ('2026-12-25', 'Natal', true)$$);
+select teste.passa('admin cadastra feriado de data móvel', $$insert into public.feriados (data, nome) values ('2027-03-26', 'Sexta-feira Santa')$$);
+select teste.falha('mesmo dia não é cadastrado duas vezes', $$insert into public.feriados (data, nome) values ('2026-12-25', 'Outro')$$, 'duplicate');
+select teste.ok('feriado fica na empresa de quem cadastrou', (select bool_and(empresa_id = :'emp_a'::uuid) from public.feriados));
+select teste.passa('admin troca o fuso para outro do Brasil', format($$update public.empresas set fuso = 'America/Sao_Paulo' where id = %L$$, :'emp_a'));
+select teste.falha('fuso fora do Brasil é recusado', format($$update public.empresas set fuso = 'Europe/Lisbon' where id = %L$$, :'emp_a'), 'empresas_fuso_brasil');
+select teste.passa('admin grava a mensagem de feriado', format($$update public.empresas set fuso = 'America/Fortaleza',
+  mensagem_feriado = 'Hoje é {{feriado}} e não há atendimento.' where id = %L$$, :'emp_a'));
+select teste.ok('histórico registra quem criou o feriado',
+  exists (select 1 from public.config_registros where secao = 'feriados' and acao = 'criou' and item = '25/12/2026 · Natal' and usuario_nome = 'Ana Admin'));
+select teste.ok('histórico registra a troca do fuso com o valor anterior e o novo',
+  exists (select 1 from public.config_registros where secao = 'empresas' and acao = 'alterou'
+          and alteracoes -> 'fuso' = '{"de": "America/Fortaleza", "para": "America/Sao_Paulo"}'::jsonb));
+select teste.falha('ninguém grava no histórico pelo painel', format($$insert into public.config_registros (empresa_id, secao, acao) values (%L, 'x', 'criou')$$, :'emp_a'), 'permission denied');
+select teste.falha('ninguém apaga o histórico pelo painel', $$delete from public.config_registros$$, 'permission denied');
+reset role;
+select set_config('request.jwt.claim.sub', teste.uid('sergio@loja-a.com'), false);
+set role authenticated;
+select teste.ok('atendente vê os feriados da empresa', (select count(*) = 2 from public.feriados));
+select teste.falha('atendente não cadastra feriado', $$insert into public.feriados (data, nome) values ('2027-01-06', 'Santos Reis')$$, 'row-level security');
+delete from public.feriados;
+reset role;
+select teste.ok('atendente não apaga feriado', (select count(*) = 2 from public.feriados where empresa_id = :'emp_a'));
+select set_config('request.jwt.claim.sub', teste.uid('sergio@loja-a.com'), false);
+set role authenticated;
+select teste.ok('atendente não lê o histórico das configurações', (select count(*) = 0 from public.config_registros));
+reset role;
+select set_config('request.jwt.claim.sub', teste.uid('bruno@loja-b.com'), false);
+set role authenticated;
+select teste.ok('outra empresa não vê feriados nem histórico de A',
+  (select count(*) = 0 from public.feriados) and (select count(*) = 0 from public.config_registros where empresa_id = :'emp_a'));
+reset role;
+-- Feriado no expediente: Natal (sexta, 25/12/2026) às 10h locais com a empresa aberta das 07h às 19h30
+update public.empresas set horario_inicio = '07:00', horario_fim = '19:30', dias_semana = '{1,2,3,4,5}' where id = :'emp_a';
+select teste.ok('feriado anual fecha o expediente (Natal de 2026)', not privado.fn_em_expediente(:'emp_a', null, '2026-12-25 13:00+00'));
+select teste.ok('feriado anual vale nos anos seguintes (Natal de 2028, uma segunda)', not privado.fn_em_expediente(:'emp_a', null, '2028-12-25 13:00+00'));
+select teste.ok('dia seguinte ao feriado é normal', privado.fn_em_expediente(:'emp_a', null, '2026-12-24 13:00+00'));
+select teste.ok('feriado de data móvel fecha só no ano cadastrado', not privado.fn_em_expediente(:'emp_a', null, '2027-03-26 13:00+00')
+  and privado.fn_em_expediente(:'emp_a', null, '2029-03-26 13:00+00'));
+select teste.ok('nome do feriado do dia', privado.fn_feriado(:'emp_a', '2027-12-25') = 'Natal');
+-- Feriado hoje: o paciente recebe a mensagem de feriado no lugar da de fora do expediente
+insert into public.feriados (empresa_id, data, nome) values (:'emp_a', (now() at time zone 'America/Fortaleza')::date, 'Dia de Teste');
+update public.empresas set horario_inicio = '00:00', horario_fim = '23:59', dias_semana = '{1,2,3,4,5,6,7}',
+  mensagem_fora_expediente = 'Fora do horário.' where id = :'emp_a';
+set role service_role;
+insert into public.contatos (empresa_id, nome, ddi, numero_telefone) values (:'emp_a', 'Feriado', '55', '85980000802');
+insert into public.atendimentos (empresa_id, contato_id, canal_id, status)
+select :'emp_a', id, :'canal_a', 'pendente' from public.contatos where numero_telefone = '85980000802' returning id as fer \gset
+insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, conteudo, status_leitura, wa_message_id)
+values (:'fer', 'cliente', 'Feriado', 'Oi', 'entregue', 'wamid.FER1');
+reset role;
+select teste.ok('em feriado o aviso automático usa a mensagem de feriado com o nome',
+  (select count(*) = 1 and bool_and(conteudo = 'Hoje é Dia de Teste e não há atendimento.')
+   from public.mensagens where atendimento_id = :'fer' and remetente_nome = 'Automático'));
+update public.empresas set mensagem_fora_expediente = null, dias_semana = '{1,2,3,4,5}' where id = :'emp_a';
+-- Os mesmos feriados não fecham uma empresa sem horário configurado
+update public.empresas set horario_inicio = null, horario_fim = null where id = :'emp_a';
+select teste.ok('sem horário configurado o feriado não fecha', privado.fn_em_expediente(:'emp_a', null, '2026-12-25 13:00+00'));
+update public.empresas set mensagem_feriado = null where id = :'emp_a';
+update public.usuarios set funcao = :'funcao_sergio' where email = 'sergio@loja-a.com';
+delete from public.feriados where empresa_id = :'emp_a';
+
 -- Acabamento técnico: funções internas fora da API e FKs indexadas
 select teste.ok('nenhuma função interna (fn_*) no schema public exposto pela API',
   not exists (select 1 from pg_proc where pronamespace = 'public'::regnamespace and proname like 'fn\_%'));

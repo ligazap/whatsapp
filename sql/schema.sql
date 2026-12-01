@@ -615,6 +615,44 @@ alter table public.departamentos add column if not exists horario_fim time;
 alter table public.departamentos add column if not exists dias_semana smallint[];
 alter table public.atendimentos add column if not exists fora_expediente_avisado_em timestamptz;
 
+-- Fuso da empresa: só fusos do Brasil (o painel mostra uma lista)
+do $$ begin
+  alter table public.empresas add constraint empresas_fuso_brasil check (fuso in (
+    'America/Noronha', 'America/Fortaleza', 'America/Recife', 'America/Maceio', 'America/Bahia',
+    'America/Araguaina', 'America/Belem', 'America/Santarem', 'America/Sao_Paulo', 'America/Campo_Grande',
+    'America/Cuiaba', 'America/Porto_Velho', 'America/Boa_Vista', 'America/Manaus', 'America/Eirunepe',
+    'America/Rio_Branco'));
+exception when duplicate_object then null; end $$;
+
+-- Feriados: no dia, a empresa fica fora do expediente (só vale com horário configurado).
+-- anual = repete todo ano no mesmo dia e mês (datas fixas); datas móveis são cadastradas por ano.
+create table if not exists public.feriados (
+  id         uuid primary key default gen_random_uuid(),
+  empresa_id uuid not null references public.empresas (id) on delete cascade,
+  data       date not null,
+  nome       text not null check (char_length(nome) between 1 and 80),
+  anual      boolean not null default false,
+  criado_em  timestamptz not null default now(),
+  unique (empresa_id, data)
+);
+alter table public.empresas add column if not exists mensagem_feriado text
+  check (mensagem_feriado is null or char_length(mensagem_feriado) <= 1000);
+
+-- Histórico de alterações das configurações (quem mudou o quê e quando). Gravado só por trigger;
+-- administradores leem; guardado por 1 ano.
+create table if not exists public.config_registros (
+  id           bigserial primary key,
+  empresa_id   uuid not null references public.empresas (id) on delete cascade,
+  usuario_id   uuid,
+  usuario_nome text,
+  secao        text not null,
+  acao         text not null check (acao in ('criou', 'alterou', 'apagou')),
+  item         text,
+  alteracoes   jsonb not null default '{}'::jsonb,
+  criado_em    timestamptz not null default now()
+);
+create index if not exists config_registros_empresa_idx on public.config_registros (empresa_id, criado_em desc);
+
 -- Resposta com citação: a mensagem que esta responde (sempre do mesmo atendimento)
 alter table public.mensagens add column if not exists resposta_a uuid references public.mensagens (id) on delete set null;
 create index if not exists mensagens_resposta_idx on public.mensagens (resposta_a) where resposta_a is not null;
@@ -841,10 +879,80 @@ begin
   foreach t in array array['departamentos', 'usuario_departamentos', 'canais', 'contatos', 'respostas_rapidas',
                            'etiquetas', 'contato_etiquetas', 'motivos', 'campos_personalizados',
                            'grupos_contatos', 'grupo_contato_membros', 'contato_vinculos', 'mensagens_favoritas',
-                           'pausas_escala'] loop
+                           'pausas_escala', 'feriados'] loop
     execute format('drop trigger if exists trg_%s_empresa on public.%I', t, t);
     execute format('create trigger trg_%s_empresa before insert on public.%I
                     for each row execute function privado.fn_forcar_empresa()', t, t);
+  end loop;
+end $$;
+
+-- 4.3b Histórico de alterações das configurações. Só registra o que alguém logado fez pelo painel
+--      (auth.uid() presente); rotinas do banco e do backend não entram. TG_ARGV[0] = colunas
+--      acompanhadas, separadas por vírgula ('*' = todas). Textos longos ficam cortados em 300 caracteres.
+create or replace function privado.fn_registrar_config()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare
+  v_eu      public.usuarios;
+  v_antes   jsonb := case when tg_op <> 'INSERT' then to_jsonb(old) else '{}'::jsonb end;
+  v_depois  jsonb := case when tg_op <> 'DELETE' then to_jsonb(new) else '{}'::jsonb end;
+  v_linha   jsonb := case when tg_op = 'DELETE' then to_jsonb(old) else to_jsonb(new) end;
+  v_campos  text[] := string_to_array(coalesce(tg_argv[0], '*'), ',');
+  v_ignorar text[] := array['id', 'empresa_id', 'criado_em', 'atualizado_em'];
+  v_dif     jsonb := '{}'::jsonb;
+  v_item    text;
+  v_empresa uuid := (v_linha ->> case when tg_table_name = 'empresas' then 'id' else 'empresa_id' end)::uuid;
+  k         text;
+begin
+  if auth.uid() is null then return null; end if;
+  select u.* into v_eu from public.usuarios u where u.supabase_auth_id = auth.uid() and u.empresa_id = v_empresa;
+  if not found then return null; end if;
+  -- Apagado junto com a empresa: não há onde registrar
+  if not exists (select 1 from public.empresas where id = v_empresa) then return null; end if;
+
+  for k in select jsonb_object_keys(v_antes || v_depois) loop
+    continue when k = any (v_ignorar) or (v_campos <> array['*'] and not k = any (v_campos));
+    if (v_antes -> k) is distinct from (v_depois -> k) then
+      v_dif := v_dif || jsonb_build_object(k, jsonb_build_object(
+        'de',   case when jsonb_typeof(v_antes -> k) = 'string' then to_jsonb(left(v_antes ->> k, 300)) else v_antes -> k end,
+        'para', case when jsonb_typeof(v_depois -> k) = 'string' then to_jsonb(left(v_depois ->> k, 300)) else v_depois -> k end));
+    end if;
+  end loop;
+  if v_dif = '{}'::jsonb then return null; end if;
+  if tg_op <> 'UPDATE' then v_dif := '{}'::jsonb; end if;  -- criar/apagar: basta o nome do item
+
+  v_item := case tg_table_name
+    when 'usuario_departamentos' then
+      (select u.nome from public.usuarios u where u.id = (v_linha ->> 'usuario_id')::uuid) || ' → ' ||
+      (select d.nome from public.departamentos d where d.id = (v_linha ->> 'departamento_id')::uuid)
+    when 'pausas_escala' then
+      (select u.nome from public.usuarios u where u.id = (v_linha ->> 'usuario_id')::uuid) || ' · ' ||
+      (select m.nome from public.motivos m where m.id = (v_linha ->> 'motivo_id')::uuid) || ' às ' ||
+      left(v_linha ->> 'horario', 5)
+    when 'feriados' then to_char((v_linha ->> 'data')::date, 'DD/MM/YYYY') || ' · ' || (v_linha ->> 'nome')
+    when 'convites' then v_linha ->> 'email'
+    else coalesce(v_linha ->> 'nome', v_linha ->> 'atalho', v_linha ->> 'rotulo')
+  end;
+
+  insert into public.config_registros (empresa_id, usuario_id, usuario_nome, secao, acao, item, alteracoes)
+  values (v_empresa, v_eu.id, v_eu.nome, tg_table_name,
+          case tg_op when 'INSERT' then 'criou' when 'UPDATE' then 'alterou' else 'apagou' end,
+          left(v_item, 200), v_dif);
+  return null;
+end $$;
+
+do $$
+declare
+  r record;
+begin
+  for r in select * from (values
+      ('empresas', '*'), ('departamentos', '*'), ('usuario_departamentos', '*'), ('canais', '*'),
+      ('usuarios', 'nome,funcao,ativo,codinome,ramal'), ('respostas_rapidas', '*'), ('etiquetas', '*'),
+      ('motivos', '*'), ('campos_personalizados', '*'), ('feriados', '*'), ('pausas_escala', '*'),
+      ('convites', 'email,funcao')) as t(tabela, campos)
+  loop
+    execute format('drop trigger if exists trg_%s_registrar_config on public.%I', r.tabela, r.tabela);
+    execute format('create trigger trg_%s_registrar_config after insert or update or delete on public.%I
+                    for each row execute function privado.fn_registrar_config(%L)', r.tabela, r.tabela, r.campos);
   end loop;
 end $$;
 
@@ -953,13 +1061,26 @@ create trigger trg_anotacoes_antes_inserir
   before insert on public.anotacoes
   for each row execute function privado.fn_anotacao_antes_inserir();
 
+-- 4.4b1 Nome do feriado da empresa no dia (nulo = dia normal)
+create or replace function privado.fn_feriado(p_empresa_id uuid, p_dia date)
+returns text language sql stable security definer set search_path = '' as $$
+  select f.nome from public.feriados f
+  where f.empresa_id = p_empresa_id
+    and (f.data = p_dia
+         or (f.anual and extract(month from f.data) = extract(month from p_dia)
+                     and extract(day from f.data) = extract(day from p_dia)))
+  order by (f.data = p_dia) desc
+  limit 1
+$$;
+
 -- 4.4b2 Está dentro do horário de atendimento da equipe (ou da empresa)?
---       Sem horário configurado = sempre aberto.
+--       Sem horário configurado = sempre aberto. Com horário, feriado = fechado.
 create or replace function privado.fn_em_expediente(p_empresa_id uuid, p_departamento_id uuid, p_agora timestamptz default now())
 returns boolean language sql stable security definer set search_path = '' as $$
   select coalesce((
     select case
       when x.ini is null or x.fim is null then true
+      when privado.fn_feriado(p_empresa_id, x.local::date) is not null then false
       else extract(isodow from x.local)::smallint = any (x.dias)
            and x.local::time >= x.ini and x.local::time < x.fim
     end
@@ -1017,14 +1138,21 @@ declare
   v_texto text;
   v_ini   time;
   v_fim   time;
+  v_feriado text;
+  v_msg_feriado text;
 begin
   select * into v_at from public.atendimentos where id = p_atendimento_id;
   if v_at.status = 'encerrado' or privado.fn_em_expediente(v_at.empresa_id, v_at.departamento_id) then return; end if;
   if v_at.fora_expediente_avisado_em > now() - interval '12 hours' then return; end if;
-  select e.mensagem_fora_expediente, coalesce(d.horario_inicio, e.horario_inicio), coalesce(d.horario_fim, e.horario_fim)
-    into v_texto, v_ini, v_fim
+  select e.mensagem_fora_expediente, coalesce(d.horario_inicio, e.horario_inicio), coalesce(d.horario_fim, e.horario_fim),
+         privado.fn_feriado(e.id, (now() at time zone e.fuso)::date), e.mensagem_feriado
+    into v_texto, v_ini, v_fim, v_feriado, v_msg_feriado
   from public.empresas e left join public.departamentos d on d.id = v_at.departamento_id
   where e.id = v_at.empresa_id;
+  -- Em feriado, usa a mensagem própria ({{feriado}} vira o nome), se houver
+  if v_feriado is not null and coalesce(btrim(v_msg_feriado), '') <> '' then
+    v_texto := replace(v_msg_feriado, '{{feriado}}', v_feriado);
+  end if;
   if coalesce(btrim(v_texto), '') = '' then return; end if;
   v_texto := replace(replace(v_texto, '{{inicio}}', coalesce(to_char(v_ini, 'HH24:MI'), '')),
                      '{{fim}}', coalesce(to_char(v_fim, 'HH24:MI'), ''));
@@ -1633,6 +1761,11 @@ begin
   end if;
   insert into public.canais_segredos (canal_id, token_vault_id, token_meta) values (p_canal_id, v_segredo, null)
   on conflict (canal_id) do update set token_vault_id = excluded.token_vault_id, token_meta = null, atualizado_em = now();
+  -- Histórico: registra só que o token mudou (nunca o valor)
+  insert into public.config_registros (empresa_id, usuario_id, usuario_nome, secao, acao, item, alteracoes)
+  select v_eu.empresa_id, v_eu.id, v_eu.nome, 'canais', 'alterou', c.nome,
+         '{"token": {"de": "•••", "para": "novo token"}}'::jsonb
+  from public.canais c where c.id = p_canal_id;
 end $$;
 
 -- 5.8b Situação do token de cada canal (admin): só diz SE existe e quando mudou, nunca o valor
@@ -1928,6 +2061,8 @@ begin
       values (e.id, 'prazo_de_guarda', jsonb_build_object('dias', e.retencao_dias, 'atendimentos', array_length(v_ids, 1), 'mensagens', v_n));
     end if;
   end loop;
+  -- Histórico de alterações das configurações: guarda 1 ano
+  delete from public.config_registros where criado_em < now() - interval '1 year';
 end $$;
 
 -- Favoritas: o dono é sempre quem está logado (a função só existe a partir daqui)
@@ -2213,7 +2348,10 @@ grant select                        on public.empresas to authenticated;
 grant update (nome, saudacao_automatica, fila_mensagem, fila_intervalo_min,
               horario_inicio, horario_fim, dias_semana, mensagem_fora_expediente,
               nps_ativo, nps_pergunta, nps_agradecimento, assinar_mensagens, retencao_dias,
-              confirmar_leitura) on public.empresas to authenticated;
+              confirmar_leitura, fuso, mensagem_feriado) on public.empresas to authenticated;
+grant select, delete                on public.feriados to authenticated;
+grant insert (data, nome, anual), update (data, nome, anual) on public.feriados to authenticated;
+grant select                        on public.config_registros to authenticated;
 grant select                        on public.registros_lgpd to authenticated;
 -- midias_remover: NENHUM privilégio para o front-end (só o backend)
 
@@ -2368,6 +2506,8 @@ alter table public.contato_etiquetas     enable row level security;
 alter table public.grupos_contatos       enable row level security;
 alter table public.grupo_contato_membros enable row level security;
 alter table public.contato_vinculos      enable row level security;
+alter table public.feriados              enable row level security;
+alter table public.config_registros      enable row level security;
 
 -- Remove políticas antigas (permite reexecutar o script)
 do $$
@@ -2381,7 +2521,8 @@ begin
                                'etiquetas','contato_etiquetas','motivos',
                                'campos_personalizados','grupos_contatos','grupo_contato_membros',
                                'contato_vinculos','registros_lgpd','mensagens_favoritas','agendamentos',
-                               'agendamento_destinos','pausas_registro','pausas_escala','presencas')
+                               'agendamento_destinos','pausas_registro','pausas_escala','presencas',
+                               'feriados','config_registros')
   loop
     execute format('drop policy if exists %I on public.%I', p.policyname, p.tablename);
   end loop;
@@ -2576,6 +2717,21 @@ create policy contato_vinculos_delete on public.contato_vinculos for delete to a
 
 -- REGISTROS LGPD: só administradores da empresa leem; gravação só pelas funções do banco
 create policy registros_lgpd_select on public.registros_lgpd for select to authenticated
+  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_admin()));
+
+-- FERIADOS: a empresa toda lê; só administradores cadastram
+create policy feriados_select on public.feriados for select to authenticated
+  using (empresa_id = (select privado.fn_empresa_atual()));
+create policy feriados_insert on public.feriados for insert to authenticated
+  with check (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_admin()));
+create policy feriados_update on public.feriados for update to authenticated
+  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_admin()))
+  with check (empresa_id = (select privado.fn_empresa_atual()));
+create policy feriados_delete on public.feriados for delete to authenticated
+  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_admin()));
+
+-- HISTÓRICO DAS CONFIGURAÇÕES: só administradores leem; ninguém grava pelo painel
+create policy config_registros_select on public.config_registros for select to authenticated
   using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_admin()));
 
 -- FAVORITAS: cada pessoa vê e mexe só nas suas, e só em mensagens que pode ver
