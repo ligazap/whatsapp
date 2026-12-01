@@ -1,6 +1,6 @@
 /**
  * login.js
- * Tela de entrada: login, cadastro (empresa nova ou convite), recuperação e
+ * Tela de entrada: login, ativação de acesso por convite (venda ou equipe), recuperação e
  * definição de nova senha. Arquivo separado (sem script inline) por causa da CSP.
  */
 import { login, cadastrar, recuperarSenha, atualizarSenha, redirecionarSeLogado, aoMudarAutenticacao } from './auth.js';
@@ -66,9 +66,9 @@ if (convite) {
 aoEnviar(document.getElementById('form-cadastro'), async () => {
   const senha = document.getElementById('cad-senha').value;
   if (senha.length < 8) throw new Error('A senha deve ter pelo menos 8 caracteres.');
-  const empresa = valor('cad-empresa');
-  if (!convite && !empresa) throw new Error('Informe o nome da sua empresa.');
-  const dados = await cadastrar(valor('cad-nome'), valor('cad-email'), senha, { empresa, convite });
+  // O LigaZap é vendido por licença: o acesso só é criado a partir de um convite
+  if (!convite) throw new Error('O acesso ao LigaZap é por convite. Abra o link que você recebeu.');
+  const dados = await cadastrar(valor('cad-nome'), valor('cad-email'), senha, { convite });
   if (dados.session) return location.replace('dashboard.html');
   toast('Conta criada! Confirme pelo link enviado ao seu e-mail.', 'sucesso', 7000);
   irPara('login');

@@ -64,11 +64,14 @@ também ficam em português.
 5. **Funções internas (`fn_*`) ficam no schema `privado`**, fora da API do PostgREST. Função nova
    chamada pelo front vai em `public` (RPC); auxiliar de política/trigger vai em `privado`, com EXECUTE
    só se a política precisar. Os testes falham se aparecer `fn_*` no `public` ou FK sem índice.
-6. Tabelas só do backend (`canais_segredos`, `status_orfaos`, `webhook_registros`): RLS ligada,
+6. **Sem auto-cadastro:** contas só nascem de convite. Empresa cliente nova: `privado.fn_criar_empresa_cliente(nome, email)`
+   (só o dono do banco executa; devolve o convite do 1º admin). **Token da Meta no Vault** (`canais_segredos.token_vault_id`);
+   o backend lê por `public.token_canal`, executável só pelo `service_role`.
+7. Tabelas só do backend (`canais_segredos`, `status_orfaos`, `webhook_registros`): RLS ligada,
    **sem políticas e sem grants** para `authenticated`. O aviso "RLS sem política" do Supabase é proposital.
-7. `service_role` **somente** na Vercel. Nunca no front, nunca em arquivo.
-8. A CSP fica em `index.html` e `dashboard.html`. Ao trocar o projeto Supabase, atualize `connect-src`.
-9. Todo conteúdo exibido passa por `escaparHtml`.
+8. `service_role` **somente** na Vercel. Nunca no front, nunca em arquivo.
+9. A CSP fica em `index.html` e `dashboard.html`. Ao trocar o projeto Supabase, atualize `connect-src`.
+10. Todo conteúdo exibido passa por `escaparHtml`.
 
 ---
 
@@ -84,8 +87,8 @@ o valor: mande `Authorization: Bearer proxy-injected`.
   ```
 - `api.vercel.com`: token da Vercel (projeto `whatsapp`, time `team_g4YEccO1omaxy8wPjzaMzI35`).
 - Hosts liberados: o Supabase do projeto, `whatsapp-ligazap.vercel.app`, `graph.facebook.com`, CDNs do front.
-- **Token da Meta** (System User, permanente): fica em `canais_segredos`. Para chamar a Graph API,
-  leia o token do banco **dentro do mesmo script** e use direto, sem imprimir.
+- **Token da Meta** (System User, permanente): fica no **Vault**. Para chamar a Graph API,
+  leia com `select public.token_canal('<canal>')` **dentro do mesmo script** e use direto, sem imprimir.
 - **Segredos nunca aparecem na saída.** Para copiar um segredo entre serviços (por exemplo, Vault →
   variável da Vercel), passe o valor por dentro de um script, sem `print`.
 - **Peça confirmação ao usuário antes** de qualquer comando que apague ou altere dados no Supabase,
@@ -104,7 +107,7 @@ avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy co
 
 ### Testes (rode antes de todo commit que mexa no código)
 ```bash
-tests/sql/run.sh                 # banco: 216 de segurança + 54 de integração (Postgres local do hook)
+tests/sql/run.sh                 # banco: 221 de segurança + 54 de integração (Postgres local do hook)
 cd backend && npm test           # webhook: 47 testes, com Supabase falso e Meta simulada
 ```
 O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem.
@@ -273,6 +276,14 @@ select jobname, schedule, active from cron.job;
   cada 8 s até responder; "Iniciar pausa agora" ou "Lembrar em 5 min"); pausa estourada também abre o alerta central.
   Configurações → Pausas mostra a linha do tempo do dia e marca em vermelho quem da mesma equipe pararia junto.
   Botão ✎ "Editar contato" no topo do chat, entre transferir e encerrar.
+- ✅ Etapa 0 (base comercial): cadastro só por convite (`LIGAZAP_SO_CONVITE`), `fn_criar_empresa_cliente` para o
+  fornecedor, token da Meta no Vault (migração automática do legado), presença em `presencas` (fora do Realtime;
+  o painel lê a cada minuto), eventos de `atendimentos` só de prévia/contadores aplicados sem nova consulta,
+  índice `atendimentos (empresa_id, criado_em)`, README atualizado.
+- 🧭 Decisões do usuário (dez/2026): licença mista (detalhes depois); conversas simultâneas sem limite; encerrar
+  sozinho após **10 min sem resposta do cliente**, enviando a mensagem de encerramento por inatividade; **menu de
+  boas-vindas** sim; anotações visíveis à empresa toda (vinculadas ao paciente); **feriados** com sugestões de
+  Natal/RN; IA, cobrança, opt-out em massa e plano do Supabase ficam para depois.
 - **Roteiro (mapeado a partir da estrutura do IZ.chat, ordem de prioridade):**
   13. Acabamento técnico: planos e cobrança.
 - ✅ Acabamento técnico, parte 1: funções `fn_*` no schema `privado` (fora da API), índices em todas as FKs

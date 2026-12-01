@@ -17,15 +17,25 @@ ligazap/
 ├── index.html               # Login, cadastro (empresa ou convite) e recuperação de senha
 ├── dashboard.html           # Painel de atendimento
 ├── .nojekyll                # Faz o GitHub Pages servir os arquivos como estão
-├── css/style.css            # Tema escuro e componentes
+├── css/style.css            # Temas claro/escuro e componentes (+ css/tailwind.css gerado por npm run css)
+├── img/                     # Ícone do LigaZap (SVG e PNG)
 ├── js/
 │   ├── supabase-client.js   # ⚙️ URL e chave anon do Supabase (EDITAR)
 │   ├── utils.js             # Escape de HTML, datas, ícones, toasts, modais
-│   ├── auth.js              # Login, cadastro, sessão, perfil
-│   ├── login.js             # Tela de entrada (index.html)
-│   ├── app.js               # Caixa de entrada, chat, ações do ticket, convites
+│   ├── auth.js / login.js   # Login, ativação por convite, sessão, perfil
+│   ├── app.js               # Caixa de entrada, chat, ações do ticket
 │   ├── realtime.js          # Assinaturas do Supabase Realtime
-│   └── modal-atendimento.js # Modal "Criar atendimento"
+│   ├── modal-atendimento.js # "Iniciar conversa"
+│   ├── contatos.js          # Módulo Contatos (ficha, grupos, vínculos, LGPD)
+│   ├── relatorios.js        # Relatórios (TME, TMA, NPS, CSV)
+│   ├── config-cadastros.js  # Configurações: usuários, equipes, canais, privacidade
+│   ├── pausas.js            # Pausas, escala por atendente e alertas
+│   ├── anotacoes.js         # Anotações do paciente (tipos, fixar, lembrete)
+│   ├── agendamentos.js      # Mensagens agendadas
+│   ├── conversa-extras.js   # Reações, busca, encaminhar, favoritas, dados da mensagem
+│   ├── midias.js            # Fotos, áudios, vídeos, documentos e galeria
+│   ├── alertas.js / notificacoes.js # Alertas na tela e notificações do navegador
+│   └── respostas.js, modelos.js, emojis.js, tema*.js
 ├── sql/
 │   ├── schema.sql           # Tabelas, triggers, RPCs, grants, RLS, Realtime
 │   ├── integracao.sql       # Aviso ao backend (pg_net) e varredura (pg_cron)
@@ -46,10 +56,16 @@ ligazap/
 
 ## 🏢 Como funcionam empresas, contas e convites
 
-- **Cadastro sem convite** (tela "Criar conta"): cria uma **empresa nova** e a pessoa vira **admin** dela. Quem se cadastra por conta própria nunca vê dados de outras empresas.
-- **Convite:** o admin clica em ⚙️ **Configurações e equipe**, informa o e-mail e a função, e recebe um **link** (`index.html?convite=…`). A pessoa se cadastra por esse link e entra direto na empresa.
+O LigaZap é vendido por **licença**: **não existe auto-cadastro**. Todo acesso nasce de um convite.
+
+- **Nova empresa cliente (fornecedor):** no SQL Editor do Supabase, rode
+  `select privado.fn_criar_empresa_cliente('Nome da Empresa', 'admin@cliente.com');`
+  O resultado é o token do convite do **primeiro administrador** (vale 14 dias). Envie a ele o link
+  `https://ligazap.github.io/whatsapp/index.html?convite=TOKEN&email=admin@cliente.com`.
+  (Um painel do fornecedor substituirá esse passo na etapa de planos e licenças.)
+- **Convite da equipe:** o admin abre ⚙️ **Configurações → Usuários e convites**, informa o e-mail e a função e recebe um **link**.
   O link vale por **7 dias**, é de **uso único** e só funciona com o **mesmo e-mail** do convite. O banco guarda apenas o *hash* do token.
-- **Desligar alguém:** `update usuarios set ativo = false where email = '…';`. A pessoa perde o acesso na hora.
+- **Desligar alguém:** Configurações → Usuários e convites → desmarcar **Acesso**. A pessoa perde o acesso na hora.
 - **Suspender um cliente:** `update empresas set ativa = false where id = '…';`. Ninguém da empresa acessa mais nada.
 
 ---
@@ -178,7 +194,7 @@ cd backend && cp .env.example .env && npm install && npm run dev
 ```
 
 ### Testes
-Banco: roda `schema.sql` e `integracao.sql` (duas vezes cada, para provar que são reexecutáveis), o `seed.sql` e mais de 70 verificações de RLS e integração num Postgres local, com uma imitação mínima do Supabase (`tests/sql/00_supabase_stub.sql`):
+Banco: roda `schema.sql` e `integracao.sql` (duas vezes cada, para provar que são reexecutáveis), o `seed.sql` e mais de 270 verificações de RLS e integração num Postgres local, com uma imitação mínima do Supabase (`tests/sql/00_supabase_stub.sql`):
 
 ```bash
 PGHOST=localhost PGUSER=postgres tests/sql/run.sh
@@ -207,7 +223,8 @@ Os dois rodam automaticamente no GitHub Actions a cada push.
 - **Atendimentos só mudam por RPC** (`assumir_atendimento`, `transferir_atendimento`, `encerrar_atendimento`, `reabrir_atendimento`, `marcar_como_lido`, `criar_atendimento`). Cada uma valida a permissão e roda numa transação.
 - **Mensagens:** o front só informa *ticket + texto*. Remetente, status e horário são definidos pelo banco. Só responde quem é responsável pelo ticket ativo (ou um gestor). Ninguém se passa por outro atendente nem forja mensagens "de sistema" ou "de cliente".
 - **Contatos:** o telefone não pode ser editado pelo front (trocar o número desviaria as respostas de um ticket).
-- **Token da Meta** em `canais_segredos`, sem nenhum privilégio para o front-end.
+- **Token da Meta** criptografado no **Vault** do Supabase (a tabela `canais_segredos` guarda só o id do segredo). Só o backend lê, pela função `token_canal`, executável apenas pelo `service_role`. O painel troca o token, mas nunca o lê de volta.
+- **Sem auto-cadastro:** contas só nascem de convite (licença vendida pelo fornecedor).
 - **Privilégios por coluna** e `anon` sem acesso a nenhuma tabela ou função.
 - Usuário desativado ou empresa suspensa = sem acesso imediato.
 - Ninguém muda a **própria** função (evita escalada e empresa sem admin).
@@ -221,11 +238,11 @@ Os dois rodam automaticamente no GitHub Actions a cada push.
 
 - **Janela de 24h da Meta:** a mensagem inicial do "Criar atendimento" só é entregue se o cliente falou com você nas últimas 24h. Fora disso, a Meta exige **template aprovado**.
 - O Tailwind é gerado estaticamente: depois de mudar classes no HTML ou no JS, rode `npm run css` (ou `npm run css:observar` enquanto edita) e versione `css/tailwind.css`. O CI recusa o push se o arquivo estiver desatualizado.
-- Contatos e Relatórios ainda não foram implementados. Em Configurações, por enquanto, só existe o convite de pessoas.
 - **Supabase Free** pausa o projeto após 7 dias sem uso e tem limite de 500 MB.
 
 ## 🧭 Roteiro
 - **Etapa A – Banco** ✅ multiempresa, convites, RPCs, RLS revisada e testes
 - **Etapa B – Front-end** ✅ sinais de mudança (fila sempre atualizada), presença por batimento, CSP, deploy só do front via GitHub Actions
 - **Etapa C – Webhook** ✅ integração via pg_net/pg_cron/Vault, varredura de mensagens presas, corrida do status "sent", testes automatizados · ⏳ deploy na Vercel e conexão com a Meta
-- **Etapa D – Comercial** templates (envio fora da janela de 24h), mídias, tela de configurações completa, relatórios, planos/cobrança, LGPD
+- **Etapa D – Comercial** ✅ templates, mídias, contatos, relatórios, configurações completas, LGPD, funções do WhatsApp, agendamentos, pausas com escala
+- **Próximas:** configurações otimizadas e auditoria · agendamentos 2.0 · automações (menu de boas-vindas, encerramento por inatividade, distribuição, feriados) · atendimento inteligente (IA) · planos, licenças e painel do fornecedor

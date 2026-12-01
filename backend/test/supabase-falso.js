@@ -138,5 +138,13 @@ export function criarSupabaseFalso(inicial = {}) {
         : { data: null, error: { message: 'Object not found' } }),
     }),
   };
-  return { tabelas, arquivos, storage, from: (nome) => new Consulta(nome) };
+  // RPCs usadas pelo backend. token_canal imita a função do banco (que lê do Vault).
+  const rpc = async (nome, args = {}) => {
+    if (nome === 'token_canal') {
+      const s = tabela('canais_segredos').find((r) => r.canal_id === args.p_canal_id);
+      return { data: s?.token_meta ?? null, error: null };
+    }
+    return { data: null, error: { message: `RPC desconhecida no Supabase falso: ${nome}` } };
+  };
+  return { tabelas, arquivos, storage, rpc, from: (nome) => new Consulta(nome) };
 }

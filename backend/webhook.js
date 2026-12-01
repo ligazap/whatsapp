@@ -352,8 +352,10 @@ const EXTENSOES = {
 };
 
 async function tokenDoCanal(canalId) {
-  const { data } = await db().from('canais_segredos').select('token_meta').eq('canal_id', canalId).maybeSingle();
-  return data?.token_meta ?? null;
+  // O token fica criptografado no Vault do Supabase; só o backend (service_role) executa esta função
+  const { data, error } = await db().rpc('token_canal', { p_canal_id: canalId });
+  if (error) throw error;
+  return data ?? null;
 }
 
 /**
@@ -747,11 +749,8 @@ async function enviarMensagemSaida(registro) {
       .single();
     if (error) throw error;
 
-    const { data: segredo, error: erroSegredo } = await db()
-      .from('canais_segredos').select('token_meta').eq('canal_id', at.canal_id).maybeSingle();
-    if (erroSegredo) throw erroSegredo;
-
-    if (!at.canal?.phone_number_id_meta || !segredo?.token_meta) return falhar('Canal sem phone_number_id ou token configurado.');
+    const token = await tokenDoCanal(at.canal_id);
+    if (!at.canal?.phone_number_id_meta || !token) return falhar('Canal sem phone_number_id ou token configurado.');
     if (at.canal.status === 'inativo') return falhar('Canal inativo.');
 
     const assinatura = await assinaturaDe(msg);
@@ -797,7 +796,7 @@ async function enviarMensagemSaida(registro) {
       `https://graph.facebook.com/${GRAPH_API_VERSION}/${encodeURIComponent(at.canal.phone_number_id_meta)}/messages`,
       {
         method: 'POST',
-        headers: { Authorization: `Bearer ${segredo.token_meta}`, 'Content-Type': 'application/json' },
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({
           messaging_product: 'whatsapp',
           recipient_type: 'individual',
@@ -868,15 +867,15 @@ export async function sincronizarModelos({ empresaId } = {}) {
 
   const resultado = { canais: 0, modelos: 0, removidos: 0, erros: [] };
   for (const canal of canais.filter((c) => c.waba_id_meta)) {
-    const { data: segredo } = await db().from('canais_segredos').select('token_meta').eq('canal_id', canal.id).maybeSingle();
-    if (!segredo?.token_meta) { resultado.erros.push(`${canal.nome}: sem token`); continue; }
+    const token = await tokenDoCanal(canal.id);
+    if (!token) { resultado.erros.push(`${canal.nome}: sem token`); continue; }
 
     const modelos = [];
     let url = `https://graph.facebook.com/${GRAPH_API_VERSION}/${encodeURIComponent(canal.waba_id_meta)}/message_templates`
       + '?fields=id,name,language,status,category,components,parameter_format&limit=100';
     let falhou = false;
     while (url) {
-      const resposta = await fetch(url, { headers: { Authorization: `Bearer ${segredo.token_meta}` }, signal: AbortSignal.timeout(15000) });
+      const resposta = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15000) });
       const json = await resposta.json().catch(() => ({}));
       if (!resposta.ok) {
         const codigo = json.error?.code ?? resposta.status;

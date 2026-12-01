@@ -118,9 +118,12 @@ create table if not exists public.canais (
 -- Só o backend (service_role) lê. Admins gravam pela RPC definir_token_canal().
 create table if not exists public.canais_segredos (
   canal_id      uuid primary key references public.canais (id) on delete cascade,
-  token_meta    text not null,
+  token_meta    text,              -- legado: migrado para o Vault (token_vault_id) e apagado daqui
   atualizado_em timestamptz not null default now()
 );
+
+alter table public.canais_segredos alter column token_meta drop not null;
+alter table public.canais_segredos add column if not exists token_vault_id uuid;
 
 -- Contatos (clientes finais de cada empresa)
 create table if not exists public.contatos (
@@ -172,6 +175,7 @@ create index if not exists atendimentos_empresa_status_idx on public.atendimento
 create index if not exists atendimentos_usuario_idx      on public.atendimentos (usuario_id);
 create index if not exists atendimentos_departamento_idx on public.atendimentos (departamento_id);
 create index if not exists atendimentos_ultima_msg_idx   on public.atendimentos (ultima_mensagem_em desc);
+create index if not exists atendimentos_empresa_criado_idx on public.atendimentos (empresa_id, criado_em);  -- relatórios por período
 
 -- Regra de negócio: no máximo UM atendimento aberto por contato em cada canal
 create unique index if not exists atendimentos_um_aberto_por_contato
@@ -659,7 +663,15 @@ end $$;
 
 -- Presença real: o front envia um "batimento" a cada minuto (registrar_presenca).
 -- Online = status_online (escolha da pessoa) e visto_em recente.
-alter table public.usuarios add column if not exists visto_em timestamptz;
+alter table public.usuarios add column if not exists visto_em timestamptz;  -- legado (ver presencas)
+create table if not exists public.presencas (
+  usuario_id uuid primary key,
+  empresa_id uuid not null,
+  visto_em   timestamptz not null default now(),
+  foreign key (usuario_id, empresa_id) references public.usuarios (id, empresa_id) on delete cascade
+);
+create index if not exists presencas_empresa_idx on public.presencas (empresa_id);
+create index if not exists presencas_usuario_empresa_idx on public.presencas (usuario_id, empresa_id);
 
 -- -----------------------------------------------------------------------------
 -- 3. FUNÇÕES AUXILIARES DE SEGURANÇA (usadas pelas políticas RLS e pelas RPCs)
@@ -1105,14 +1117,32 @@ begin
 
     update public.convites set usado_em = now() where id = v_convite.id;
   else
-    insert into public.empresas (nome)
-    values (left(coalesce(nullif(btrim(v_meta ->> 'empresa'), ''), 'Empresa de ' || v_nome), 120))
-    returning id into v_empresa;
-
-    insert into public.usuarios (empresa_id, supabase_auth_id, nome, email, funcao)
-    values (v_empresa, new.id, v_nome, lower(new.email), 'admin');
+    -- O LigaZap é vendido por licença: ninguém abre empresa sozinho.
+    -- Empresas novas nascem pela função do fornecedor privado.fn_criar_empresa_cliente (convite do 1º admin).
+    raise exception 'LIGAZAP_SO_CONVITE' using errcode = '42501';
   end if;
   return new;
+end $$;
+
+-- Fornecedor (uso interno, fora da API): cria a empresa cliente e devolve o convite do primeiro admin.
+-- Só o dono do banco executa (SQL Editor ou, no futuro, o painel do fornecedor pelo backend).
+create or replace function privado.fn_criar_empresa_cliente(p_nome text, p_email_admin text)
+returns text language plpgsql security definer set search_path = '' as $$
+declare
+  v_nome  text := btrim(coalesce(p_nome, ''));
+  v_email text := lower(btrim(coalesce(p_email_admin, '')));
+  v_token text := replace(gen_random_uuid()::text, '-', '') || replace(gen_random_uuid()::text, '-', '');
+  v_emp   uuid;
+begin
+  if char_length(v_nome) not between 1 and 120 then raise exception 'Nome da empresa inválido.' using errcode = '22023'; end if;
+  if v_email !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' then raise exception 'E-mail inválido.' using errcode = '22023'; end if;
+  if exists (select 1 from public.usuarios where email = v_email) then
+    raise exception 'Este e-mail já possui uma conta no LigaZap.' using errcode = '23505';
+  end if;
+  insert into public.empresas (nome) values (v_nome) returning id into v_emp;
+  insert into public.convites (empresa_id, email, funcao, token_hash, expira_em)
+  values (v_emp, v_email, 'admin', encode(sha256(convert_to(v_token, 'UTF8')), 'hex'), now() + interval '14 days');
+  return v_token;
 end $$;
 
 drop trigger if exists trg_auth_novo_usuario on auth.users;
@@ -1583,7 +1613,7 @@ end $$;
 -- 5.8 Gravar/trocar o token da Meta de um canal (admin). O token nunca volta ao front.
 create or replace function public.definir_token_canal(p_canal_id uuid, p_token text)
 returns void language plpgsql security definer set search_path = '' as $$
-declare v_eu public.usuarios := privado.fn_exigir_usuario();
+declare v_eu public.usuarios := privado.fn_exigir_usuario(); v_segredo uuid;
 begin
   if v_eu.funcao <> 'admin' then
     raise exception 'Apenas administradores podem configurar canais.' using errcode = '42501';
@@ -1594,8 +1624,15 @@ begin
   if char_length(btrim(coalesce(p_token, ''))) < 20 then
     raise exception 'Token inválido.' using errcode = '22023';
   end if;
-  insert into public.canais_segredos (canal_id, token_meta) values (p_canal_id, btrim(p_token))
-  on conflict (canal_id) do update set token_meta = excluded.token_meta, atualizado_em = now();
+  -- O token vai CRIPTOGRAFADO para o Vault; a tabela guarda só o id do segredo
+  select token_vault_id into v_segredo from public.canais_segredos where canal_id = p_canal_id;
+  if v_segredo is null then
+    v_segredo := vault.create_secret(btrim(p_token), 'ligazap_token_canal_' || p_canal_id::text, 'Token da Meta do canal');
+  else
+    perform vault.update_secret(v_segredo, btrim(p_token));
+  end if;
+  insert into public.canais_segredos (canal_id, token_vault_id, token_meta) values (p_canal_id, v_segredo, null)
+  on conflict (canal_id) do update set token_vault_id = excluded.token_vault_id, token_meta = null, atualizado_em = now();
 end $$;
 
 -- 5.8b Situação do token de cada canal (admin): só diz SE existe e quando mudou, nunca o valor
@@ -1613,10 +1650,32 @@ begin
     where c.empresa_id = v_eu.empresa_id;
 end $$;
 
+-- Token do canal para o BACKEND (service_role): lê do Vault. Ninguém mais executa.
+create or replace function public.token_canal(p_canal_id uuid)
+returns text language sql stable security definer set search_path = '' as $$
+  select coalesce(
+    (select d.decrypted_secret from vault.decrypted_secrets d where d.id = s.token_vault_id),
+    s.token_meta)  -- legado, até a migração rodar
+  from public.canais_segredos s where s.canal_id = p_canal_id
+$$;
+
+-- Migração: tokens antigos (texto puro) vão para o Vault e saem da tabela
+do $$
+declare r record; v_id uuid;
+begin
+  for r in select canal_id, token_meta from public.canais_segredos where token_meta is not null and token_vault_id is null loop
+    v_id := vault.create_secret(r.token_meta, 'ligazap_token_canal_' || r.canal_id::text, 'Token da Meta do canal');
+    update public.canais_segredos set token_vault_id = v_id, token_meta = null where canal_id = r.canal_id;
+  end loop;
+end $$;
+
 -- 5.9 Presença: batimento a cada minuto enquanto o painel está aberto
 create or replace function public.registrar_presenca()
 returns void language sql security definer set search_path = '' as $$
-  update public.usuarios set visto_em = now() where id = privado.fn_usuario_atual_id();
+  -- Tabela própria, FORA do Realtime: o batimento de cada pessoa não vira evento para a equipe inteira
+  insert into public.presencas (usuario_id, empresa_id, visto_em)
+  select u.id, u.empresa_id, now() from public.usuarios u where u.id = privado.fn_usuario_atual_id()
+  on conflict (usuario_id) do update set visto_em = excluded.visto_em;
 $$;
 
 -- 5.10 O próprio atendente liga/desliga o recebimento da fila de uma equipe sua
@@ -2204,6 +2263,7 @@ grant select, delete                on public.motivos to authenticated;
 grant insert (tipo, nome, ordem, ativo, pesquisa_nps, duracao_max_min, horario_inicio, horario_fim),
       update (nome, ordem, ativo, pesquisa_nps, duracao_max_min, horario_inicio, horario_fim) on public.motivos to authenticated;
 grant select                        on public.pausas_registro to authenticated;
+grant select                        on public.presencas to authenticated;
 grant select, delete                on public.pausas_escala to authenticated;
 grant insert (usuario_id, motivo_id, horario, duracao_min, dias),
       update (horario, duracao_min, dias) on public.pausas_escala to authenticated;
@@ -2265,6 +2325,11 @@ do $$ begin
   end if;
 end $$;
 
+-- Token da Meta: só o backend lê (do Vault)
+revoke all on function public.token_canal(uuid) from public, anon, authenticated;
+grant execute on function public.token_canal(uuid) to service_role;
+revoke all on function privado.fn_criar_empresa_cliente(text, text) from public, anon, authenticated;
+
 -- O backend (service_role) precisa de acesso total às tabelas
 grant all on all tables    in schema public to service_role;
 grant all on all sequences in schema public to service_role;
@@ -2292,6 +2357,7 @@ alter table public.agendamentos          enable row level security;
 alter table public.agendamento_destinos  enable row level security;
 alter table public.pausas_registro       enable row level security;
 alter table public.pausas_escala         enable row level security;
+alter table public.presencas             enable row level security;
 alter table public.modelos_mensagem      enable row level security;
 alter table public.respostas_rapidas     enable row level security;
 alter table public.anotacoes             enable row level security;
@@ -2315,7 +2381,7 @@ begin
                                'etiquetas','contato_etiquetas','motivos',
                                'campos_personalizados','grupos_contatos','grupo_contato_membros',
                                'contato_vinculos','registros_lgpd','mensagens_favoritas','agendamentos',
-                               'agendamento_destinos','pausas_registro','pausas_escala')
+                               'agendamento_destinos','pausas_registro','pausas_escala','presencas')
   loop
     execute format('drop policy if exists %I on public.%I', p.policyname, p.tablename);
   end loop;
@@ -2535,6 +2601,10 @@ create policy agendamento_destinos_select on public.agendamento_destinos for sel
 create policy pausas_registro_select on public.pausas_registro for select to authenticated
   using (empresa_id = (select privado.fn_empresa_atual())
          and (usuario_id = (select privado.fn_usuario_atual_id()) or (select privado.fn_is_gestor())));
+
+-- PRESENÇA: a equipe da empresa vê quem está online; só a RPC registrar_presenca grava
+create policy presencas_select on public.presencas for select to authenticated
+  using (empresa_id = (select privado.fn_empresa_atual()));
 
 -- ESCALA DE PAUSAS: a equipe vê (para combinar horários); admin e supervisor montam
 create policy pausas_escala_select on public.pausas_escala for select to authenticated

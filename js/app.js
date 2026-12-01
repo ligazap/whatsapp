@@ -212,9 +212,10 @@ async function atualizarModelos() {
 
 async function carregarUsuarios() {
   const { data, error } = await supabase
-    .from('usuarios').select('id, nome, codinome, ramal, email, funcao, avatar_url, status_online, visto_em, ativo, pausa_motivo, pausa_desde, pausa_limite_min').order('nome');
+    .from('usuarios').select('id, nome, codinome, ramal, email, funcao, avatar_url, status_online, ativo, pausa_motivo, pausa_desde, pausa_limite_min').order('nome');
   if (error) throw error;
   estado.usuarios = data;
+  await atualizarPresencas();
 }
 
 async function carregarAtendimentos() {
@@ -1105,12 +1106,21 @@ function estaOnline(u) {
   return Boolean(u?.status_online && u.visto_em && Date.now() - new Date(u.visto_em).getTime() < LIMITE_PRESENCA_MS);
 }
 
+/** Quem está online: a presença fica numa tabela fora do tempo real (lida a cada minuto). */
+async function atualizarPresencas() {
+  const { data } = await supabase.from('presencas').select('usuario_id, visto_em');
+  const visto = new Map((data ?? []).map((p) => [p.usuario_id, p.visto_em]));
+  for (const u of estado.usuarios) u.visto_em = visto.get(u.id) ?? null;
+}
+
 function iniciarPresenca() {
   const bater = () => supabase.rpc('registrar_presenca').then(({ error }) => {
     if (error) console.warn('Falha ao registrar presença', error.message);
   });
   bater();
   setInterval(bater, INTERVALO_PRESENCA_MS);
+  atualizarPresencas();
+  setInterval(atualizarPresencas, INTERVALO_PRESENCA_MS);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) bater(); });
 }
 
@@ -1693,7 +1703,16 @@ function tratarEventoAtendimento(payload) {
   }
   const novo = payload.new;
   if (payload.eventType === 'INSERT' && novo.status === 'pendente') tocarNotificacao();
-  // O payload não traz os relacionamentos (contato, departamento…), então buscamos a linha completa
+  // Mudança só de prévia/contadores (a cada mensagem): aplica o próprio evento, sem nova consulta.
+  // Mudou dono, situação, equipe, contato ou canal: busca a linha completa (com relacionamentos).
+  const atual = estado.atendimentos.get(novo.id);
+  const estrutural = ['status', 'usuario_id', 'departamento_id', 'contato_id', 'canal_id'];
+  if (payload.eventType === 'UPDATE' && atual && estrutural.every((c) => !(c in novo) || novo[c] === atual[c])) {
+    Object.assign(atual, novo); // o evento só traz colunas da tabela: relacionamentos (contato, canal…) continuam
+    renderizarLista();
+    if (estado.selecionadoId === novo.id) { renderizarCabecalho(); renderizarInfoTicket(); }
+    return;
+  }
   agendarRecarga(novo.id);
 }
 

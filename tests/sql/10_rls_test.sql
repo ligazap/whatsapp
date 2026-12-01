@@ -47,11 +47,16 @@ grant execute on function teste.passa(text, text) to public;
 -- -----------------------------------------------------------------------------
 -- Cadastros
 -- -----------------------------------------------------------------------------
+select teste.falha('cadastro sem convite é recusado (LigaZap é vendido por licença)',
+  $$insert into auth.users (email, raw_user_meta_data) values ('curioso@x.com', '{"nome":"Curioso","empresa":"Minha Empresa"}')$$,
+  'SO_CONVITE');
+select privado.fn_criar_empresa_cliente('Loja A', 'ana@loja-a.com') as token_ana \gset
+select privado.fn_criar_empresa_cliente('Loja B', 'bruno@loja-b.com') as token_bruno \gset
 insert into auth.users (email, raw_user_meta_data) values
-  ('ana@loja-a.com', '{"nome":"Ana Admin","empresa":"Loja A"}'),
-  ('bruno@loja-b.com', '{"nome":"Bruno B","empresa":"Loja B"}');
+  ('ana@loja-a.com', jsonb_build_object('nome', 'Ana Admin', 'convite', :'token_ana')),
+  ('bruno@loja-b.com', jsonb_build_object('nome', 'Bruno B', 'convite', :'token_bruno'));
 
-select teste.ok('cadastro sem convite cria empresa própria e vira admin',
+select teste.ok('empresa criada pelo fornecedor; o primeiro acesso entra como admin',
   (select count(distinct empresa_id) = 2 and bool_and(funcao = 'admin') from public.usuarios));
 select teste.ok('nome da empresa vem do cadastro',
   exists (select 1 from public.empresas where nome = 'Loja A'));
@@ -264,10 +269,10 @@ select teste.falha('front não grava sinais',
   $$insert into public.atendimentos_sinais (atendimento_id, empresa_id, status) values (gen_random_uuid(), gen_random_uuid(), 'ativo')$$,
   'permission denied');
 select teste.passa('registrar_presenca funciona', 'select public.registrar_presenca()');
-select teste.ok('presença grava visto_em',
-  (select visto_em > now() - interval '1 minute' from public.usuarios where email = 'sergio@loja-a.com'));
-select teste.falha('front não forja visto_em diretamente',
-  $$update public.usuarios set visto_em = now() + interval '1 day' where email = 'sergio@loja-a.com'$$, 'permission denied');
+select teste.ok('presença grava o batimento na tabela própria (fora do tempo real)',
+  (select p.visto_em > now() - interval '1 minute' from public.presencas p join public.usuarios u on u.id = p.usuario_id where u.email = 'sergio@loja-a.com'));
+select teste.falha('front não forja a presença diretamente',
+  $$update public.presencas set visto_em = now() + interval '1 day'$$, 'permission denied');
 reset role;
 
 select set_config('request.jwt.claim.sub', teste.uid('bruno@loja-b.com'), false);
@@ -711,6 +716,18 @@ select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
 set role authenticated;
 select teste.passa('admin informa o WABA do canal', format($$update public.canais set waba_id_meta = '123456789' where id = %L$$, :'canal_a'));
 select teste.passa('admin grava o token do canal', format($$select public.definir_token_canal(%L, 'EAAG-token-de-teste-com-mais-de-20')$$, :'canal_a'));
+select teste.falha('usuário logado não lê o token (nem pela função do backend)', format($$select public.token_canal(%L)$$, :'canal_a'), 'permission denied');
+select teste.falha('usuário logado não cria empresa cliente', $$select privado.fn_criar_empresa_cliente('X', 'x@x.com')$$, 'permission denied');
+reset role;
+select teste.ok('token vai criptografado para o Vault e não fica em texto na tabela',
+  (select token_meta is null and token_vault_id is not null from public.canais_segredos where canal_id = :'canal_a')
+  and (select decrypted_secret = 'EAAG-token-de-teste-com-mais-de-20' from vault.decrypted_secrets
+       where id = (select token_vault_id from public.canais_segredos where canal_id = :'canal_a')));
+set role service_role;
+select teste.ok('o backend lê o token pela função', (select public.token_canal(:'canal_a') = 'EAAG-token-de-teste-com-mais-de-20'));
+reset role;
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
 select teste.ok('situação do token mostra só a data, para o canal da empresa',
   (select count(*) = 1 and bool_and(token_atualizado_em is not null) from public.situacao_tokens_canais() where canal_id = :'canal_a'));
 select teste.ok('a situação do token não traz o valor do token',

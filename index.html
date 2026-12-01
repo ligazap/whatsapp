@@ -77,16 +77,16 @@
           </div>
           <p class="erro hidden" data-erro></p>
           <button type="submit" class="btn btn-primario w-full justify-center py-2.5">Entrar</button>
-          <p class="text-sm text-suave text-center">Primeiro acesso? <button type="button" class="link" data-ir="cadastro">Criar conta</button></p>
+          <p class="text-sm text-suave text-center">Primeiro acesso? Use o <b>link de convite</b> que você recebeu por e-mail ou do administrador da sua empresa.</p>
         </form>
 
         <!-- Cadastro -->
         <form id="form-cadastro" class="space-y-4 hidden" data-tela="cadastro">
           <div class="mb-6">
-            <h2 class="text-2xl font-semibold">Criar conta</h2>
-            <p id="cad-subtitulo" class="text-sm text-suave mt-1">Cadastre sua empresa. Você será o administrador e poderá convidar sua equipe.</p>
+            <h2 class="text-2xl font-semibold">Ativar acesso</h2>
+            <p id="cad-subtitulo" class="text-sm text-suave mt-1">Você foi convidado para o LigaZap. Use o mesmo e-mail que recebeu o convite.</p>
           </div>
-          <div id="cad-bloco-empresa">
+          <div id="cad-bloco-empresa" class="hidden">
             <label class="rotulo" for="cad-empresa">Nome da empresa</label>
             <input id="cad-empresa" class="campo" autocomplete="organization" maxlength="120" placeholder="Sua empresa" />
           </div>
@@ -103,7 +103,7 @@
             <input id="cad-senha" type="password" class="campo" autocomplete="new-password" required minlength="8" placeholder="Mínimo de 8 caracteres" />
           </div>
           <p class="erro hidden" data-erro></p>
-          <button type="submit" class="btn btn-primario w-full justify-center py-2.5">Criar conta</button>
+          <button type="submit" class="btn btn-primario w-full justify-center py-2.5">Ativar acesso</button>
           <p class="text-sm text-suave text-center">Já tem conta? <button type="button" class="link" data-ir="login">Entrar</button></p>
         </form>
 
