@@ -7,7 +7,7 @@
  * O token da Meta nunca volta para o navegador: só se sabe SE existe e quando mudou.
  */
 import { supabase } from './supabase-client.js';
-import { escaparHtml, toast, formatarDataHora } from './utils.js';
+import { escaparHtml, toast, formatarDataHora, confirmar } from './utils.js';
 
 const $ = (id) => document.getElementById(id);
 const FUNCOES = { atendente: 'Atendente', supervisor: 'Supervisor', admin: 'Administrador' };
@@ -148,7 +148,7 @@ async function cliquePerfis(ev) {
     $('perfil-acesso-nome').focus();
     return;
   }
-  if (!confirm(`Apagar o perfil "${p.nome}"? Quem o usa fica só com as permissões de atendente.`)) return;
+  if (!await confirmar(`Apagar o perfil "${p.nome}"? Quem o usa fica só com as permissões de atendente.`)) return;
   const { error } = await supabase.from('perfis_acesso').delete().eq('id', p.id);
   if (error) return toast(error.message, 'erro');
   await carregarCadastros();
@@ -190,7 +190,7 @@ async function mudarUsuario(ev) {
   if (!id) return;
   const u = usuarios.find((x) => x.id === id);
   const dados = sel ? { funcao: sel.value } : { ativo: chk.checked };
-  if (chk && !chk.checked && !confirm(`Desativar o acesso de ${u.nome}? A pessoa sai do sistema e deixa de receber atendimentos. Os atendimentos em andamento continuam com ela até serem transferidos.`)) {
+  if (chk && !chk.checked && !await confirmar(`Desativar o acesso de ${u.nome}? A pessoa sai do sistema e deixa de receber atendimentos. Os atendimentos em andamento continuam com ela até serem transferidos.`)) {
     chk.checked = true;
     return;
   }
@@ -225,7 +225,7 @@ export async function carregarConvites() {
 
 async function revogarConvite(ev) {
   const b = ev.target.closest('[data-revogar]');
-  if (!b || !confirm('Revogar este convite? O link deixa de funcionar.')) return;
+  if (!b || !await confirmar('Revogar este convite? O link deixa de funcionar.')) return;
   const { error } = await supabase.from('convites').delete().eq('id', b.dataset.revogar);
   if (error) return toast(error.message, 'erro');
   await carregarConvites();
@@ -286,7 +286,7 @@ async function cliqueEquipes(ev) {
     await ctx.aoMudar();
   } else if (apagar) {
     const d = departamentos.find((x) => x.id === apagar.dataset.apagarEquipe);
-    if (!confirm(`Apagar a equipe "${d.nome}"? Os atendimentos dela vão para a fila geral.`)) return;
+    if (!await confirmar(`Apagar a equipe "${d.nome}"? Os atendimentos dela vão para a fila geral.`)) return;
     const { error } = await supabase.from('departamentos').delete().eq('id', d.id);
     if (error) return toast(error.message, 'erro');
     await carregarCadastros();
@@ -407,7 +407,7 @@ function cliqueCanais(ev) {
 
 async function apagarCanal(id) {
   const c = canais.find((x) => x.id === id);
-  if (!confirm(`Apagar o canal "${c.nome}"? Os modelos e o token dele também serão apagados.`)) return;
+  if (!await confirmar(`Apagar o canal "${c.nome}"? Os modelos e o token dele também serão apagados.`)) return;
   const { error } = await supabase.from('canais').delete().eq('id', id);
   if (error) {
     return toast(error.code === '23503'
@@ -485,7 +485,7 @@ async function carregarPrivacidade() {
 
 async function salvarRetencao() {
   const valor = $('retencao-dias').value ? Number($('retencao-dias').value) : null;
-  if (valor && !confirm(`Apagar o texto e os arquivos das conversas encerradas há mais de ${valor} dias, todos os dias? O que já passou do prazo será apagado na próxima madrugada e não pode ser recuperado.`)) return;
+  if (valor && !await confirmar(`Apagar o texto e os arquivos das conversas encerradas há mais de ${valor} dias, todos os dias? O que já passou do prazo será apagado na próxima madrugada e não pode ser recuperado.`)) return;
   const { error } = await supabase.from('empresas').update({ retencao_dias: valor }).eq('id', ctx.perfil().empresa_id);
   if (error) return toast(error.message, 'erro');
   toast(valor ? 'Prazo de guarda ativado.' : 'Prazo de guarda desligado: as conversas ficam guardadas.', 'sucesso', 3000);

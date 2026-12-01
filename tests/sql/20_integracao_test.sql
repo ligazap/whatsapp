@@ -538,6 +538,54 @@ set role authenticated;
 select teste.falha('outra empresa não usa o canal de A', format($$select public.verificar_canal(%L)$$, :'canal'), 'Canal inválido');
 reset role;
 
+-- Alertas de pausa por Web Push (LigaZap fechado)
+select id as u_push from public.usuarios where email = 'ana@loja-a.com' \gset
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select teste.falha('inscrição sem https é recusada', $$select public.salvar_inscricao_push('http://x', 'k', 'a')$$, 'inválida');
+select teste.passa('atendente autoriza os alertas neste navegador', $$select public.salvar_inscricao_push('https://push.exemplo/abc', 'BChave', 'segredo', 'Chrome no Windows')$$);
+select teste.ok('a pessoa vê a própria inscrição', (select count(*) = 1 from public.push_inscricoes));
+select teste.falha('o painel não chama a reserva de alertas (só o backend)', $$select * from public.reservar_alertas_pausa()$$, 'permission denied');
+reset role;
+select set_config('request.jwt.claim.sub', teste.uid('bruno@loja-b.com'), false);
+set role authenticated;
+select teste.ok('outra empresa não vê inscrições de A', (select count(*) = 0 from public.push_inscricoes));
+reset role;
+set role service_role;
+insert into public.motivos (empresa_id, tipo, nome, duracao_max_min) values (:'emp', 'pausa', 'Lanche Push', 15) returning id as mot_push \gset
+insert into public.pausas_escala (empresa_id, usuario_id, motivo_id, horario, dias)
+values (:'emp', :'u_push', :'mot_push', ((now() at time zone 'America/Fortaleza') - interval '1 minute')::time(0), '{1,2,3,4,5,6,7}');
+update public.usuarios set status_online = true where id = :'u_push';
+reset role;
+select teste.ok('há alerta pendente para o pg_cron chamar o backend', privado.fn_ha_alertas_pausa());
+set role service_role;
+select count(*) as n1 from public.reservar_alertas_pausa() where usuario_id = :'u_push' and titulo = 'Hora da sua pausa: Lanche Push' \gset
+select count(*) as n2 from public.reservar_alertas_pausa() where usuario_id = :'u_push' and tag = 'pausa-escala' \gset
+reset role;
+select teste.ok('hora da escala: avisa uma vez só', :n1 = 1 and :n2 = 0);
+update public.usuarios set status_online = false, pausa_motivo = 'Lanche Push', pausa_motivo_id = :'mot_push',
+  pausa_desde = now() - interval '17 minutes', pausa_limite_min = 15 where id = :'u_push';
+set role service_role;
+select count(*) as n3 from public.reservar_alertas_pausa() where usuario_id = :'u_push' and tag = 'pausa-estouro' and corpo like 'Lanche Push: limite de 15 min%' \gset
+select count(*) as n4 from public.reservar_alertas_pausa() where usuario_id = :'u_push' and tag = 'pausa-estouro' \gset
+reset role;
+select teste.ok('pausa estourada: avisa e não repete no mesmo intervalo de 5 min', :n3 = 1 and :n4 = 0);
+update public.usuarios set pausa_desde = now() - interval '11 minutes' where id = :'u_push';
+set role service_role;
+select count(*) as n5 from public.reservar_alertas_pausa() where usuario_id = :'u_push' and tag = 'pausa-fim' \gset
+reset role;
+select teste.ok('faltando 5 minutos para o fim da pausa: avisa', :n5 = 1);
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select public.remover_inscricao_push('https://push.exemplo/abc');
+select teste.ok('a pessoa desliga os alertas neste navegador', (select count(*) = 0 from public.push_inscricoes));
+reset role;
+update public.usuarios set status_online = false, pausa_motivo = null, pausa_motivo_id = null, pausa_desde = null, pausa_limite_min = null where id = :'u_push';
+delete from public.pausas_escala where usuario_id = :'u_push';
+set role service_role;
+select teste.ok('sem inscrição, nenhum alerta é reservado', (select count(*) = 0 from public.reservar_alertas_pausa()));
+reset role;
+
 -- Favoritas, encaminhada e horários de entrega
 select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
 set role authenticated;

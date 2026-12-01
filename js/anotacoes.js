@@ -7,7 +7,7 @@
  *   • lembrete com data e hora: na hora marcada, quem criou recebe um alerta com som e notificação.
  */
 import { supabase } from './supabase-client.js';
-import { escaparHtml, toast, abrirModal, formatarDataHora, icone } from './utils.js';
+import { escaparHtml, toast, abrirModal, formatarDataHora, icone, confirmar } from './utils.js';
 import { mostrarAlerta } from './alertas.js';
 
 const $ = (id) => document.getElementById(id);
@@ -193,7 +193,7 @@ async function cliqueLista(ev) {
     return;
   }
   if (id('data-apagar-nota')) {
-    if (!confirm('Apagar esta anotação?')) return;
+    if (!await confirmar('Apagar esta anotação?')) return;
     const { error } = await supabase.from('anotacoes').delete().eq('id', id('data-apagar-nota'));
     if (error) return toast(error.message, 'erro');
     await carregarAnotacoes(contatoAtual);

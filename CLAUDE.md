@@ -107,8 +107,8 @@ avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy co
 
 ### Testes (rode antes de todo commit que mexa no código)
 ```bash
-tests/sql/run.sh                 # banco: 304 de segurança + 125 de integração (Postgres local do hook)
-cd backend && npm test           # webhook: 52 testes, com Supabase falso e Meta simulada
+tests/sql/run.sh                 # banco: 304 de segurança + 136 de integração (Postgres local do hook)
+cd backend && npm test           # webhook: 53 testes, com Supabase falso e Meta simulada
 ```
 O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem.
 **Mudou classes do Tailwind no HTML/JS?** Rode `npm run css` e versione `css/tailwind.css`: o CI confere
@@ -374,3 +374,14 @@ select jobname, schedule, active from cron.job;
   11. **Perfis de permissão** (`perfis_acesso`, `usuarios.perfil_acesso_id`, RPCs `definir_perfil_acesso`/`minhas_permissoes`):
      permissões extras para atendentes (`ver_todas_filas`, `relatorios_empresa`, `agendar_em_massa`, `gerenciar_contatos`,
      `gerenciar_respostas`, `painel_supervisao`), conferidas no banco por `privado.fn_tem_permissao` (gestor tem todas).
+- ✅ Diálogo de confirmação no estilo do WhatsApp Web: `confirmar(texto, {ok, perigo})` em `js/utils.js` (Promise; título =
+  primeira parte antes de "\n\n"; Esc cancela, Enter confirma). **Não use `confirm()` nativo.** `fecharModal` aceita
+  `antesDeFechar` assíncrono e `podeSair` (alterações não salvas) devolve `true` ou uma Promise.
+- ✅ Alertas de pausa com o LigaZap fechado (Web Push + aplicativo instalável): `sw.js` e `manifest.webmanifest` na raiz (entram
+  no `cp` do CI), `js/push.js` (chave VAPID **pública**), menu do atendente → "Alertas de pausa com o LigaZap fechado" e "Instalar
+  o LigaZap no computador". Tabelas `push_inscricoes` (cada um vê as suas; só pelas RPCs `salvar_inscricao_push`/
+  `remover_inscricao_push`) e `push_enviados` (sem acesso do painel). pg_cron `ligazap-push-pausas` (a cada minuto, só se
+  `privado.fn_ha_alertas_pausa()`) → backend `push_pausas` → RPC `reservar_alertas_pausa` (só `service_role`; escala na hora,
+  5 min antes do fim e estouro a cada 5 min, sem repetir) → `web-push`. Chave privada só na Vercel (`VAPID_PRIVATE_KEY`).
+  Precisa do navegador aberto em segundo plano; a notificação do sistema usa o som do Windows. Com o site aberto, a pausa
+  tem som próprio (`tocarAlertaPausa`, alertas com `som: 'pausa'`).

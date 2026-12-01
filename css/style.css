@@ -920,6 +920,29 @@ body.modo-relatorios #painel-lista, body.modo-relatorios #painel-chat, body.modo
 .optout-caixa.saiu { background: rgb(var(--cor-perigo) / .08); }
 .chip-optout { opacity: .75; text-decoration: line-through; text-decoration-color: rgb(var(--cor-perigo) / .6); }
 
+/* Confirmação no estilo do WhatsApp Web */
+.zap-confirmar { position: fixed; inset: 0; z-index: 9999; display: grid; place-items: center; padding: 1rem;
+  background: rgb(240 242 245 / .82); opacity: 0; transition: opacity .14s ease; }
+:root[data-tema="escuro"] .zap-confirmar { background: rgb(11 20 26 / .82); }
+.zap-confirmar.aberto { opacity: 1; }
+.zap-confirmar-caixa { width: min(500px, 100%); padding: 22px 24px 20px; border-radius: 3px;
+  background: rgb(var(--cor-painel)); box-shadow: 0 17px 50px 0 rgb(11 20 26 / .19), 0 12px 15px 0 rgb(11 20 26 / .24);
+  transform: scale(.96); transition: transform .14s ease; }
+.zap-confirmar.aberto .zap-confirmar-caixa { transform: none; }
+.zap-confirmar-titulo { font-size: 20px; font-weight: 400; line-height: 1.3; color: rgb(var(--cor-texto)); margin-bottom: 12px; }
+.zap-confirmar-texto { font-size: 14.2px; line-height: 20px; color: rgb(var(--cor-suave)); white-space: pre-line; }
+.zap-confirmar-botoes { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; margin-top: 26px; }
+.zap-botao { min-width: 92px; padding: 9px 24px; border-radius: 24px; font-size: 14px; font-weight: 500; line-height: 1.2;
+  transition: background-color .12s, box-shadow .12s; }
+.zap-botao:focus-visible { outline: 2px solid rgb(var(--cor-destaque)); outline-offset: 2px; }
+.zap-botao-secundario { color: rgb(var(--cor-destaque-forte)); background: transparent; border: 1px solid rgb(var(--cor-borda)); }
+.zap-botao-secundario:hover { background: rgb(var(--cor-elevado)); box-shadow: 0 1px 2px rgb(11 20 26 / .12); }
+.zap-botao-primario { color: #fff; background: #008069; border: 1px solid #008069; }
+:root[data-tema="escuro"] .zap-botao-primario { color: #111b21; background: #00a884; border-color: #00a884; }
+.zap-botao-primario:hover { background: #017561; box-shadow: 0 1px 3px rgb(11 20 26 / .25); }
+.zap-botao-perigo { color: #fff; background: #ea0038; border: 1px solid #ea0038; }
+.zap-botao-perigo:hover { background: #d10032; box-shadow: 0 1px 3px rgb(11 20 26 / .25); }
+
 /* Primeiros passos, modelos e perfis */
 .pp-barra { height: 8px; border-radius: 999px; background: rgb(var(--cor-elevado)); margin-top: .5rem; overflow: hidden; }
 .pp-barra span { display: block; height: 100%; border-radius: 999px; background: rgb(var(--cor-destaque)); transition: width .4s; }

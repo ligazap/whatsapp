@@ -237,6 +237,13 @@ select cron.schedule(
   $$ select privado.fn_automacoes() $$
 );
 
+-- Alertas de pausa com o LigaZap fechado (Web Push): a cada minuto, só chama o backend quando há aviso
+select cron.schedule(
+  'ligazap-push-pausas',
+  '* * * * *',
+  $$ select privado.fn_avisar_backend('{"tipo": "push_pausas"}'::jsonb) where privado.fn_ha_alertas_pausa() $$
+);
+
 -- LGPD: prazo de guarda das conversas encerradas (empresas.retencao_dias), todo dia de madrugada
 select cron.schedule(
   'ligazap-prazo-guarda',

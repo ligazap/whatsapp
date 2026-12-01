@@ -6,6 +6,8 @@
  *   • quem salva chama limpar(secao).
  * Também cuida da busca no menu lateral.
  */
+import { confirmar } from '../utils.js';
+
 const pendentes = new Set();
 
 const secaoDe = (el) => el.closest('[data-painel-config]')?.dataset.painelConfig;
@@ -31,14 +33,15 @@ export function limpar(secao) {
 
 export const temAlteracoes = (secao) => (secao ? pendentes.has(secao) : pendentes.size > 0);
 
-/** true = pode sair (sem pendências, ou a pessoa aceitou descartar). */
+/**
+ * Pode sair? Sem pendências responde na hora (true); com pendências pergunta e devolve uma Promise<boolean>.
+ */
 export function podeSair(secao) {
   const lista = secao ? [secao].filter((s) => pendentes.has(s)) : [...pendentes];
   if (!lista.length) return true;
   const nomes = lista.map((s) => document.querySelector(`[data-config="${s}"] b`)?.textContent ?? s).join(', ');
-  if (!confirm(`Há alterações não salvas em: ${nomes}.\n\nSair sem salvar?`)) return false;
-  limpar(secao);
-  return true;
+  return confirmar(`Sair sem salvar?\n\nHá alterações não salvas em ${nomes}. Se sair agora, elas serão perdidas.`,
+    { ok: 'Sair sem salvar', perigo: true }).then((ok) => { if (ok) limpar(secao); return ok; });
 }
 
 export function inicializarAlteracoes() {

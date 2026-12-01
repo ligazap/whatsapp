@@ -29,12 +29,12 @@ import { inicializarMidias, htmlMidia, textoVisivel, hidratarMidias, abrirGaleri
 import { alternarTema } from './tema.js';
 import { iniciarAlertaDemora } from './demora.js';
 import { chaveMarca } from './marcas.js';
+import * as push from './push.js';
 import { janelaAberta, carregarModelos, preencherSeletor, montarCampos, lerParametros, validarParametros } from './modelos.js';
 import {
   escaparHtml, iniciais, corAvatar, formatarTelefone, formatarHora, formatarHoraLista,
   formatarSeparador, formatarDataHora, debounce, toast, abrirModal, fecharModal,
-  registrarModaisGlobais, hidratarIcones, icone, tocarNotificacao,
-} from './utils.js';
+  registrarModaisGlobais, hidratarIcones, icone, tocarNotificacao, confirmar } from './utils.js';
 
 // ---------------------------------------------------------------------------
 // Estado
@@ -779,7 +779,7 @@ const acaoEncerrar = () => comTrava(async () => {
     abrirModal($('modal-tabulacao'));
     return;
   }
-  if (!confirm(`Encerrar o atendimento ${a.codigo_ticket} de ${a.contato?.nome}?`)) return;
+  if (!await confirmar(`Encerrar o atendimento ${a.codigo_ticket} de ${a.contato?.nome}?`)) return;
   await finalizar(a, null);
 });
 
@@ -1214,9 +1214,9 @@ async function carregarSecaoConfig(aba) {
 
 const secaoConfigAtual = () => document.querySelector('.config-nav [data-config].ativa')?.dataset.config;
 
-function trocarAbaConfig(aba) {
+async function trocarAbaConfig(aba) {
   const atual = secaoConfigAtual();
-  if (atual && atual !== aba && !podeSair(atual)) return;
+  if (atual && atual !== aba && !(await podeSair(atual))) return;
   document.querySelectorAll('[data-config]').forEach((b) => b.classList.toggle('ativa', b.dataset.config === aba));
   document.querySelectorAll('[data-painel-config]').forEach((p) => p.classList.toggle('hidden', p.dataset.painelConfig !== aba));
   document.querySelector('.config-conteudo')?.scrollTo({ top: 0 });
@@ -1328,7 +1328,7 @@ async function apagarMotivo(ev) {
   const b = ev.target.closest('[data-apagar-motivo]');
   if (!b) return;
   const m = estado.motivos.find((x) => x.id === b.dataset.apagarMotivo);
-  if (!confirm(`Apagar o motivo "${m.nome}"?`)) return;
+  if (!await confirmar(`Apagar o motivo "${m.nome}"?`)) return;
   const { error } = await supabase.from('motivos').delete().eq('id', m.id);
   if (error) return toast(error.message, 'erro');
   await carregarMotivos();
@@ -1361,7 +1361,7 @@ async function apagarCampo(ev) {
   const b = ev.target.closest('[data-apagar-campo]');
   if (!b) return;
   const c = estado.campos.find((x) => x.id === b.dataset.apagarCampo);
-  if (!confirm(`Apagar a variável "${c.rotulo}"? Os valores já preenchidos deixam de aparecer.`)) return;
+  if (!await confirmar(`Apagar a variável "${c.rotulo}"? Os valores já preenchidos deixam de aparecer.`)) return;
   const { error } = await supabase.from('campos_personalizados').delete().eq('id', c.id);
   if (error) return toast(error.message, 'erro');
   await carregarCampos();
@@ -1572,7 +1572,7 @@ async function apagarEtiqueta(ev) {
   const b = ev.target.closest('[data-apagar-etiqueta]');
   if (!b || !ehGestor()) return;
   const e = estado.etiquetas.find((x) => x.id === b.dataset.apagarEtiqueta);
-  if (!confirm(`Apagar a etiqueta "${e.nome}"? Ela sai de todos os contatos.`)) return;
+  if (!await confirmar(`Apagar a etiqueta "${e.nome}"? Ela sai de todos os contatos.`)) return;
   const { error } = await supabase.from('etiquetas').delete().eq('id', e.id);
   if (error) return toast(error.message, 'erro');
   await carregarEtiquetas();
@@ -1588,7 +1588,7 @@ async function enviarAnexoResposta(r) {
   if (!a || !r?.midia_caminho) return;
   if (!podeResponder(a)) return toast('Assuma a conversa para enviar o arquivo da resposta.', 'aviso');
   if (!janelaAberta(a)) return toast('Janela de 24 h fechada: o arquivo não pode ser enviado agora (regra do WhatsApp).', 'aviso', 5000);
-  if (!confirm(`Enviar também o arquivo "${r.midia_nome ?? 'anexo'}" desta resposta?`)) return;
+  if (!await confirmar(`Enviar também o arquivo "${r.midia_nome ?? 'anexo'}" desta resposta?`)) return;
   const nome = (r.midia_nome ?? 'arquivo').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w.-]+/g, '_').slice(-80);
   const destino = `${estado.perfil.empresa_id}/${a.id}/${crypto.randomUUID()}-${nome}`;
   const { error: e1 } = await supabase.storage.from('midias').copy(r.midia_caminho, destino);
@@ -1622,6 +1622,11 @@ async function alternarMenuPerfil() {
           <span class="chave ${d.recebendo ? 'ligada' : ''}"></span>${escaparHtml(d.departamento?.nome ?? 'Equipe')}
         </button>`).join('')
       : `<p class="text-xs text-suave">Você ainda não está em nenhuma equipe${ehGestor() ? ' (gestores veem todas as filas)' : ''}.</p>`;
+}
+
+async function atualizarTextoPush() {
+  $('opcao-push').classList.toggle('hidden', !push.suportado());
+  $('texto-push').textContent = (await push.ativo()) ? 'Desligar alertas de pausa com o LigaZap fechado' : 'Alertas de pausa com o LigaZap fechado';
 }
 
 function atualizarTextoNotificacoes() {
@@ -2073,6 +2078,25 @@ function vincularEventos() {
   $('btn-status').addEventListener('click', alternarMenuPerfil);
   $('perfil-abrir-menu').addEventListener('click', alternarMenuPerfil);
   $('opcao-som').addEventListener('click', alternarSom);
+  push.prepararInstalacao((pode) => $('opcao-instalar').classList.toggle('hidden', !pode));
+  push.renovar();
+  $('opcao-instalar').addEventListener('click', async () => {
+    fecharMenus();
+    if (await push.instalar()) toast('LigaZap instalado: ele aparece no menu Iniciar e na área de trabalho.', 'sucesso', 5000);
+  });
+  $('opcao-push').addEventListener('click', async () => {
+    if (!push.suportado()) return toast('Este navegador não recebe alertas com o site fechado. Use o Chrome ou o Edge no computador.', 'aviso', 7000);
+    if (await push.ativo()) {
+      if (!await confirmar('Desligar os alertas de pausa com o LigaZap fechado?\n\nNeste computador, você só será avisado da pausa com o LigaZap aberto.', { ok: 'Desligar' })) return;
+      await push.desativar();
+      toast('Alertas com o LigaZap fechado desligados neste computador.', 'info', 3000);
+    } else {
+      const r = await push.ativar();
+      if (!r.ok) return toast(r.motivo, 'aviso', 7000);
+      toast('Pronto! Na hora da pausa, um aviso aparece no canto da tela mesmo com o LigaZap fechado (o navegador precisa estar aberto em segundo plano).', 'sucesso', 8000);
+    }
+    atualizarTextoPush();
+  });
   $('opcao-notificacoes').addEventListener('click', async () => {
     const r = await alternarNotificacoes();
     if (!r.ok) return toast(r.motivo, 'aviso', 7000);
@@ -2080,6 +2104,7 @@ function vincularEventos() {
     toast(r.ligadas ? 'Notificações na área de trabalho ligadas.' : 'Notificações na área de trabalho desligadas.', 'info', 2500);
   });
   atualizarTextoNotificacoes();
+  atualizarTextoPush();
   $('opcao-perfil').addEventListener('click', () => {
     $('perfil-novo-nome').value = estado.perfil.nome;
     $('perfil-codinome').value = estado.perfil.codinome ?? '';

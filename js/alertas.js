@@ -4,7 +4,7 @@
  * Usados nos lembretes das anotações e nos avisos de pausa. Cada alerta pode tocar som,
  * mostrar notificação na área de trabalho e ter um botão de ação.
  */
-import { escaparHtml, tocarNotificacao } from './utils.js';
+import { escaparHtml, tocarNotificacao, tocarAlertaPausa } from './utils.js';
 import { notificar } from './notificacoes.js';
 
 const acoes = new Map(); // id → função do botão
@@ -52,7 +52,7 @@ export function mostrarAlerta({ id, titulo, texto = '', tipo = 'info', acao, som
       </div>
       <button type="button" class="alerta-fechar" data-fechar-alerta title="Fechar">✕</button>
     </div>`);
-  if (som) tocarNotificacao();
+  if (som === 'pausa') tocarAlertaPausa(); else if (som) tocarNotificacao();
   // Na área de trabalho, quem chama pode trocar o texto (ex.: não expor o conteúdo de uma anotação)
   if (desktop) notificar({ titulo, corpo: corpoDesktop ?? texto, tag: id, aoClicar: acao?.fn, forcar: true });
 }
@@ -101,8 +101,9 @@ export function mostrarAlertaCentral({ titulo, texto = '', icone = '⏰', tipo =
   });
   document.body.appendChild(el);
   el.querySelector('.btn-primario, .btn')?.focus();
-  tocarNotificacao();
-  somCentral = setInterval(tocarNotificacao, 8000);
+  // O alerta central é o da pausa: toque próprio, repetido a cada 8 s até a pessoa responder
+  tocarAlertaPausa();
+  somCentral = setInterval(tocarAlertaPausa, 8000);
   notificar({ titulo, corpo: texto, tag: 'alerta-central', forcar: true });
 }
 

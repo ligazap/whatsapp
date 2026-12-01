@@ -12,7 +12,7 @@ process.env.META_VERIFY_TOKEN = 'token-verificacao';
 process.env.SUPABASE_WEBHOOK_SECRET = 'segredo-do-banco';
 delete process.env.META_PERMITIR_SEM_ASSINATURA;
 
-const { processarRequisicao, definirClienteSupabase, varrerMensagens, sincronizarModelos, analisarModelo, traduzirErroMeta } = await import('../webhook.js');
+const { processarRequisicao, definirClienteSupabase, varrerMensagens, sincronizarModelos, analisarModelo, traduzirErroMeta, definirEnviadorPush } = await import('../webhook.js');
 
 const EMPRESA = 'emp-1';
 const CANAL = 'canal-1';
@@ -431,6 +431,31 @@ test('modelo recusado pela Meta fica com o erro e não é reenviado', async () =
   const antes = chamadasMeta.length;
   await comSegredo({ tipo: 'criar_modelo', pedido_id: 'ped-2' });
   assert.equal(chamadasMeta.length, antes);
+});
+
+test('alertas de pausa por push: envia a cada inscrição e apaga as canceladas', async () => {
+  process.env.VAPID_PUBLIC_KEY = 'BPublica';
+  process.env.VAPID_PRIVATE_KEY = 'privada-de-teste';
+  db.rpcRespostas = { reservar_alertas_pausa: [{ usuario_id: 'u1', titulo: 'Hora da sua pausa: Almoço', corpo: 'Sua pausa das 12:00 começou.', tag: 'pausa-escala' }] };
+  db.tabelas.push_inscricoes = [
+    { id: 'i1', usuario_id: 'u1', endpoint: 'https://push.exemplo/1', p256dh: 'k1', auth: 'a1' },
+    { id: 'i2', usuario_id: 'u1', endpoint: 'https://push.exemplo/2', p256dh: 'k2', auth: 'a2' },
+    { id: 'i3', usuario_id: 'u9', endpoint: 'https://push.exemplo/3', p256dh: 'k3', auth: 'a3' },
+  ];
+  const enviados = [];
+  definirEnviadorPush(async (inscricao, carga, opcoes) => {
+    if (inscricao.endpoint.endsWith('/2')) throw Object.assign(new Error('Gone'), { statusCode: 410 });
+    enviados.push({ inscricao, carga: JSON.parse(carga), opcoes });
+  });
+  const r = await processarRequisicao({ method: 'POST', headers: { 'x-webhook-secret': process.env.SUPABASE_WEBHOOK_SECRET }, rawBody: JSON.stringify({ tipo: 'push_pausas' }) });
+  assert.equal(r.status, 200);
+  assert.equal(enviados.length, 1);
+  assert.equal(enviados[0].inscricao.endpoint, 'https://push.exemplo/1');
+  assert.equal(enviados[0].carga.titulo, 'Hora da sua pausa: Almoço');
+  assert.equal(enviados[0].opcoes.vapidDetails.publicKey, 'BPublica');
+  assert.deepEqual(db.tabelas.push_inscricoes.map((i) => i.id).sort(), ['i1', 'i3']);
+  const sem = await processarRequisicao({ method: 'POST', rawBody: JSON.stringify({ tipo: 'push_pausas' }) });
+  assert.equal(sem.status, 401);
 });
 
 test('erros da Meta traduzidos e avisos da conta guardados no diário', async () => {

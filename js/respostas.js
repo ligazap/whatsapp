@@ -8,7 +8,7 @@
  * As respostas podem ser organizadas em grupos (ex.: "Agendamento", "Exames"); sem grupo = "Geral".
  */
 import { supabase } from './supabase-client.js';
-import { escaparHtml, toast } from './utils.js';
+import { escaparHtml, toast, confirmar } from './utils.js';
 import { validarArquivo, nomeSeguro, tamanhoLegivel } from './midias.js';
 
 const $ = (id) => document.getElementById(id);
@@ -246,7 +246,7 @@ async function cliqueNaConfig(ev) {
     $('resposta-atalho').focus();
   } else if (apagar) {
     const r = respostas.find((x) => x.id === apagar.dataset.apagar);
-    if (!confirm(`Apagar a resposta /${r.atalho}?`)) return;
+    if (!await confirmar(`Apagar a resposta /${r.atalho}?`)) return;
     const { error } = await supabase.from('respostas_rapidas').delete().eq('id', r.id);
     if (error) return toast(error.message, 'erro');
     await carregarRespostas();

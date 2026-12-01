@@ -5,7 +5,7 @@
  * As sugestões de Natal/RN são só sugestões: o administrador confere e marca o que vale.
  */
 import { supabase } from '../supabase-client.js';
-import { escaparHtml, toast } from '../utils.js';
+import { escaparHtml, toast, confirmar } from '../utils.js';
 import { limpar } from './alteracoes.js';
 
 const $ = (id) => document.getElementById(id);
@@ -149,7 +149,7 @@ async function apagar(ev) {
   const b = ev.target.closest('[data-apagar-feriado]');
   if (!b) return;
   const f = feriados.find((x) => x.id === b.dataset.apagarFeriado);
-  if (!f || !confirm(`Apagar o feriado "${f.nome}"? Nesse dia o atendimento volta a seguir o horário normal.`)) return;
+  if (!f || !await confirmar(`Apagar o feriado "${f.nome}"? Nesse dia o atendimento volta a seguir o horário normal.`)) return;
   const { error } = await supabase.from('feriados').delete().eq('id', f.id);
   if (error) return toast(error.message, 'erro');
   await recarregar();

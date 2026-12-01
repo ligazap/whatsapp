@@ -169,9 +169,83 @@ export function abrirModal(el) {
   requestAnimationFrame(() => el.classList.add('aberto'));
 }
 
+// ---------------------------------------------------------------------------
+// Confirmação no estilo do WhatsApp Web (no lugar do confirm() do navegador)
+// ---------------------------------------------------------------------------
+const VERBOS = ['Apagar', 'Excluir', 'Remover', 'Revogar', 'Desativar', 'Suspender', 'Cancelar', 'Encerrar', 'Desvincular', 'Sair'];
+
+/**
+ * Pergunta e devolve true (confirmou) ou false. Uso: `if (!await confirmar('Apagar?')) return;`
+ * O texto entra só por textContent. Esc ou clicar fora = cancelar; Enter = confirmar.
+ * @param {string} texto  primeira linha vira o título quando há "\n\n" separando título e detalhes
+ * @param {{ ok?: string, cancelar?: string, perigo?: boolean }} [opcoes]
+ */
+export function confirmar(texto, opcoes = {}) {
+  const partes = String(texto).split(/\n\n/);
+  const titulo = partes.length > 1 ? partes.shift() : '';
+  const corpo = partes.join('\n\n');
+  const verbo = VERBOS.find((v) => String(texto).startsWith(v) && v !== 'Cancelar');
+  const ok = opcoes.ok ?? (String(texto).startsWith('Há alterações não salvas') ? 'Sair sem salvar' : verbo ?? 'OK');
+  const perigo = opcoes.perigo ?? ['Apagar', 'Excluir', 'Remover', 'Revogar', 'Desativar', 'Suspender'].includes(verbo);
+  return new Promise((resolver) => {
+    const anterior = document.activeElement;
+    const fundo = document.createElement('div');
+    fundo.className = 'zap-confirmar';
+    fundo.innerHTML = `
+      <div class="zap-confirmar-caixa" role="alertdialog" aria-modal="true" aria-labelledby="zap-confirmar-titulo" aria-describedby="zap-confirmar-texto">
+        <h2 id="zap-confirmar-titulo" class="zap-confirmar-titulo"></h2>
+        <p id="zap-confirmar-texto" class="zap-confirmar-texto"></p>
+        <div class="zap-confirmar-botoes">
+          <button type="button" class="zap-botao zap-botao-secundario" data-resposta="nao"></button>
+          <button type="button" class="zap-botao ${perigo ? 'zap-botao-perigo' : 'zap-botao-primario'}" data-resposta="sim"></button>
+        </div>
+      </div>`;
+    fundo.querySelector('.zap-confirmar-titulo').textContent = titulo;
+    fundo.querySelector('.zap-confirmar-titulo').classList.toggle('hidden', !titulo);
+    fundo.querySelector('.zap-confirmar-texto').textContent = corpo;
+    fundo.querySelector('[data-resposta="nao"]').textContent = opcoes.cancelar ?? 'Cancelar';
+    fundo.querySelector('[data-resposta="sim"]').textContent = ok;
+    const fechar = (resposta) => {
+      document.removeEventListener('keydown', teclas, true);
+      fundo.classList.remove('aberto');
+      setTimeout(() => fundo.remove(), 140);
+      anterior?.focus?.();
+      resolver(resposta);
+    };
+    const teclas = (ev) => {
+      if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); fechar(false); }
+      if (ev.key === 'Enter' && document.activeElement?.dataset?.resposta !== 'nao') { ev.preventDefault(); ev.stopPropagation(); fechar(true); }
+      if (ev.key === 'Tab') { // mantém o foco dentro da caixa
+        const bs = [...fundo.querySelectorAll('button')];
+        const i = bs.indexOf(document.activeElement);
+        ev.preventDefault();
+        bs[(i + (ev.shiftKey ? -1 : 1) + bs.length) % bs.length].focus();
+      }
+    };
+    fundo.addEventListener('click', (ev) => {
+      const b = ev.target.closest('[data-resposta]');
+      if (b) fechar(b.dataset.resposta === 'sim');
+      else if (ev.target === fundo) fechar(false);
+    });
+    document.addEventListener('keydown', teclas, true);
+    document.body.appendChild(fundo);
+    requestAnimationFrame(() => fundo.classList.add('aberto'));
+    fundo.querySelector('[data-resposta="sim"]').focus();
+  });
+}
+
 export function fecharModal(el) {
   if (!el) return;
-  if (el.antesDeFechar && el.antesDeFechar() === false) return; // ex.: alterações não salvas
+  if (el.antesDeFechar) {
+    // ex.: alterações não salvas. Pode responder na hora (true/false) ou depois de perguntar (Promise).
+    const r = el.antesDeFechar();
+    if (r === false) return;
+    if (r instanceof Promise) { r.then((ok) => { if (ok) fecharDeVez(el); }); return; }
+  }
+  fecharDeVez(el);
+}
+
+function fecharDeVez(el) {
   el.classList.remove('aberto');
   setTimeout(() => el.classList.add('hidden'), 160);
 }
@@ -193,6 +267,41 @@ export function registrarModaisGlobais() {
 // ---------------------------------------------------------------------------
 let audioCtx = null;
 let ultimoSom = 0;
+
+/**
+ * Toque da pausa: mais forte e diferente do aviso de mensagem, para não passar despercebido
+ * (três notas subindo, repetidas). Respeita o "Desativar alertas sonoros" do menu do atendente.
+ */
+let ultimoSomPausa = 0;
+export function tocarAlertaPausa() {
+  try { if (localStorage.getItem('ligazap.som') === 'off') return; } catch { /* sem armazenamento */ }
+  const agora = Date.now();
+  if (agora - ultimoSomPausa < 2500) return;
+  ultimoSomPausa = agora;
+  try {
+    audioCtx ??= new (window.AudioContext || window.webkitAudioContext)();
+    const t0 = audioCtx.currentTime;
+    const nota = (freq, inicio, dur) => {
+      for (const [tipo, mult, vol] of [['triangle', 1, 0.32], ['sine', 2, 0.08]]) { // fundamental + brilho
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = tipo;
+        osc.frequency.value = freq * mult;
+        gain.gain.setValueAtTime(0.0001, t0 + inicio);
+        gain.gain.exponentialRampToValueAtTime(vol, t0 + inicio + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t0 + inicio + dur);
+        osc.connect(gain).connect(audioCtx.destination);
+        osc.start(t0 + inicio);
+        osc.stop(t0 + inicio + dur + 0.05);
+      }
+    };
+    for (const r of [0, 0.9]) { // duas vezes
+      nota(659.25, r, 0.35);       // mi
+      nota(783.99, r + 0.18, 0.35); // sol
+      nota(1046.5, r + 0.36, 0.6);  // dó agudo
+    }
+  } catch { /* navegador bloqueou áudio antes de interação: ignora */ }
+}
 
 export function tocarNotificacao() {
   try { if (localStorage.getItem('ligazap.som') === 'off') return; } catch { /* sem armazenamento */ }

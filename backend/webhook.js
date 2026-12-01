@@ -23,6 +23,7 @@
  */
 import crypto from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
+import webpush from 'web-push';
 
 const GRAPH_API_VERSION = process.env.GRAPH_API_VERSION || 'v21.0';
 
@@ -163,6 +164,20 @@ async function tratarRequisicao({ method, query = {}, headers = {}, rawBody = ''
     } catch (e) {
       console.error('[modelos] erro:', e);
       return { status: 500, body: { ok: false, erro: e.message }, registro: { origem: 'modelos', detalhe: `erro: ${e.message}` } };
+    }
+  }
+
+  // --- Alertas de pausa por Web Push (pg_cron, quando há aviso pendente) ----------
+  if (corpo.tipo === 'push_pausas') {
+    if (!segredoIgual(headers['x-webhook-secret'], process.env.SUPABASE_WEBHOOK_SECRET)) {
+      return { status: 401, body: 'Segredo inválido', registro: { origem: 'push', detalhe: 'segredo diferente do SUPABASE_WEBHOOK_SECRET' } };
+    }
+    try {
+      const r = await enviarAlertasPausa();
+      return { status: 200, body: r, registro: r.enviados || r.erros.length ? { origem: 'push', detalhe: JSON.stringify(r) } : null };
+    } catch (e) {
+      console.error('[push] erro:', e);
+      return { status: 500, body: { ok: false, erro: e.message }, registro: { origem: 'push', detalhe: `erro: ${e.message}` } };
     }
   }
 
@@ -975,6 +990,52 @@ export async function verificarCanal(canalId) {
   const { error: e2 } = await gravar(dados);
   if (e2) throw e2;
   return { ok: true, ...dados };
+}
+
+// ===========================================================================
+// Web Push: alertas de pausa com o LigaZap fechado
+// Chaves VAPID: VAPID_PUBLIC_KEY e VAPID_PRIVATE_KEY (só na Vercel; a pública também fica em js/push.js).
+// ===========================================================================
+let enviadorPush = (inscricao, carga, opcoes) => webpush.sendNotification(inscricao, carga, opcoes);
+/** Testes trocam o envio real por um falso. */
+export function definirEnviadorPush(fn) { enviadorPush = fn; }
+
+export async function enviarAlertasPausa() {
+  const publica = process.env.VAPID_PUBLIC_KEY;
+  const privada = process.env.VAPID_PRIVATE_KEY;
+  if (!publica || !privada) return { ok: false, enviados: 0, erros: ['VAPID_PUBLIC_KEY/VAPID_PRIVATE_KEY não configuradas na Vercel'] };
+  const vapid = { subject: process.env.VAPID_SUBJECT || 'https://ligazap.github.io/whatsapp/', publicKey: publica, privateKey: privada };
+
+  const { data: alertas, error } = await db().rpc('reservar_alertas_pausa');
+  if (error) throw error;
+  const resultado = { ok: true, alertas: alertas?.length ?? 0, enviados: 0, removidas: 0, erros: [] };
+  if (!alertas?.length) return resultado;
+
+  const usuarios = [...new Set(alertas.map((a) => a.usuario_id))];
+  const { data: inscricoes, error: e2 } = await db().from('push_inscricoes').select('id, usuario_id, endpoint, p256dh, auth').in('usuario_id', usuarios);
+  if (e2) throw e2;
+  const mortas = [];
+  for (const alerta of alertas) {
+    // Só título e texto curto: nada de dado de paciente na notificação
+    const carga = JSON.stringify({ titulo: alerta.titulo, corpo: alerta.corpo, tag: alerta.tag, url: 'dashboard.html' });
+    for (const i of (inscricoes ?? []).filter((x) => x.usuario_id === alerta.usuario_id)) {
+      try {
+        await enviadorPush({ endpoint: i.endpoint, keys: { p256dh: i.p256dh, auth: i.auth } }, carga,
+          { vapidDetails: vapid, TTL: 300, urgency: 'high', topic: alerta.tag?.slice(0, 32) });
+        resultado.enviados += 1;
+        await db().from('push_inscricoes').update({ usado_em: new Date().toISOString() }).eq('id', i.id);
+      } catch (e) {
+        // 404/410 = o navegador cancelou a inscrição: apaga
+        if ([404, 410].includes(e.statusCode)) mortas.push(i.id);
+        else resultado.erros.push(`${e.statusCode ?? ''} ${e.body ?? e.message}`.trim().slice(0, 200));
+      }
+    }
+  }
+  if (mortas.length) {
+    await db().from('push_inscricoes').delete().in('id', mortas);
+    resultado.removidas = mortas.length;
+  }
+  return resultado;
 }
 
 /** Envia à Meta um modelo pedido pelo painel (modelos_pedidos) e depois sincroniza a lista. */

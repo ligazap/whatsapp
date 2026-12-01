@@ -144,7 +144,10 @@ export function criarSupabaseFalso(inicial = {}) {
       const s = tabela('canais_segredos').find((r) => r.canal_id === args.p_canal_id);
       return { data: s?.token_meta ?? null, error: null };
     }
+    // Respostas fixas que o teste define (ex.: reservar_alertas_pausa)
+    if (falso.rpcRespostas && nome in falso.rpcRespostas) return { data: falso.rpcRespostas[nome], error: null };
     return { data: null, error: { message: `RPC desconhecida no Supabase falso: ${nome}` } };
   };
-  return { tabelas, arquivos, storage, rpc, from: (nome) => new Consulta(nome) };
+  const falso = { tabelas, arquivos, storage, rpc, rpcRespostas: null, from: (nome) => new Consulta(nome) };
+  return falso;
 }

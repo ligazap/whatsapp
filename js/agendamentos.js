@@ -8,7 +8,7 @@
  * O envio é feito pelo banco (pg_cron, a cada minuto) com a mesma fila das mensagens normais.
  */
 import { supabase } from './supabase-client.js';
-import { escaparHtml, toast, abrirModal, fecharModal, formatarDataHora, debounce, formatarTelefone } from './utils.js';
+import { escaparHtml, toast, abrirModal, fecharModal, formatarDataHora, debounce, formatarTelefone, confirmar } from './utils.js';
 import { preencherSeletor, montarCampos, lerParametros, validarParametros } from './modelos.js';
 import { validarArquivo, nomeSeguro, tamanhoLegivel } from './midias.js';
 import { contatosDoCsv, variacoes } from './agendamentos-csv.js';
@@ -419,7 +419,7 @@ async function cliqueLista(ev) {
     await abrirAgendar({ editar: data });
   } else if (cancelar) {
     const serie = cancelar.title.includes('repetição');
-    if (!confirm(serie ? 'Cancelar este envio? A repetição também termina: nada mais será enviado nesta série.'
+    if (!await confirmar(serie ? 'Cancelar este envio? A repetição também termina: nada mais será enviado nesta série.'
       : 'Cancelar esta mensagem agendada? Ela não será enviada a ninguém.')) return;
     const { error } = await supabase.rpc('cancelar_agendamento', { p_agendamento_id: cancelar.dataset.cancelarAg });
     if (error) return toast(error.message, 'erro');

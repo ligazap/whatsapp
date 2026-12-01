@@ -755,6 +755,32 @@ create index if not exists modelos_pedidos_canal_idx on public.modelos_pedidos (
 create index if not exists modelos_pedidos_empresa_idx on public.modelos_pedidos (empresa_id, criado_em desc);
 create index if not exists modelos_pedidos_criado_por_idx on public.modelos_pedidos (criado_por);
 
+-- Alertas de pausa com o LigaZap fechado (Web Push): cada navegador/aplicativo instalado que a pessoa
+-- autorizou. O endpoint e as chaves são do serviço de push do navegador (não são segredos da empresa,
+-- mas só a própria pessoa e o backend leem).
+create table if not exists public.push_inscricoes (
+  id            uuid primary key default gen_random_uuid(),
+  empresa_id    uuid not null references public.empresas (id) on delete cascade,
+  usuario_id    uuid not null,
+  endpoint      text not null unique check (endpoint ~ '^https://' and char_length(endpoint) <= 1000),
+  p256dh        text not null check (char_length(p256dh) <= 200),
+  auth          text not null check (char_length(auth) <= 100),
+  agente        text check (agente is null or char_length(agente) <= 200),
+  criado_em     timestamptz not null default now(),
+  usado_em      timestamptz,
+  foreign key (usuario_id, empresa_id) references public.usuarios (id, empresa_id) on delete cascade
+);
+create index if not exists push_inscricoes_usuario_idx on public.push_inscricoes (usuario_id, empresa_id);
+create index if not exists push_inscricoes_empresa_idx on public.push_inscricoes (empresa_id);
+-- Alertas já enviados (não repete o mesmo aviso se o pg_cron rodar duas vezes no mesmo minuto)
+create table if not exists public.push_enviados (
+  usuario_id  uuid not null references public.usuarios (id) on delete cascade,
+  chave       text not null,
+  enviado_em  timestamptz not null default now(),
+  primary key (usuario_id, chave)
+);
+create index if not exists push_enviados_em_idx on public.push_enviados (enviado_em);
+
 -- Opt-out: o paciente pede para não receber mensagens programadas (agendamentos, lembretes, pesquisa).
 -- Conversas iniciadas por ele continuam sendo atendidas normalmente.
 alter table public.contatos add column if not exists opt_out_em timestamptz;
@@ -1821,6 +1847,95 @@ begin
   v_n := v_n || jsonb_build_object('menu', c);
   return v_n;
 end $$;
+
+-- 4.4l Alertas de pausa por Web Push --------------------------------------------
+create or replace function public.salvar_inscricao_push(p_endpoint text, p_p256dh text, p_auth text, p_agente text default null)
+returns void language plpgsql security definer set search_path = '' as $$
+declare v_eu public.usuarios := privado.fn_exigir_usuario();
+begin
+  if coalesce(p_endpoint, '') !~ '^https://' or coalesce(p_p256dh, '') = '' or coalesce(p_auth, '') = '' then
+    raise exception 'Inscrição de notificação inválida.' using errcode = '22023';
+  end if;
+  insert into public.push_inscricoes (empresa_id, usuario_id, endpoint, p256dh, auth, agente)
+  values (v_eu.empresa_id, v_eu.id, p_endpoint, p_p256dh, p_auth, left(p_agente, 200))
+  on conflict (endpoint) do update set empresa_id = excluded.empresa_id, usuario_id = excluded.usuario_id,
+    p256dh = excluded.p256dh, auth = excluded.auth, agente = excluded.agente, criado_em = now();
+end $$;
+
+create or replace function public.remover_inscricao_push(p_endpoint text)
+returns void language sql security definer set search_path = '' as $$
+  delete from public.push_inscricoes where endpoint = p_endpoint and usuario_id = privado.fn_usuario_atual_id();
+$$;
+
+-- Quem precisa de aviso de pausa agora (no fuso da empresa), já marcando como enviado. Só para quem tem
+-- inscrição. Usado pelo backend (service_role) a cada minuto. Três avisos:
+--   • hora da pausa da escala (de 0 a 2 min depois do horário, se ainda não está nessa pausa);
+--   • faltam 5 min para o fim da pausa (limite de 10 min ou mais);
+--   • pausa estourada (na hora e a cada 5 min).
+create or replace function public.reservar_alertas_pausa()
+returns table (usuario_id uuid, titulo text, corpo text, tag text)
+language plpgsql security definer set search_path = '' as $$
+begin
+  delete from public.push_enviados where enviado_em < now() - interval '2 days';
+  return query
+  with candidatos as (
+    -- Escala
+    select u.id as uid, 'escala:' || e.id || ':' || (now() at time zone em.fuso)::date as chave,
+           'Hora da sua pausa: ' || m.nome as titulo,
+           'Sua pausa das ' || to_char(e.horario, 'HH24:MI') || ' começou. Abra o LigaZap para iniciar.' as corpo,
+           'pausa-escala' as tag
+    from public.pausas_escala e
+    join public.usuarios u on u.id = e.usuario_id and u.ativo
+    join public.motivos m on m.id = e.motivo_id and m.ativo
+    join public.empresas em on em.id = e.empresa_id and em.ativa
+    where extract(isodow from now() at time zone em.fuso)::smallint = any (e.dias)
+      and (now() at time zone em.fuso)::time >= e.horario
+      and (now() at time zone em.fuso)::time < e.horario + interval '2 minutes'
+      and (u.status_online or u.pausa_motivo_id is distinct from e.motivo_id)
+    union all
+    -- Faltam 5 minutos
+    select u.id, 'fim:' || u.id || ':' || extract(epoch from u.pausa_desde)::bigint,
+           'Sua pausa está acabando', coalesce(u.pausa_motivo, 'Pausa') || ': faltam 5 minutos para o limite de ' || u.pausa_limite_min || ' min.',
+           'pausa-fim'
+    from public.usuarios u join public.empresas em on em.id = u.empresa_id and em.ativa
+    where u.ativo and not u.status_online and u.pausa_desde is not null and u.pausa_limite_min >= 10
+      and now() >= u.pausa_desde + make_interval(mins => u.pausa_limite_min - 5)
+      and now() < u.pausa_desde + make_interval(mins => u.pausa_limite_min)
+    union all
+    -- Estourou (na hora e a cada 5 minutos)
+    select u.id, 'estouro:' || u.id || ':' || extract(epoch from u.pausa_desde)::bigint || ':'
+                 || floor(extract(epoch from now() - (u.pausa_desde + make_interval(mins => u.pausa_limite_min))) / 300)::int,
+           'Sua pausa passou do limite',
+           coalesce(u.pausa_motivo, 'Pausa') || ': limite de ' || u.pausa_limite_min || ' min. Volte a ficar disponível no LigaZap.',
+           'pausa-estouro'
+    from public.usuarios u join public.empresas em on em.id = u.empresa_id and em.ativa
+    where u.ativo and not u.status_online and u.pausa_desde is not null and u.pausa_limite_min is not null
+      and now() >= u.pausa_desde + make_interval(mins => u.pausa_limite_min)
+  ),
+  com_inscricao as (
+    select c.* from candidatos c where exists (select 1 from public.push_inscricoes pi where pi.usuario_id = c.uid)
+  ),
+  novos as (
+    insert into public.push_enviados (usuario_id, chave)
+    select uid, chave from com_inscricao
+    on conflict do nothing
+    returning push_enviados.usuario_id, push_enviados.chave
+  )
+  select c.uid, c.titulo, c.corpo, c.tag from com_inscricao c join novos n on n.usuario_id = c.uid and n.chave = c.chave;
+end $$;
+
+-- pg_cron: só chama o backend quando há algum aviso de pausa pendente (sem gravar nada aqui)
+create or replace function privado.fn_ha_alertas_pausa()
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.push_inscricoes) and (
+    exists (select 1 from public.pausas_escala e join public.empresas em on em.id = e.empresa_id and em.ativa
+            where extract(isodow from now() at time zone em.fuso)::smallint = any (e.dias)
+              and (now() at time zone em.fuso)::time >= e.horario
+              and (now() at time zone em.fuso)::time < e.horario + interval '2 minutes')
+    or exists (select 1 from public.usuarios u where u.ativo and not u.status_online and u.pausa_desde is not null
+               and u.pausa_limite_min is not null
+               and now() >= u.pausa_desde + make_interval(mins => greatest(u.pausa_limite_min - 5, 0))));
+$$;
 
 -- 4.5 Ao inserir mensagem: atualiza prévia, horário e contador de não lidas do ticket
 create or replace function privado.fn_mensagem_apos_inserir()
@@ -3554,6 +3669,8 @@ grant insert (atalho, conteudo, grupo, departamento_id, midia_caminho, midia_mim
       update (atalho, conteudo, grupo, departamento_id, midia_caminho, midia_mime, midia_nome, midia_tamanho) on public.respostas_rapidas to authenticated;
 grant select, delete                on public.perfis_acesso to authenticated;
 grant select                        on public.modelos_pedidos to authenticated;
+grant select                        on public.push_inscricoes to authenticated;
+-- push_enviados: NENHUM privilégio para o front-end (só o backend)
 grant insert (nome, permissoes), update (nome, permissoes) on public.perfis_acesso to authenticated;
 
 grant select, delete                on public.anotacoes to authenticated;
@@ -3617,7 +3734,8 @@ grant execute on function
   public.reagir_mensagem(uuid, text),
   public.criar_agendamento(timestamptz, uuid, uuid, uuid[], text, uuid, text[], text, date, int, text, text, text, bigint),
   public.salvar_menu_opcoes(jsonb), public.definir_opt_out(uuid, boolean), public.painel_supervisao(),
-  public.minhas_permissoes(), public.definir_perfil_acesso(uuid, uuid), public.exportar_configuracao(), public.importar_configuracao(jsonb),
+  public.minhas_permissoes(), public.definir_perfil_acesso(uuid, uuid),
+  public.salvar_inscricao_push(text, text, text, text), public.remover_inscricao_push(text), public.exportar_configuracao(), public.importar_configuracao(jsonb),
   public.fornecedor_eu(), public.fornecedor_empresas(), public.fornecedor_criar_empresa(text, text, uuid, int),
   public.fornecedor_atualizar_empresa(uuid, text, uuid, int, date, boolean), public.fornecedor_convite_admin(uuid, text),
   public.fornecedor_planos(), public.fornecedor_salvar_plano(uuid, text, numeric, numeric, boolean), public.minha_licenca(),
@@ -3638,6 +3756,8 @@ end $$;
 -- Token da Meta: só o backend lê (do Vault)
 revoke all on function public.token_canal(uuid) from public, anon, authenticated;
 grant execute on function public.token_canal(uuid) to service_role;
+revoke all on function public.reservar_alertas_pausa() from public, anon, authenticated;
+grant execute on function public.reservar_alertas_pausa() to service_role;
 revoke all on function privado.fn_criar_empresa_cliente(text, text) from public, anon, authenticated;
 
 -- O backend (service_role) precisa de acesso total às tabelas
@@ -3682,6 +3802,8 @@ alter table public.feriados              enable row level security;
 alter table public.menu_opcoes           enable row level security;
 alter table public.perfis_acesso         enable row level security;
 alter table public.modelos_pedidos       enable row level security;
+alter table public.push_inscricoes       enable row level security;
+alter table public.push_enviados         enable row level security;  -- sem políticas: só o backend
 alter table public.planos                enable row level security;  -- sem políticas: só pelas RPCs do fornecedor
 alter table public.config_registros      enable row level security;
 
@@ -3698,7 +3820,7 @@ begin
                                'campos_personalizados','grupos_contatos','grupo_contato_membros',
                                'contato_vinculos','registros_lgpd','mensagens_favoritas','agendamentos',
                                'agendamento_destinos','pausas_registro','pausas_escala','presencas',
-                               'feriados','config_registros','menu_opcoes','perfis_acesso','modelos_pedidos')
+                               'feriados','config_registros','menu_opcoes','perfis_acesso','modelos_pedidos','push_inscricoes')
   loop
     execute format('drop policy if exists %I on public.%I', p.policyname, p.tablename);
   end loop;
@@ -3906,6 +4028,10 @@ create policy feriados_update on public.feriados for update to authenticated
   with check (empresa_id = (select privado.fn_empresa_atual()));
 create policy feriados_delete on public.feriados for delete to authenticated
   using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_admin()));
+
+-- INSCRIÇÕES DE PUSH: cada pessoa vê só as suas (gravação pelas RPCs)
+create policy push_inscricoes_select on public.push_inscricoes for select to authenticated
+  using (usuario_id = (select privado.fn_usuario_atual_id()));
 
 -- PEDIDOS DE MODELO: só administradores leem; criação só pela RPC pedir_modelo
 create policy modelos_pedidos_select on public.modelos_pedidos for select to authenticated

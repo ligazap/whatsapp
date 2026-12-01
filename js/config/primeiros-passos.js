@@ -7,7 +7,7 @@
  * Importar e aplicar pacote só ACRESCENTAM: nada que já existe com o mesmo nome é apagado ou trocado.
  */
 import { supabase } from '../supabase-client.js';
-import { escaparHtml, toast } from '../utils.js';
+import { escaparHtml, toast, confirmar } from '../utils.js';
 import { PACOTES } from './pacotes.js';
 
 const $ = (id) => document.getElementById(id);
@@ -79,7 +79,7 @@ async function aplicarPacote(ev) {
   const b = ev.target.closest('[data-pacote]');
   if (!b) return;
   const p = PACOTES[b.dataset.pacote];
-  if (!confirm(`Aplicar o pacote "${p.nome}"?\n\nEle ACRESCENTA equipes, motivos, pausas, respostas, etiquetas, variáveis e o menu (se ainda não houver). `
+  if (!await confirmar(`Aplicar o pacote "${p.nome}"?\n\nEle ACRESCENTA equipes, motivos, pausas, respostas, etiquetas, variáveis e o menu (se ainda não houver). `
     + 'O que já existe com o mesmo nome fica como está. Os textos automáticos do pacote substituem os atuais.')) return;
   await aplicar(p.config, `Pacote "${p.nome}" aplicado`);
 }
@@ -103,7 +103,7 @@ async function importar() {
   try { config = JSON.parse(await arquivo.text()); } catch { return toast('O arquivo não é um JSON válido.', 'erro'); }
   const partes = ['equipes', 'motivos', 'respostas', 'etiquetas', 'variaveis', 'feriados', 'menu']
     .map((k) => `${(config[k] ?? []).length} ${k}`).join(', ');
-  if (!confirm(`Importar "${arquivo.name}"?\n\nContém: ${partes}.\nSó acrescenta o que ainda não existe; os textos automáticos do arquivo substituem os atuais.`)) return;
+  if (!await confirmar(`Importar "${arquivo.name}"?\n\nContém: ${partes}.\nSó acrescenta o que ainda não existe; os textos automáticos do arquivo substituem os atuais.`)) return;
   await aplicar(config, 'Configuração importada');
 }
 

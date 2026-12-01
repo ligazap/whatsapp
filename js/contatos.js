@@ -8,8 +8,7 @@
  */
 import { supabase } from './supabase-client.js';
 import {
-  escaparHtml, toast, abrirModal, fecharModal, icone, iniciais, corAvatar, formatarTelefone, formatarDataHora, debounce,
-} from './utils.js';
+  escaparHtml, toast, abrirModal, fecharModal, icone, iniciais, corAvatar, formatarTelefone, formatarDataHora, debounce, confirmar } from './utils.js';
 
 const $ = (id) => document.getElementById(id);
 const POR_PAGINA = 50;
@@ -249,7 +248,7 @@ async function alternarOptout(ev) {
   const b = ev.target.closest('[data-optout]');
   if (!b || !ficha) return;
   const sair = b.dataset.optout === 'sair';
-  if (!confirm(sair ? `Parar de enviar lembretes e mensagens programadas para ${ficha.nome}?`
+  if (!await confirmar(sair ? `Parar de enviar lembretes e mensagens programadas para ${ficha.nome}?`
     : `Voltar a enviar mensagens programadas para ${ficha.nome}? Faça isso só com a autorização do paciente.`)) return;
   const { error } = await supabase.rpc('definir_opt_out', { p_contato_id: ficha.id, p_nao_receber: sair });
   if (error) return toast(error.message, 'erro');
@@ -368,7 +367,7 @@ async function cliqueNosVinculos(ev) {
   if (conversa) return conversar(vinculosFicha[Number(conversa.dataset.conversarVinculo)]?.outro);
   if (desfazer) {
     const v = vinculosFicha[Number(desfazer.dataset.desvincular)];
-    if (!confirm(`Desvincular ${v.outro?.nome}?`)) return;
+    if (!await confirmar(`Desvincular ${v.outro?.nome}?`)) return;
     const { error } = await supabase.from('contato_vinculos').delete().eq('contato_id', v.contato_id).eq('vinculado_id', v.vinculado_id);
     if (error) return toast(error.message, 'erro');
     await carregarVinculos();
@@ -414,7 +413,7 @@ async function salvarFicha(ev) {
 }
 
 async function excluirContato() {
-  if (!confirm(`Excluir o contato ${ficha.nome}? Todos os atendimentos, mensagens e arquivos dele também serão apagados (a exclusão fica registrada). Esta ação não pode ser desfeita.`)) return;
+  if (!await confirmar(`Excluir o contato ${ficha.nome}? Todos os atendimentos, mensagens e arquivos dele também serão apagados (a exclusão fica registrada). Esta ação não pode ser desfeita.`)) return;
   const { data, error } = await supabase.from('contatos').delete().eq('id', ficha.id).select('id');
   if (error || !data?.length) return toast(error?.message ?? 'Você não tem permissão para excluir contatos.', 'erro');
   fecharModal($('modal-ficha-contato'));
@@ -506,7 +505,7 @@ async function salvarGrupo(ev) {
 }
 
 async function apagarGrupo() {
-  if (!grupoEditando || !confirm(`Apagar o grupo "${grupoEditando.nome}"? Os contatos continuam na agenda.`)) return;
+  if (!grupoEditando || !await confirmar(`Apagar o grupo "${grupoEditando.nome}"? Os contatos continuam na agenda.`)) return;
   const { error } = await supabase.from('grupos_contatos').delete().eq('id', grupoEditando.id);
   if (error) return toast(error.message, 'erro');
   fecharModal($('modal-grupo'));

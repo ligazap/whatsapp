@@ -130,6 +130,7 @@ O LigaZap é vendido por **licença**: **não existe auto-cadastro**. Todo acess
    | `META_VERIFY_TOKEN` | um texto aleatório que você inventa (repete no painel da Meta) |
    | `META_APP_SECRET` | Meta → App Settings → Basic → App Secret |
    | `SUPABASE_WEBHOOK_SECRET` | um texto longo e aleatório (repete no Vault, passo 6) |
+   | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | par de chaves dos alertas de pausa com o site fechado (`npx web-push generate-vapid-keys`). A pública também vai em `js/push.js`; a privada só aqui |
 
    Para gerar valores aleatórios: `openssl rand -hex 32`.
 4. **Deploy**. A URL do webhook será `https://SEU-PROJETO.vercel.app/api/webhook`.

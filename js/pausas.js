@@ -11,7 +11,7 @@
  * O histórico fica em pausas_registro (gravado só pela RPC definir_pausa).
  */
 import { supabase } from './supabase-client.js';
-import { escaparHtml, toast, abrirModal, icone, formatarHora } from './utils.js';
+import { escaparHtml, toast, abrirModal, icone, formatarHora, confirmar } from './utils.js';
 import { mostrarAlerta, fecharAlerta, mostrarAlertaCentral } from './alertas.js';
 
 const $ = (id) => document.getElementById(id);
@@ -98,6 +98,7 @@ export function htmlMenuPausas(motivos) {
 /** Chamado logo depois de entrar na pausa. */
 export function avisarInicio(m) {
   mostrarAlerta({
+    som: 'pausa',
     id: 'pausa-propria',
     tipo: 'info',
     titulo: `Pausa iniciada: ${m.nome}`,
@@ -137,7 +138,7 @@ function verificarMarcos(p, decorrido, limite) {
   const chave = (marco) => `${p.id}|${p.pausa_desde}|${marco}`;
   if (limite >= 10 * 60000 && limite - decorrido <= AVISO_ANTES_MIN * 60000 && decorrido < limite && !avisados.has(chave('quase'))) {
     avisados.add(chave('quase'));
-    mostrarAlerta({ id: 'pausa-quase', tipo: 'aviso', titulo: `Faltam ${AVISO_ANTES_MIN} minutos da pausa`, texto: `${p.pausa_motivo}: o limite é de ${p.pausa_limite_min} min.` });
+    mostrarAlerta({ som: 'pausa', id: 'pausa-quase', tipo: 'aviso', titulo: `Faltam ${AVISO_ANTES_MIN} minutos da pausa`, texto: `${p.pausa_motivo}: o limite é de ${p.pausa_limite_min} min.` });
   }
   if (decorrido >= limite) {
     // Primeiro aviso no limite; depois repete a cada 5 minutos enquanto continuar em pausa
@@ -156,6 +157,7 @@ function verificarMarcos(p, decorrido, limite) {
         return;
       }
       mostrarAlerta({
+        som: 'pausa',
         id: 'pausa-excedida',
         tipo: 'perigo',
         titulo: rodada ? `Pausa excedida há ${Math.floor(minutos(decorrido - limite))} min` : 'Tempo de pausa esgotado',
@@ -186,6 +188,7 @@ export function atualizarMonitor() {
     if (avisados.has(chave)) continue;
     avisados.add(chave);
     mostrarAlerta({
+      som: 'pausa',
       id: `pausa-gestor-${u.id}`, tipo: 'perigo',
       titulo: `${u.nome} passou do tempo de pausa`,
       texto: `${u.pausa_motivo ?? 'Pausa'}: limite de ${u.pausa_limite_min} min.`,
@@ -280,7 +283,7 @@ async function excluirPausa(ev) {
   const b = ev.target.closest('[data-excluir-pausa]');
   if (!b) return;
   const m = pausasCfg.find((x) => x.id === b.dataset.excluirPausa);
-  if (!confirm(`Excluir a pausa "${m.nome}"? O histórico de quem já usou continua nos registros. Para só esconder do menu, desmarque "Ativa".`)) return;
+  if (!await confirmar(`Excluir a pausa "${m.nome}"? O histórico de quem já usou continua nos registros. Para só esconder do menu, desmarque "Ativa".`)) return;
   const { error } = await supabase.from('motivos').delete().eq('id', m.id);
   if (error) return toast(error.message, 'erro');
   await carregarPausasConfig();
@@ -455,7 +458,7 @@ async function adicionarEscala(ev) {
   escala.push(teste);
   const choques = dias.flatMap((d) => conflitos(d).filter((c) => c.a.id === 'novo' || c.b.id === 'novo').map((c) => ({ ...c, d })));
   escala.pop();
-  if (choques.length && !confirm(`Atenção: ${choques.map((c) => `${DIAS[c.d]} ${hm(c.ini)}–${hm(c.fim)} com ${c.a.id === 'novo' ? c.b.usuario?.nome : c.a.usuario?.nome}`).join('; ')}.\n\nSão da mesma equipe e ficariam em pausa ao mesmo tempo. Salvar mesmo assim?`)) return;
+  if (choques.length && !await confirmar(`Atenção: ${choques.map((c) => `${DIAS[c.d]} ${hm(c.ini)}–${hm(c.fim)} com ${c.a.id === 'novo' ? c.b.usuario?.nome : c.a.usuario?.nome}`).join('; ')}.\n\nSão da mesma equipe e ficariam em pausa ao mesmo tempo. Salvar mesmo assim?`)) return;
   const { error } = await supabase.from('pausas_escala').insert(dados);
   if (error) return toast(error.code === '23505' ? 'Essa pessoa já tem essa pausa nesse horário.' : error.message, 'erro');
   toast('Horário de pausa adicionado à escala.', 'sucesso', 2000);
@@ -467,7 +470,7 @@ async function adicionarEscala(ev) {
 
 async function removerEscala(ev) {
   const b = ev.target.closest('[data-remover-escala]');
-  if (!b || !confirm('Remover este horário da escala?')) return;
+  if (!b || !await confirmar('Remover este horário da escala?')) return;
   const { error } = await supabase.from('pausas_escala').delete().eq('id', b.dataset.removerEscala);
   if (error) return toast(error.message, 'erro');
   await carregarEscala();

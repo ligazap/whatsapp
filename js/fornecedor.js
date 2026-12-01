@@ -9,7 +9,7 @@
 import { supabase } from './supabase-client.js';
 import { exigirSessao, urlBase } from './auth.js';
 import { listaMarcas } from './marcas.js';
-import { escaparHtml, toast, abrirModal, fecharModal, registrarModaisGlobais, hidratarIcones, formatarDataHora } from './utils.js';
+import { escaparHtml, toast, abrirModal, fecharModal, registrarModaisGlobais, hidratarIcones, formatarDataHora, confirmar } from './utils.js';
 
 const $ = (id) => document.getElementById(id);
 let empresas = [];
@@ -188,7 +188,7 @@ function abrirEditar(id) {
 async function salvarEditar(ev) {
   ev.preventDefault();
   const ativa = $('forn-ed-ativa').checked;
-  if (editando.ativa && !ativa && !confirm(`Suspender "${editando.nome}"? Ninguém da empresa conseguirá entrar até você reativar.`)) return;
+  if (editando.ativa && !ativa && !await confirmar(`Suspender "${editando.nome}"? Ninguém da empresa conseguirá entrar até você reativar.`)) return;
   const { error } = await supabase.rpc('fornecedor_atualizar_empresa', {
     p_empresa_id: editando.id, p_nome: $('forn-ed-nome').value.trim(), p_plano_id: $('forn-ed-plano').value || null,
     p_licencas: $('forn-ed-licencas').value ? Number($('forn-ed-licencas').value) : null,
