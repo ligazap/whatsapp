@@ -8,7 +8,7 @@
  * O envio é feito pelo banco (pg_cron, a cada minuto) com a mesma fila das mensagens normais.
  */
 import { supabase } from './supabase-client.js';
-import { escaparHtml, toast, abrirModal, fecharModal, formatarDataHora, debounce, formatarTelefone, confirmar } from './utils.js';
+import { escaparHtml, toast, abrirModal, fecharModal, formatarDataHora, debounce, formatarTelefone, confirmar, ic } from './utils.js';
 import { preencherSeletor, montarCampos, lerParametros, validarParametros } from './modelos.js';
 import { validarArquivo, nomeSeguro, tamanhoLegivel } from './midias.js';
 import { contatosDoCsv, variacoes } from './agendamentos-csv.js';
@@ -172,7 +172,7 @@ function renderizarAnexo() {
   const nome = anexo?.arquivo?.name ?? anexo?.nome;
   const tam = anexo?.arquivo?.size ?? anexo?.tamanho;
   $('agendar-anexo').innerHTML = anexo
-    ? `<span class="chip-destino">📎 ${escaparHtml(nome ?? 'arquivo')}${tam ? ` · ${tamanhoLegivel(tam)}` : ''}
+    ? `<span class="chip-destino">${ic('clipe')}${escaparHtml(nome ?? 'arquivo')}${tam ? ` · ${tamanhoLegivel(tam)}` : ''}
         <button type="button" data-remover-anexo title="Remover arquivo">✕</button></span>`
     : '';
   $('agendar-anexar').classList.toggle('hidden', Boolean(anexo));
@@ -292,7 +292,7 @@ function renderizarDestinos() {
   const sairam = lista.filter((c) => c.opt_out_em).length;
   $('agendar-contador').textContent = lista.length ? `${lista.length} contato(s)${sairam ? ` · ${sairam} não recebe(m) (SAIR)` : ''}` : '';
   $('agendar-destinos').innerHTML = lista.length
-    ? lista.slice(0, 60).map((c) => `<span class="chip-destino ${c.opt_out_em ? 'chip-optout' : ''}" ${c.opt_out_em ? 'title="Pediu para não receber mensagens programadas (SAIR): será pulado"' : ''}>${c.opt_out_em ? '🚫 ' : ''}${escaparHtml(c.nome)}
+    ? lista.slice(0, 60).map((c) => `<span class="chip-destino ${c.opt_out_em ? 'chip-optout' : ''}" ${c.opt_out_em ? 'title="Pediu para não receber mensagens programadas (SAIR): será pulado"' : ''}>${c.opt_out_em ? ic('proibido') : ''}${escaparHtml(c.nome)}
         <button type="button" data-remover-destino="${c.id}" title="Remover">✕</button></span>`).join('')
       + (lista.length > 60 ? `<span class="text-xs text-suave">e mais ${lista.length - 60}…</span>` : '')
     : '<span class="text-xs text-suave">Nenhum contato escolhido.</span>';
@@ -384,12 +384,12 @@ async function carregarLista() {
           <div class="ag-quando"><b>${escaparHtml(formatarDataHora(a.enviar_em))}</b>
             <small>${a.status === 'cancelado' ? 'Cancelado' : a.status === 'concluido' ? 'Enviado' : 'Agendado'}</small></div>
           <div class="flex-1 min-w-0">
-            <p class="text-sm truncate">${a.tipo === 'modelo' ? `📄 Modelo: <b>${escaparHtml(a.modelo?.nome ?? '—')}</b>` : escaparHtml(a.conteudo ?? '')}</p>
+            <p class="text-sm truncate">${a.tipo === 'modelo' ? `${ic('documento')}Modelo: <b>${escaparHtml(a.modelo?.nome ?? '—')}</b>` : escaparHtml(a.conteudo ?? '')}</p>
             <p class="text-xs text-suave">${(a.destinos ?? []).length} contato(s) · por ${escaparHtml(a.autor?.nome ?? '—')}${a.editado_em ? ' · editado' : ''}</p>
             <div class="flex flex-wrap gap-1 mt-1">
-              ${a.repetir && a.repetir !== 'nao' ? `<span class="selo-ag">🔁 ${REPETICAO[a.repetir]} até ${escaparHtml(String(a.repetir_ate ?? '').split('-').reverse().join('/'))}${a.ocorrencia > 1 ? ` · ${a.ocorrencia}º envio` : ''}</span>` : ''}
-              ${a.midia_nome ? `<span class="selo-ag">📎 ${escaparHtml(a.midia_nome)}</span>` : ''}
-              ${(a.destinos ?? []).length > 1 && a.por_minuto < 200 ? `<span class="selo-ag">⏱ ${a.por_minuto} por minuto</span>` : ''}
+              ${a.repetir && a.repetir !== 'nao' ? `<span class="selo-ag">${ic('repetir')}${REPETICAO[a.repetir]} até ${escaparHtml(String(a.repetir_ate ?? '').split('-').reverse().join('/'))}${a.ocorrencia > 1 ? ` · ${a.ocorrencia}º envio` : ''}</span>` : ''}
+              ${a.midia_nome ? `<span class="selo-ag">${ic('clipe')}${escaparHtml(a.midia_nome)}</span>` : ''}
+              ${(a.destinos ?? []).length > 1 && a.por_minuto < 200 ? `<span class="selo-ag">${ic('cronometro')}${a.por_minuto} por minuto</span>` : ''}
             </div>
             <div class="flex flex-wrap gap-1 mt-1">${resumo}</div>
           </div>

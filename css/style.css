@@ -555,7 +555,7 @@ select.campo option { background: rgb(var(--cor-painel)); }
   display: inline-flex; align-items: center; gap: .3rem; font-size: .8rem; padding: .25rem .7rem; border-radius: 6px;
   background: rgb(var(--cor-alerta)); color: #fff;
 }
-.cronometro::before { content: '⏱'; font-size: .8rem; }
+.cronometro::before { content: ''; width: .95em; height: .95em; background: currentColor; -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10 2h4'/%3E%3Cpath d='m12 14 3-3'/%3E%3Ccircle cx='12' cy='14' r='8'/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10 2h4'/%3E%3Cpath d='m12 14 3-3'/%3E%3Ccircle cx='12' cy='14' r='8'/%3E%3C/svg%3E") center / contain no-repeat; }
 .nota { background: rgb(254 243 199); border-color: rgb(252 211 77); color: rgb(66 32 6); }
 :root[data-tema="escuro"] .nota { background: rgb(245 166 35 / .1); border-color: rgb(245 166 35 / .25); color: inherit; }
 .det-linha { display: flex; justify-content: space-between; gap: .75rem; padding: .3rem 0; font-size: .78rem; }
@@ -1216,3 +1216,19 @@ body.modo-relatorios #painel-lista, body.modo-relatorios #painel-chat, body.modo
 .lt-barra { position: absolute; top: 3px; bottom: 3px; border-radius: 5px; background: rgb(var(--cor-destaque)); color: rgb(var(--texto-no-destaque));
   font-size: .66rem; font-weight: 600; padding: 0 .35rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; line-height: 20px; }
 .lt-barra.conflito { background: rgb(var(--cor-perigo)); color: #fff; }
+
+/* ---------------------------------------------------------------- ícones de traço no lugar dos emojis
+   Uma cor só (a do texto ou o verde-azulado do LigaZap em .ic-tom), mesmo traço dos ícones da barra lateral. */
+.ic { width: 1.12em; height: 1.12em; display: inline-block; vertical-align: -.2em; flex-shrink: 0; margin-inline-end: .32em; stroke-width: 2; }
+.ic.ic-so { margin-inline-end: 0; }
+.ic-tom { color: rgb(var(--cor-destaque-forte)); }
+.tick .ic, .tick-previa .ic { width: 1em; height: 1em; vertical-align: -.15em; }
+.alerta-icone { display: grid; place-items: center; }
+.alerta-aviso .alerta-icone, .alerta-info .alerta-icone, .alerta-sucesso .alerta-icone { color: rgb(var(--cor-destaque-forte)); }
+.alerta-perigo .alerta-icone { color: #ea0038; }
+.alerta-central-icone { display: flex; justify-content: center; color: rgb(var(--cor-destaque-forte)); }
+.alerta-central.alerta-perigo .alerta-central-icone { color: #ea0038; }
+.btn-emoji, .btn-reagir { display: inline-grid; place-items: center; }
+.btn-emoji { color: rgb(var(--cor-suave)); }
+.cartao-local-mapa { display: grid; place-items: center; color: rgb(var(--cor-destaque-forte)); }
+.chip-tipo-nota, .chip-filtro, .nota-tag, .nota-tipo, .selo-ag, .chip-destino { display: inline-flex; align-items: center; }

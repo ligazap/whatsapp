@@ -34,7 +34,7 @@ import { janelaAberta, carregarModelos, preencherSeletor, montarCampos, lerParam
 import {
   escaparHtml, iniciais, corAvatar, formatarTelefone, formatarHora, formatarHoraLista,
   formatarSeparador, formatarDataHora, debounce, toast, abrirModal, fecharModal,
-  registrarModaisGlobais, hidratarIcones, icone, tocarNotificacao, confirmar } from './utils.js';
+  registrarModaisGlobais, hidratarIcones, icone, ic, comIconeDeMidia, tocarNotificacao, confirmar } from './utils.js';
 
 // ---------------------------------------------------------------------------
 // Estado
@@ -182,7 +182,7 @@ function mostrarErroFatal(mensagem) {
   const el = $('carregamento');
   el.innerHTML = `
     <div class="max-w-md text-center p-8">
-      <div class="text-4xl mb-3">⚠️</div>
+      <div class="mb-3 flex justify-center text-red-500">${icone('alerta', 'w-10 h-10')}</div>
       <p class="text-lg font-semibold mb-2">Não foi possível abrir o painel</p>
       <p class="text-sm text-suave mb-6">${escaparHtml(mensagem)}</p>
       <button id="btn-sair-erro" class="btn btn-secundario">Sair</button>
@@ -206,8 +206,8 @@ function atualizarStatusUI(online) {
   const dot = $('rail-status-dot');
   dot.classList.toggle('online', online);
   dot.classList.toggle('offline', !online);
-  $('perfil-status').textContent = online ? '● Disponível'
-    : `⏸ ${estado.perfil.pausa_motivo ?? 'Em pausa'}${estado.perfil.pausa_desde ? ' · ' : ''}`;
+  $('perfil-status').innerHTML = online ? '● Disponível'
+    : `${ic('pausa')}${escaparHtml(estado.perfil.pausa_motivo ?? 'Em pausa')}${estado.perfil.pausa_desde ? ' · ' : ''}`;
   if (!online && estado.perfil.pausa_desde) {
     $('perfil-status').insertAdjacentHTML('beforeend', `<span data-desde="${escaparHtml(estado.perfil.pausa_desde)}"></span>`);
   }
@@ -404,7 +404,7 @@ function renderizarLista() {
             ${itens.length ? itens.map((a) => htmlItemLista(a, g.id)).join('')
               : `<p class="text-xs text-suave px-3 py-2">${g.id === 'meus'
                 ? 'Nenhum atendimento com você. Assuma uma conversa em espera ou crie um novo.'
-                : 'Ninguém esperando. 🎉'}</p>`}
+                : 'Ninguém esperando.'}</p>`}
           </div>
         </section>`;
     }).join('');
@@ -418,8 +418,8 @@ function renderizarLista() {
 function htmlTickPrevia(a) {
   if (a.ultima_remetente !== 'atendente') return '';
   const t = {
-    pendente: ['🕓', 'Aguardando envio', ''], enviando: ['🕓', 'Enviando', ''], enviada: ['✓', 'Enviada', ''],
-    entregue: ['✓✓', 'Entregue', ''], lida: ['✓✓', 'Lida', 'tick-lida'], erro: ['⚠', 'Falha no envio', 'tick-erro'],
+    pendente: [ic('relogio', 'ic-so'), 'Aguardando envio', ''], enviando: [ic('relogio', 'ic-so'), 'Enviando', ''], enviada: ['✓', 'Enviada', ''],
+    entregue: ['✓✓', 'Entregue', ''], lida: ['✓✓', 'Lida', 'tick-lida'], erro: [ic('alerta', 'ic-so'), 'Falha no envio', 'tick-erro'],
   }[a.ultima_status] ?? ['✓', '', ''];
   return `<span class="tick-previa ${t[2]}" title="${t[1]}">${t[0]}</span> `;
 }
@@ -452,7 +452,7 @@ function htmlItemLista(a, grupo) {
           <span class="item-hora text-[11px] shrink-0">${formatarHoraLista(a.ultima_mensagem_em || a.criado_em)}</span>
         </div>
         <div class="flex items-center justify-between gap-2 mt-0.5">
-          <span class="item-previa truncate ${a.nao_lidas ? '' : 'lida'}">${htmlTickPrevia(a)}${escaparHtml(a.ultima_mensagem ?? 'Sem mensagens')}</span>
+          <span class="item-previa truncate ${a.nao_lidas ? '' : 'lida'}">${htmlTickPrevia(a)}${comIconeDeMidia(escaparHtml(a.ultima_mensagem ?? 'Sem mensagens'))}</span>
           <span class="flex items-center gap-1 shrink-0">
             ${fixadas().includes(a.id) ? `<span class="item-fixada" title="Conversa fixada">${icone('alfinete', 'w-3.5 h-3.5')}</span>` : ''}
             ${a.nao_lidas ? `<span class="badge-nao-lidas">${a.nao_lidas > 99 ? '99+' : a.nao_lidas}</span>` : ''}
@@ -645,7 +645,7 @@ function htmlMensagem(m, anterior) {
   return `
     <div class="msg-linha ${saida ? 'saida' : 'entrada'} ${continuacao ? 'continuacao' : 'primeira'} ${(m.reacao_cliente || m.reacao_equipe) ? 'com-reacao' : ''}" data-msg-id="${m.id}">
       ${saida ? '' : avatar}
-      ${saida && m.wa_message_id ? `<button type="button" class="btn-reagir" data-reagir="${m.id}" title="Reagir">${'☺'}</button>` : ''}
+      ${saida && m.wa_message_id ? `<button type="button" class="btn-reagir" data-reagir="${m.id}" title="Reagir">${icone('sorriso', 'w-[18px] h-[18px]')}</button>` : ''}
       <div class="bolha ${saida ? 'bolha-saida' : 'bolha-entrada'} ${figurinha ? 'figurinha' : ''}">
         <button type="button" class="bolha-menu-btn" data-menu-msg="${m.id}" title="Mais opções" aria-label="Mais opções">⌄</button>
         ${continuacao || !estado.mostrarAutores ? '' : `<div class="bolha-autor">${escaparHtml(autor)}</div>`}
@@ -655,22 +655,22 @@ function htmlMensagem(m, anterior) {
         ${htmlCartaoEspecial(m)}
         ${texto ? `<div class="bolha-texto">${escaparHtml(texto)}</div>` : ''}
         ${longo ? `<div class="bolha-acoes"><button type="button" data-ler-mais="${m.id}">Ler mais…</button></div>` : ''}
-        <div class="bolha-meta">${ehFavorita(m.id) ? '<span title="Favorita">⭐</span> ' : ''}${m.tipo === 'template' ? '<span title="Modelo aprovado">📄</span> ' : ''}${formatarHora(m.enviado_em)}${saida ? htmlStatusEnvio(m) : ''}</div>
+        <div class="bolha-meta">${ehFavorita(m.id) ? `<span title="Favorita">${ic('estrela', 'ic-so')}</span> ` : ''}${m.tipo === 'template' ? `<span title="Modelo aprovado">${ic('documento', 'ic-so')}</span> ` : ''}${formatarHora(m.enviado_em)}${saida ? htmlStatusEnvio(m) : ''}</div>
         ${htmlReacoes(m)}
       </div>
-      ${!saida && m.wa_message_id ? `<button type="button" class="btn-reagir" data-reagir="${m.id}" title="Reagir">${'☺'}</button>` : ''}
+      ${!saida && m.wa_message_id ? `<button type="button" class="btn-reagir" data-reagir="${m.id}" title="Reagir">${icone('sorriso', 'w-[18px] h-[18px]')}</button>` : ''}
       ${saida ? avatar : ''}
     </div>`;
 }
 
 function htmlStatusEnvio(m) {
   const mapa = {
-    pendente: ['🕓', 'Aguardando envio…', 'opacity-70'],
-    enviando: ['🕓', 'Enviando…', 'opacity-70'],
+    pendente: [ic('relogio', 'ic-so'), 'Aguardando envio…', 'opacity-70'],
+    enviando: [ic('relogio', 'ic-so'), 'Enviando…', 'opacity-70'],
     enviada: ['✓', 'Enviada', ''],
     entregue: ['✓✓', 'Entregue', ''],
     lida: ['✓✓', 'Lida', 'tick-lida'],
-    erro: ['⚠', 'Falha no envio', 'tick-erro'],
+    erro: [ic('alerta', 'ic-so'), 'Falha no envio', 'tick-erro'],
   };
   const [simbolo, titulo, classe] = mapa[m.status_leitura] ?? mapa.pendente;
   const detalhe = m.erro_detalhe ? `: ${m.erro_detalhe}` : '';
@@ -699,7 +699,8 @@ function renderizarCabecalho() {
   $('chat-nome').textContent = nome;
   $('chat-sub').textContent = `${a.contato?.ddi ?? ''}${a.contato?.numero_telefone ?? ''} | ${a.canal?.nome ?? 'Canal'}`;
   const situacao = { pendente: 'Em espera', ativo: 'Em atendimento', encerrado: 'Encerrado' }[a.status] ?? a.status;
-  $('chat-chips').textContent = `${a.departamento?.nome ?? 'Fila geral'} · ${situacao} · ${a.codigo_ticket}${a.contato?.opt_out_em ? ' · 🚫 não recebe mensagens programadas' : ''}`;
+  $('chat-chips').innerHTML = escaparHtml(`${a.departamento?.nome ?? 'Fila geral'} · ${situacao} · ${a.codigo_ticket}`)
+    + (a.contato?.opt_out_em ? ` · ${ic('proibido')}não recebe mensagens programadas` : '');
 
   mostrar('btn-assumir', a.status === 'pendente');
   mostrar('btn-transferir', a.status !== 'encerrado');
@@ -718,7 +719,7 @@ function renderizarCabecalho() {
   input.disabled = pode && !janela;
   input.placeholder = janela
     ? 'Digite uma mensagem ou / para respostas rápidas'
-    : 'Janela de 24 h fechada: use o botão de modelo 📄';
+    : 'Janela de 24 h fechada: use o botão de modelo';
   $('btn-emoji').disabled = pode && !janela;
   $('btn-modelo').classList.toggle('text-destaque', pode && !janela);
   if (!pode) {
@@ -870,7 +871,7 @@ function renderizarTransf() {
           <span class="avatar" style="background:${escaparHtml(d.cor_identificacao ?? '#667781')}">${icone('usuarios', 'w-4 h-4')}</span>
           <span class="flex-1 min-w-0">
             <span class="block truncate text-sm font-medium">${escaparHtml(d.nome)}${d.id === (a?.departamento_id ?? '') ? ' <span class="transf-sub">(atual)</span>' : ''}</span>
-            <span class="transf-sub block">${d.id ? (semNinguem ? '⚠ Equipe não possui agentes online' : `${onlines} agente(s) online`) : 'Qualquer agente pode assumir'}</span>
+            <span class="transf-sub block">${d.id ? (semNinguem ? `${ic('alerta')}Equipe não possui agentes online` : `${onlines} agente(s) online`) : 'Qualquer agente pode assumir'}</span>
           </span>
         </button>`;
     }).join('');
@@ -997,7 +998,7 @@ function renderizarDetalhesContato() {
   $('det-nome-titulo').textContent = c.nome ?? '';
   $('det-telefone').textContent = formatarTelefone(c.ddi, c.numero_telefone);
   const aberto = new Date(a.criado_em);
-  $('det-aberto').textContent = `📅 ${aberto.toLocaleDateString('pt-BR')}   🕑 ${formatarHora(a.criado_em)}`;
+  $('det-aberto').innerHTML = `${ic('calendario', 'ic-tom')}${aberto.toLocaleDateString('pt-BR')}&ensp;${ic('relogio', 'ic-tom')}${escaparHtml(formatarHora(a.criado_em))}`;
   $('det-canal').textContent = a.canal ? `${a.canal.nome}${a.canal.numero_whatsapp ? ` · ${a.canal.numero_whatsapp}` : ''}` : '';
 }
 
@@ -1013,7 +1014,7 @@ function htmlVariavel(rotulo, valor, { copiar = true, campoId = null } = {}) {
   const vazio = !valor;
   return `
     <div class="var-linha">
-      <span class="var-rotulo">🏷 ${escaparHtml(rotulo)}:</span>
+      <span class="var-rotulo">${ic('etiqueta', 'ic-tom')}${escaparHtml(rotulo)}:</span>
       <span class="var-valor ${vazio ? 'vazio' : ''}" title="${escaparHtml(valor || '')}">${vazio ? 'Vazio' : escaparHtml(valor)}</span>
       ${campoId ? `<button type="button" class="var-acao" data-editar-var="${campoId}" title="Editar">✎</button>` : ''}
       ${copiar && !vazio ? `<button type="button" class="var-acao" data-copiar="${escaparHtml(valor)}" title="Copiar">${icone('copiar', 'w-3.5 h-3.5')}</button>` : ''}
@@ -1057,7 +1058,7 @@ function renderizarInfoTicket() {
   ].join('');
   $('det-etiquetas').innerHTML = etiquetasDoContato(a.contato_id).map(htmlEtiqueta).join('');
   const linhas = [
-    ...(a.nps_status ? [['Avaliação', a.nps_nota != null ? `⭐ ${a.nps_nota}/10` : a.nps_status === 'aguardando' ? 'aguardando nota' : 'sem resposta']] : []),
+    ...(a.nps_status ? [['Avaliação', a.nps_nota != null ? `${ic('estrela', 'ic-tom')}${a.nps_nota}/10` : a.nps_status === 'aguardando' ? 'aguardando nota' : 'sem resposta']] : []),
   ];
   if (a.encerrado_em) linhas.push(['Encerrado em', formatarDataHora(a.encerrado_em)]);
   $('det-info').innerHTML = linhas
@@ -1298,7 +1299,7 @@ function renderizarMotivosConfig() {
     $(`lista-motivos-${tipo}`).innerHTML = lista.length
       ? lista.map((m) => `<div class="motivo-config"><span class="flex-1">${escaparHtml(m.nome)}</span>
           ${tipo === 'encerramento' ? `<button type="button" class="text-xs mr-3 ${m.pesquisa_nps ? 'text-destaque' : 'text-suave'}" data-nps-motivo="${m.id}"
-             ${gestor ? '' : 'disabled'} title="Enviar pesquisa de satisfação ao finalizar com este motivo">${m.pesquisa_nps ? '⭐ envia pesquisa' : '☆ sem pesquisa'}</button>` : ''}
+             ${gestor ? '' : 'disabled'} title="Enviar pesquisa de satisfação ao finalizar com este motivo">${m.pesquisa_nps ? `${ic('estrela')}envia pesquisa` : `${ic('estrela', 'opacity-40')}sem pesquisa`}</button>` : ''}
           ${gestor ? `<button type="button" class="text-xs text-red-500" data-apagar-motivo="${m.id}">apagar</button>` : ''}</div>`).join('')
       : '<p class="text-xs text-suave px-2">Nenhum motivo.</p>';
   }
@@ -1341,7 +1342,7 @@ async function apagarMotivo(ev) {
 function renderizarCamposConfig() {
   const gestor = ehGestor();
   $('lista-campos-config').innerHTML = estado.campos.length
-    ? estado.campos.map((c) => `<div class="motivo-config"><span>🏷 ${escaparHtml(c.rotulo)}</span>
+    ? estado.campos.map((c) => `<div class="motivo-config"><span>${ic('etiqueta', 'ic-tom')}${escaparHtml(c.rotulo)}</span>
         ${gestor ? `<button type="button" class="text-xs text-red-500" data-apagar-campo="${c.id}">apagar</button>` : ''}</div>`).join('')
     : '<p class="text-xs text-suave px-2">Nenhuma variável personalizada.</p>';
   $('form-campo').classList.toggle('hidden', !gestor);
@@ -1736,13 +1737,13 @@ async function carregarLinhaDoTempo(ev) {
             <span class="text-xs font-semibold shrink-0">${tempoAtras(h.criado_em)}</span>
           </span>
           <span class="tl-meta">
-            <span>🔑 Protocolo: ${escaparHtml(h.codigo_ticket)}</span>
-            ${h.responsavel ? `<span>👤 Agente: ${escaparHtml(h.responsavel.nome)}</span>` : ''}
-            <span>🚩 Status: ${situacao[h.status] ?? h.status}</span>
-            <span>👥 Equipe: ${escaparHtml(h.departamento?.nome ?? 'Fila geral')}</span>
-            ${tme ? `<span title="Tempo de espera até ser atendido">⏱ TME: ${tme}</span>` : ''}
-            ${h.motivo ? `<span>🏁 Tabulação: ${escaparHtml(h.motivo.nome)}</span>` : ''}
-            ${h.nps_nota != null ? `<span>⭐ NPS: ${h.nps_nota}</span>` : h.nps_status === 'aguardando' ? '<span>⭐ NPS: aguardando</span>' : ''}
+            <span>${ic('chave', 'ic-tom')}Protocolo: ${escaparHtml(h.codigo_ticket)}</span>
+            ${h.responsavel ? `<span>${ic('usuario', 'ic-tom')}Agente: ${escaparHtml(h.responsavel.nome)}</span>` : ''}
+            <span>${ic('bandeira', 'ic-tom')}Status: ${situacao[h.status] ?? h.status}</span>
+            <span>${ic('usuarios', 'ic-tom')}Equipe: ${escaparHtml(h.departamento?.nome ?? 'Fila geral')}</span>
+            ${tme ? `<span title="Tempo de espera até ser atendido">${ic('cronometro', 'ic-tom')}TME: ${tme}</span>` : ''}
+            ${h.motivo ? `<span>${ic('check_circulo', 'ic-tom')}Tabulação: ${escaparHtml(h.motivo.nome)}</span>` : ''}
+            ${h.nps_nota != null ? `<span>${ic('estrela', 'ic-tom')}NPS: ${h.nps_nota}</span>` : h.nps_status === 'aguardando' ? `<span>${ic('estrela', 'ic-tom')}NPS: aguardando</span>` : ''}
             <span class="ml-auto">${formatarDataHora(h.criado_em)}</span>
           </span>
         </span>

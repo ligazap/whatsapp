@@ -385,3 +385,8 @@ select jobname, schedule, active from cron.job;
   5 min antes do fim e estouro a cada 5 min, sem repetir) → `web-push`. Chave privada só na Vercel (`VAPID_PRIVATE_KEY`).
   Precisa do navegador aberto em segundo plano; a notificação do sistema usa o som do Windows. Com o site aberto, a pausa
   tem som próprio (`tocarAlertaPausa`, alertas com `som: 'pausa'`).
+- ✅ Ícones de cor única: os emojis coloridos da interface viraram ícones de traço do conjunto `ICONES` (`js/utils.js`).
+  No meio do texto use `ic(nome, 'ic-tom' | 'ic-so')` (1 em, cor do texto; `ic-tom` = verde-azulado do LigaZap) e, no HTML,
+  `<span data-icone="nome" data-icone-classe="ic"></span>`. **Não use emoji como ícone.** Ficam como emoji só os
+  conteúdos de mensagem (reações, seletor de emojis, textos enviados ao paciente) e o ícone verde do WhatsApp. Os rótulos de
+  mídia gravados nas mensagens ("📷 Imagem" etc.) são dados: na lista aparecem como ícone por `comIconeDeMidia`.

@@ -8,7 +8,7 @@
  * As respostas podem ser organizadas em grupos (ex.: "Agendamento", "Exames"); sem grupo = "Geral".
  */
 import { supabase } from './supabase-client.js';
-import { escaparHtml, toast, confirmar } from './utils.js';
+import { escaparHtml, toast, confirmar, ic } from './utils.js';
 import { validarArquivo, nomeSeguro, tamanhoLegivel } from './midias.js';
 
 const $ = (id) => document.getElementById(id);
@@ -69,7 +69,7 @@ export function inicializarRespostas(opcoes) {
 function renderizarAnexo() {
   const nome = anexo?.arquivo?.name ?? anexo?.nome;
   const tam = anexo?.arquivo?.size ?? anexo?.tamanho;
-  $('resposta-anexo').innerHTML = anexo ? `<span class="chip-destino">📎 ${escaparHtml(nome ?? 'arquivo')}${tam ? ` · ${tamanhoLegivel(tam)}` : ''}
+  $('resposta-anexo').innerHTML = anexo ? `<span class="chip-destino">${ic('clipe')}${escaparHtml(nome ?? 'arquivo')}${tam ? ` · ${tamanhoLegivel(tam)}` : ''}
     <button type="button" data-remover-anexo title="Remover arquivo">✕</button></span>` : '';
   $('resposta-anexar').classList.toggle('hidden', Boolean(anexo));
 }
@@ -147,7 +147,7 @@ function renderizarSugestoes() {
   } else {
     el.innerHTML = sugestoes.map((r, i) => `
       <button type="button" class="sugestao ${i === indice ? 'ativa' : ''}" data-indice="${i}" role="option">
-        <span class="sugestao-atalho">/${escaparHtml(r.atalho)}</span>${r.grupo ? ` <span class="sugestao-grupo">${escaparHtml(r.grupo)}</span>` : ''}${r.midia_caminho ? ' <span title="Tem arquivo anexo">📎</span>' : ''}
+        <span class="sugestao-atalho">/${escaparHtml(r.atalho)}</span>${r.grupo ? ` <span class="sugestao-grupo">${escaparHtml(r.grupo)}</span>` : ''}${r.midia_caminho ? ` <span title="Tem arquivo anexo">${ic('clipe', 'ic-so')}</span>` : ''}
         <span class="sugestao-texto">${escaparHtml(r.conteudo.slice(0, 120))}</span>
       </button>`).join('');
   }
@@ -190,7 +190,7 @@ function renderizarPainel() {
   const grupos = agrupar(lista);
   const item = (r) => `
         <button type="button" class="item-resposta" data-resposta="${r.id}" title="Inserir no campo de mensagem">
-          <span class="sugestao-atalho">/${escaparHtml(r.atalho)}</span>${r.midia_caminho ? ' <span title="Tem arquivo anexo">📎</span>' : ''}
+          <span class="sugestao-atalho">/${escaparHtml(r.atalho)}</span>${r.midia_caminho ? ` <span title="Tem arquivo anexo">${ic('clipe', 'ic-so')}</span>` : ''}
           <span class="sugestao-texto">${escaparHtml(r.conteudo.slice(0, 90))}${r.conteudo.length > 90 ? '…' : ''}</span>
         </button>`;
   $('det-respostas').innerHTML = !lista.length
@@ -220,7 +220,7 @@ function renderizarConfig() {
           <div class="flex-1 min-w-0 text-sm">
             <span class="sugestao-atalho">/${escaparHtml(r.atalho)}</span>
             ${r.departamento_id ? `<span class="selo-ag">só ${escaparHtml(nomeEquipe(r.departamento_id) ?? 'equipe')}</span>` : ''}
-            ${r.midia_caminho ? `<span class="selo-ag">📎 ${escaparHtml(r.midia_nome ?? 'arquivo')}</span>` : ''}
+            ${r.midia_caminho ? `<span class="selo-ag">${ic('clipe')}${escaparHtml(r.midia_nome ?? 'arquivo')}</span>` : ''}
             <span class="sugestao-texto whitespace-pre-wrap">${escaparHtml(r.conteudo)}</span>
           </div>
           ${gerencia ? `

@@ -7,14 +7,14 @@
  *   • lembrete com data e hora: na hora marcada, quem criou recebe um alerta com som e notificação.
  */
 import { supabase } from './supabase-client.js';
-import { escaparHtml, toast, abrirModal, formatarDataHora, icone, confirmar } from './utils.js';
+import { escaparHtml, toast, abrirModal, formatarDataHora, icone, ic, confirmar } from './utils.js';
 import { mostrarAlerta } from './alertas.js';
 
 const $ = (id) => document.getElementById(id);
 const TIPOS = {
-  info: { rotulo: 'Informação', emoji: 'ℹ️' },
-  importante: { rotulo: 'Importante', emoji: '❗' },
-  pendencia: { rotulo: 'Pendência', emoji: '📋' },
+  info: { rotulo: 'Informação', icone: 'info' },
+  importante: { rotulo: 'Importante', icone: 'exclamacao' },
+  pendencia: { rotulo: 'Pendência', icone: 'prancheta' },
 };
 
 let ctx = null;
@@ -71,7 +71,7 @@ function renderizarResumo() {
   const fixadas = notas.filter((n) => n.fixada).slice(0, 3);
   $('det-fixadas').innerHTML = fixadas.map((n) => `
     <button type="button" class="nota-fixada nota-${n.tipo}" data-nota="${n.id}" title="Abrir anotações">
-      <span class="shrink-0">📌</span><span class="line-clamp-2 text-left">${escaparHtml(n.texto)}</span>
+      <span class="shrink-0">${icone('alfinete', 'w-4 h-4')}</span><span class="line-clamp-2 text-left">${escaparHtml(n.texto)}</span>
     </button>`).join('');
   $('det-fixadas').classList.toggle('hidden', !fixadas.length);
 }
@@ -125,18 +125,18 @@ function renderizar() {
     const t = TIPOS[n.tipo] ?? TIPOS.info;
     const concluida = n.tipo === 'pendencia' && n.concluida_em;
     const lembrete = n.lembrete_em
-      ? `<span class="nota-lembrete ${n.lembrete_avisado_em ? 'avisado' : new Date(n.lembrete_em) < new Date() ? 'vencido' : ''}">⏰ ${escaparHtml(formatarDataHora(n.lembrete_em))}</span>` : '';
+      ? `<span class="nota-lembrete ${n.lembrete_avisado_em ? 'avisado' : new Date(n.lembrete_em) < new Date() ? 'vencido' : ''}">${ic('alarme')}${escaparHtml(formatarDataHora(n.lembrete_em))}</span>` : '';
     return `
       <article class="nota-cartao nota-${n.tipo} ${concluida ? 'concluida' : ''}" data-nota-id="${n.id}">
         <header class="flex items-center gap-2 flex-wrap">
-          <span class="nota-tipo">${t.emoji} ${t.rotulo}</span>
-          ${n.fixada ? '<span class="nota-tag">📌 Fixada</span>' : ''}
-          ${concluida ? '<span class="nota-tag">✔ Concluída</span>' : ''}
+          <span class="nota-tipo">${ic(t.icone)}${t.rotulo}</span>
+          ${n.fixada ? `<span class="nota-tag">${ic('alfinete')}Fixada</span>` : ''}
+          ${concluida ? `<span class="nota-tag">${ic('check')}Concluída</span>` : ''}
           ${lembrete}
           <span class="flex-1"></span>
           ${podeAlterar(n) ? `
             <button type="button" class="nota-acao" data-fixar-nota="${n.id}" title="${n.fixada ? 'Desafixar' : 'Fixar no topo'}">${icone('alfinete', 'w-4 h-4')}</button>
-            ${n.tipo === 'pendencia' ? `<button type="button" class="nota-acao" data-concluir-nota="${n.id}" title="${concluida ? 'Reabrir pendência' : 'Marcar como concluída'}">${concluida ? '↺' : '✔'}</button>` : ''}
+            ${n.tipo === 'pendencia' ? `<button type="button" class="nota-acao" data-concluir-nota="${n.id}" title="${concluida ? 'Reabrir pendência' : 'Marcar como concluída'}">${concluida ? '↺' : ic('check', 'ic-so')}</button>` : ''}
             <button type="button" class="nota-acao" data-editar-nota="${n.id}" title="Editar">✎</button>
             <button type="button" class="nota-acao text-red-500" data-apagar-nota="${n.id}" title="Apagar">${icone('fechar', 'w-4 h-4')}</button>` : ''}
         </header>

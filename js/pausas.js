@@ -11,7 +11,7 @@
  * O histórico fica em pausas_registro (gravado só pela RPC definir_pausa).
  */
 import { supabase } from './supabase-client.js';
-import { escaparHtml, toast, abrirModal, icone, formatarHora, confirmar } from './utils.js';
+import { escaparHtml, toast, abrirModal, icone, ic, formatarHora, confirmar } from './utils.js';
 import { mostrarAlerta, fecharAlerta, mostrarAlertaCentral } from './alertas.js';
 
 const $ = (id) => document.getElementById(id);
@@ -124,7 +124,7 @@ function tique() {
     const decorrido = Date.now() - new Date(p.pausa_desde).getTime();
     const limite = p.pausa_limite_min ? p.pausa_limite_min * 60000 : null;
     const excedido = limite != null && decorrido > limite;
-    status.innerHTML = `⏸ ${escaparHtml(p.pausa_motivo ?? 'Em pausa')} · <span class="${excedido ? 'pausa-excedida' : ''}">${
+    status.innerHTML = `${ic('pausa')}${escaparHtml(p.pausa_motivo ?? 'Em pausa')} · <span class="${excedido ? 'pausa-excedida' : ''}">${
       limite == null ? relogio(decorrido) : excedido ? `+${relogio(decorrido - limite)} excedido` : `faltam ${relogio(limite - decorrido)}`}</span>`;
     status.classList.toggle('pausa-estourada', excedido);
     if (limite != null) verificarMarcos(p, decorrido, limite);
@@ -149,7 +149,7 @@ function verificarMarcos(p, decorrido, limite) {
       fecharAlerta('pausa-propria');
       if (!rodada) {
         mostrarAlertaCentral({
-          tipo: 'perigo', icone: '⚠️',
+          tipo: 'perigo', icone: 'alerta',
           titulo: 'Tempo de pausa esgotado',
           texto: `${p.pausa_motivo}: o limite de ${p.pausa_limite_min} min acabou. Volte ao atendimento; a supervisão é avisada quando a pausa passa do tempo.`,
           botoes: [{ rotulo: 'Voltar a ficar disponível', primario: true, fn: () => ctx.voltarDaPausa() }, { rotulo: 'Entendi' }],
@@ -181,7 +181,7 @@ export function atualizarMonitor() {
   const excedidos = lista.filter((u) => u.pausa_limite_min && agora - new Date(u.pausa_desde).getTime() > u.pausa_limite_min * 60000);
   chip.classList.toggle('hidden', !lista.length);
   chip.classList.toggle('excedido', excedidos.length > 0);
-  chip.textContent = `⏸ ${lista.length} em pausa${excedidos.length ? ` · ${excedidos.length} ⚠` : ''}`;
+  chip.innerHTML = `${ic('pausa')}${lista.length} em pausa${excedidos.length ? ` · ${excedidos.length} ${ic('alerta', 'ic-so')}` : ''}`;
   chip.title = excedidos.length ? `${excedidos.length} pessoa(s) passaram do tempo de pausa. Clique para ver.` : 'Equipe em pausa';
   for (const u of excedidos) {
     const chave = `${u.id}|${u.pausa_desde}|gestor`;
@@ -251,7 +251,7 @@ export async function carregarPausasConfig() {
         <input class="campo campo-sm" type="time" value="${hhmm(m.horario_fim)}" data-campo-pausa="horario_fim" ${gestor ? '' : 'disabled'} aria-label="Fim da janela" />
         <label class="chave-pausa"><input type="checkbox" data-campo-pausa="ativo" ${m.ativo ? 'checked' : ''} ${gestor ? '' : 'disabled'} /><span></span></label>
         ${gestor ? `<button type="button" class="nota-acao text-red-500" data-excluir-pausa="${m.id}" title="Excluir">${icone('fechar', 'w-4 h-4')}</button>` : '<span></span>'}
-      </div>`).join('')}` : '<p class="text-sm text-suave">Nenhuma pausa cadastrada. Sem pausas, o botão ⏸ faz uma pausa simples, sem motivo.</p>';
+      </div>`).join('')}` : `<p class="text-sm text-suave">Nenhuma pausa cadastrada. Sem pausas, o botão ${ic('pausa', 'ic-so')} faz uma pausa simples, sem motivo.</p>`;
   await carregarEscala();
   $('escala-dia').value = String(diaIso());
   renderizarEscalaConfig();
@@ -351,7 +351,7 @@ function verificarEscala() {
     const dur = e.duracao_min ?? e.motivo?.duracao_max_min ?? 60;
     const fimTxt = `${String(Math.floor((ini + dur) / 60) % 24).padStart(2, '0')}:${String((ini + dur) % 60).padStart(2, '0')}`;
     mostrarAlertaCentral({
-      tipo: 'aviso', icone: '⏸',
+      tipo: 'aviso', icone: 'pausa',
       titulo: `Hora da sua pausa: ${e.motivo?.nome ?? 'Pausa'}`,
       texto: `Seu horário é das ${hhmm(e.horario)} às ${fimTxt} (${dur} min). Termine a mensagem que estiver escrevendo e inicie a pausa: o horário de cada um é combinado para a equipe não parar toda junta.`,
       botoes: [
@@ -436,8 +436,8 @@ function renderizarLinhaDoTempo() {
   }).join('')}</div></div>`).join('')}
     </div>`;
   $('conflitos-escala').innerHTML = lista.length
-    ? `<p class="erro">⚠ ${lista.length} sobreposição(ões) na mesma equipe:</p><ul class="text-sm list-disc pl-5">${lista.map((c) => `<li><b>${escaparHtml(c.a.usuario?.nome)}</b> e <b>${escaparHtml(c.b.usuario?.nome)}</b> em pausa juntos das ${hm(c.ini)} às ${hm(c.fim)}</li>`).join('')}</ul>`
-    : '<p class="text-sm" style="color:rgb(var(--cor-destaque-forte))">✔ Nenhuma sobreposição entre pessoas da mesma equipe neste dia.</p>';
+    ? `<p class="erro">${ic('alerta')}${lista.length} sobreposição(ões) na mesma equipe:</p><ul class="text-sm list-disc pl-5">${lista.map((c) => `<li><b>${escaparHtml(c.a.usuario?.nome)}</b> e <b>${escaparHtml(c.b.usuario?.nome)}</b> em pausa juntos das ${hm(c.ini)} às ${hm(c.fim)}</li>`).join('')}</ul>`
+    : `<p class="text-sm" style="color:rgb(var(--cor-destaque-forte))">${ic('check_circulo')}Nenhuma sobreposição entre pessoas da mesma equipe neste dia.</p>`;
 }
 
 async function adicionarEscala(ev) {

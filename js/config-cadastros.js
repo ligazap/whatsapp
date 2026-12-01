@@ -7,7 +7,7 @@
  * O token da Meta nunca volta para o navegador: só se sabe SE existe e quando mudou.
  */
 import { supabase } from './supabase-client.js';
-import { escaparHtml, toast, formatarDataHora, confirmar } from './utils.js';
+import { escaparHtml, toast, formatarDataHora, confirmar, ic } from './utils.js';
 
 const $ = (id) => document.getElementById(id);
 const FUNCOES = { atendente: 'Atendente', supervisor: 'Supervisor', admin: 'Administrador' };
@@ -309,14 +309,14 @@ async function mudarEquipe(ev) {
 }
 
 // ---------------------------------------------------------------- canais
-const QUALIDADE = { GREEN: '✓ Alta', YELLOW: '● Média', RED: '⚠ Baixa', UNKNOWN: 'Sem avaliação ainda' };
+const QUALIDADE = { GREEN: '✓ Alta', YELLOW: '● Média', RED: '▲ Baixa', UNKNOWN: 'Sem avaliação ainda' };
 const LIMITE = { TIER_50: 'até 50', TIER_250: 'até 250', TIER_1K: 'até 1.000', TIER_10K: 'até 10.000', TIER_100K: 'até 100.000', TIER_UNLIMITED: 'sem limite' };
-const SITUACAO_NUMERO = { CONNECTED: '✓ Conectado', PENDING: 'Pendente', FLAGGED: '⚠ Sinalizado', RESTRICTED: '⚠ Restrito', DISCONNECTED: '⚠ Desconectado', BANNED: '⚠ Banido' };
+const SITUACAO_NUMERO = { CONNECTED: '✓ Conectado', PENDING: 'Pendente', FLAGGED: '▲ Sinalizado', RESTRICTED: '▲ Restrito', DISCONNECTED: '▲ Desconectado', BANNED: '▲ Banido' };
 
 /** Saúde do número na Meta (gravada pelo backend no "Testar conexão" e a cada hora). */
 function saudeHtml(c) {
   if (!c.meta_verificado_em) return '<p class="text-xs text-suave mt-2">Clique em <b>Testar conexão</b> para ver a qualidade e o limite do número na Meta.</p>';
-  if (c.meta_erro) return `<p class="text-xs text-red-500 mt-2">⚠ ${escaparHtml(c.meta_erro)} <span class="text-suave">(${formatarDataHora(c.meta_verificado_em)})</span></p>`;
+  if (c.meta_erro) return `<p class="text-xs text-red-500 mt-2">${ic('alerta')}${escaparHtml(c.meta_erro)} <span class="text-suave">(${formatarDataHora(c.meta_verificado_em)})</span></p>`;
   return `
     <div class="canal-saude">
       <div><small>Qualidade na Meta</small><b>${escaparHtml(QUALIDADE[c.meta_qualidade] ?? c.meta_qualidade ?? '—')}</b></div>
@@ -363,7 +363,7 @@ async function renderizarCanais() {
             <option value="inativo" ${c.status === 'inativo' ? 'selected' : ''}>Inativo (não envia)</option>
             <option value="desconectado" ${c.status === 'desconectado' ? 'selected' : ''}>Desconectado</option>
           </select>
-          <span class="text-xs ${token ? 'text-destaque-forte' : 'text-red-500'}">${token ? `🔒 Token configurado (${formatarDataHora(token)})` : '⚠ Sem token: o canal não envia mensagens'}</span>
+          <span class="text-xs ${token ? 'text-destaque-forte' : 'text-red-500'}">${token ? `${ic('cadeado')}Token configurado (${formatarDataHora(token)})` : `${ic('alerta')}Sem token: o canal não envia mensagens`}</span>
           <span class="flex-1"></span>
           <button type="button" class="link text-xs" data-testar-canal="${c.id}">Testar conexão</button>
           <button type="button" class="link text-xs" data-trocar-token="${c.id}">${token ? 'Trocar token' : 'Configurar token'}</button>

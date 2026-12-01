@@ -7,7 +7,7 @@
  */
 import { supabase } from './supabase-client.js';
 import { exigirSessao, obterPerfil } from './auth.js';
-import { escaparHtml } from './utils.js';
+import { escaparHtml, ic } from './utils.js';
 
 const $ = (id) => document.getElementById(id);
 let dados = null;
@@ -27,7 +27,7 @@ const minutos = (seg) => (seg == null ? null : seg / 60);
 function situacaoEspera(seg) {
   const limite = dados?.alerta_espera_min;
   if (seg == null || !limite) return { classe: '', rotulo: '' };
-  if (minutos(seg) >= limite) return { classe: 'critico', rotulo: '⚠ acima do limite' };
+  if (minutos(seg) >= limite) return { classe: 'critico', rotulo: '▲ acima do limite' };
   if (minutos(seg) >= limite * 0.7) return { classe: 'atencao', rotulo: '● perto do limite' };
   return { classe: 'ok', rotulo: '✓ no prazo' };
 }
@@ -82,7 +82,7 @@ function renderizarEquipe() {
     if (a.estado === 'pausa') {
       const seg = a.pausa_desde ? (agora() - new Date(a.pausa_desde).getTime()) / 1000 : null;
       const estourou = a.pausa_limite_min && seg != null && seg / 60 > a.pausa_limite_min;
-      estado = `<span class="sup-estado ${estourou ? 'critico' : 'pausa'}">${estourou ? '⚠' : '⏸'} ${escaparHtml(a.pausa_motivo ?? 'Pausa')} · ${duracao(seg)}${a.pausa_limite_min ? ` de ${a.pausa_limite_min} min` : ''}</span>`;
+      estado = `<span class="sup-estado ${estourou ? 'critico' : 'pausa'}">${estourou ? ic('alerta') : ic('pausa')}${escaparHtml(a.pausa_motivo ?? 'Pausa')} · ${duracao(seg)}${a.pausa_limite_min ? ` de ${a.pausa_limite_min} min` : ''}</span>`;
     }
     return `
       <div class="sup-pessoa ${a.estado}">
@@ -99,7 +99,7 @@ function renderizar() {
   renderizarFila();
   renderizarEquipe();
   const atraso = Math.floor((Date.now() - recebidoEm) / 1000);
-  $('sup-atualizado').textContent = atraso > 45 ? `⚠ sem atualizar há ${atraso} s` : `atualizado há ${atraso} s`;
+  $('sup-atualizado').textContent = atraso > 45 ? `▲ sem atualizar há ${atraso} s` : `atualizado há ${atraso} s`;
 }
 
 async function carregar() {

@@ -8,7 +8,7 @@
  */
 import { supabase } from './supabase-client.js';
 import {
-  escaparHtml, toast, abrirModal, fecharModal, icone, iniciais, corAvatar, formatarTelefone, formatarDataHora, debounce, confirmar } from './utils.js';
+  escaparHtml, toast, abrirModal, fecharModal, icone, iniciais, corAvatar, formatarTelefone, formatarDataHora, debounce, confirmar, ic } from './utils.js';
 
 const $ = (id) => document.getElementById(id);
 const POR_PAGINA = 50;
@@ -238,8 +238,8 @@ async function carregarOptout(contatoId) {
   el.classList.toggle('saiu', saiu);
   el.innerHTML = `
     <p class="text-sm">${saiu
-      ? `🚫 <b>Não recebe</b> lembretes nem mensagens programadas <small class="text-suave">(${data.opt_out_origem === 'equipe' ? 'marcado pela equipe' : 'pediu pelo WhatsApp'} em ${escaparHtml(quando)})</small>`
-      : '✅ Recebe lembretes e mensagens programadas.'}</p>
+      ? `${ic('proibido')}<b>Não recebe</b> lembretes nem mensagens programadas <small class="text-suave">(${data.opt_out_origem === 'equipe' ? 'marcado pela equipe' : 'pediu pelo WhatsApp'} em ${escaparHtml(quando)})</small>`
+      : `${ic('check_circulo', 'ic-tom')}Recebe lembretes e mensagens programadas.`}</p>
     <p class="text-[11px] text-suave mt-0.5">O paciente sai enviando <b>SAIR</b> e volta enviando <b>VOLTAR</b>. As conversas que ele começa são atendidas normalmente.</p>
     ${ctx.ehGestor() ? `<button type="button" class="link text-xs mt-1" data-optout="${saiu ? 'voltar' : 'sair'}">${saiu ? 'Voltar a enviar (o paciente autorizou)' : 'Parar de enviar (pedido por telefone ou pessoalmente)'}</button>` : ''}`;
 }

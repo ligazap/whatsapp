@@ -4,7 +4,7 @@
  * Usados nos lembretes das anotações e nos avisos de pausa. Cada alerta pode tocar som,
  * mostrar notificação na área de trabalho e ter um botão de ação.
  */
-import { escaparHtml, tocarNotificacao, tocarAlertaPausa } from './utils.js';
+import { escaparHtml, tocarNotificacao, tocarAlertaPausa, icone as svgIcone, temIcone } from './utils.js';
 import { notificar } from './notificacoes.js';
 
 const acoes = new Map(); // id → função do botão
@@ -40,7 +40,7 @@ function caixa() {
  */
 export function mostrarAlerta({ id, titulo, texto = '', tipo = 'info', acao, som = true, desktop = true, corpoDesktop }) {
   fecharAlerta(id);
-  const icone = { info: 'ℹ️', aviso: '⏰', perigo: '⚠️', sucesso: '✅' }[tipo] ?? 'ℹ️';
+  const icone = svgIcone({ info: 'info', aviso: 'alarme', perigo: 'alerta', sucesso: 'check_circulo' }[tipo] ?? 'info', 'w-6 h-6');
   if (acao) acoes.set(id, acao.fn);
   caixa().insertAdjacentHTML('beforeend', `
     <div class="alerta-fixo alerta-${tipo}" data-alerta="${escaparHtml(id)}" role="alert">
@@ -75,7 +75,7 @@ let somCentral = null;
  * @param {'info'|'aviso'|'perigo'} [a.tipo]
  * @param {Array<{rotulo: string, fn?: Function, primario?: boolean}>} a.botoes
  */
-export function mostrarAlertaCentral({ titulo, texto = '', icone = '⏰', tipo = 'aviso', botoes = [] }) {
+export function mostrarAlertaCentral({ titulo, texto = '', icone = 'alarme', tipo = 'aviso', botoes = [] }) {
   fecharAlertaCentral();
   const el = document.createElement('div');
   el.id = 'alerta-central';
@@ -85,7 +85,7 @@ export function mostrarAlertaCentral({ titulo, texto = '', icone = '⏰', tipo =
   el.setAttribute('aria-labelledby', 'alerta-central-titulo');
   el.innerHTML = `
     <div class="alerta-central-caixa">
-      <div class="alerta-central-icone" aria-hidden="true">${escaparHtml(icone)}</div>
+      <div class="alerta-central-icone" aria-hidden="true">${temIcone(icone) ? svgIcone(icone, 'w-14 h-14') : escaparHtml(icone)}</div>
       <h2 id="alerta-central-titulo">${escaparHtml(titulo)}</h2>
       ${texto ? `<p>${escaparHtml(texto)}</p>` : ''}
       <div class="alerta-central-botoes">

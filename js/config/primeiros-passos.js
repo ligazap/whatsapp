@@ -7,7 +7,7 @@
  * Importar e aplicar pacote só ACRESCENTAM: nada que já existe com o mesmo nome é apagado ou trocado.
  */
 import { supabase } from '../supabase-client.js';
-import { escaparHtml, toast, confirmar } from '../utils.js';
+import { escaparHtml, toast, confirmar, ic } from '../utils.js';
 import { PACOTES } from './pacotes.js';
 
 const $ = (id) => document.getElementById(id);
@@ -52,7 +52,7 @@ async function renderizar() {
   const itens = await verificar();
   const feitos = itens.filter((i) => i.ok).length;
   $('pp-progresso').innerHTML = `
-    <div class="flex items-baseline justify-between gap-3"><b class="text-lg">${feitos === itens.length ? '✅ Tudo pronto!' : `Sua empresa está ${feitos} de ${itens.length} pronta`}</b>
+    <div class="flex items-baseline justify-between gap-3"><b class="text-lg">${feitos === itens.length ? `${ic('check_circulo', 'ic-tom')}Tudo pronto!` : `Sua empresa está ${feitos} de ${itens.length} pronta`}</b>
       <small class="text-suave">${Math.round((feitos / itens.length) * 100)}%</small></div>
     <div class="pp-barra" role="progressbar" aria-valuemin="0" aria-valuemax="${itens.length}" aria-valuenow="${feitos}"><span style="width:${(feitos / itens.length) * 100}%"></span></div>`;
   $('pp-lista').innerHTML = itens.map((i) => `

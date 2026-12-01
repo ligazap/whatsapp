@@ -10,7 +10,7 @@
  *   • encaminhar (para até 5 conversas suas), favoritas (⭐) e "Dados da mensagem".
  */
 import { supabase } from './supabase-client.js';
-import { escaparHtml, toast, abrirModal, fecharModal, formatarDataHora } from './utils.js';
+import { escaparHtml, toast, abrirModal, fecharModal, formatarDataHora, icone, ic } from './utils.js';
 
 const $ = (id) => document.getElementById(id);
 export const REACOES_RAPIDAS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
@@ -102,7 +102,7 @@ export function htmlCartaoEspecial(m) {
     const url = `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
     return `
       <a class="cartao-local" href="${url}" target="_blank" rel="noopener noreferrer">
-        <span class="cartao-local-mapa" aria-hidden="true">📍</span>
+        <span class="cartao-local-mapa" aria-hidden="true">${icone('localizacao', 'w-8 h-8')}</span>
         <span class="min-w-0">
           <b class="block truncate">${escaparHtml(d.nome || 'Localização')}</b>
           ${d.endereco ? `<small class="block">${escaparHtml(d.endereco)}</small>` : ''}
@@ -116,7 +116,7 @@ export function htmlCartaoEspecial(m) {
       const digitos = String(tel?.wa_id || tel?.numero || '').replace(/\D/g, '');
       return `
         <div class="cartao-contato">
-          <span class="avatar avatar-sm">👤</span>
+          <span class="avatar avatar-sm">${icone('usuario', 'w-4 h-4')}</span>
           <span class="min-w-0 flex-1">
             <b class="block truncate">${escaparHtml(c.nome || 'Contato')}</b>
             <small class="block truncate">${escaparHtml(tel?.numero || '')}${c.empresa ? ` · ${escaparHtml(c.empresa)}` : ''}</small>
@@ -299,7 +299,7 @@ async function alternarFavorita(m) {
   if (error) return toast(error.message, 'erro');
   if (era) favoritas.delete(m.id); else favoritas.add(m.id);
   ctx.aoAtualizarMensagem(m);
-  toast(era ? 'Removida das favoritas.' : 'Mensagem favoritada ⭐', 'sucesso', 1500);
+  toast(era ? 'Removida das favoritas.' : 'Mensagem favoritada.', 'sucesso', 1500);
 }
 
 export async function abrirFavoritas() {
@@ -327,11 +327,11 @@ function abrirDados(m) {
   const linha = (rotulo, quando, icone) => `<div class="dados-linha"><span>${icone} ${rotulo}</span><b>${quando ? escaparHtml(formatarDataHora(quando)) : '—'}</b></div>`;
   $('dados-previa').textContent = m.conteudo.slice(0, 300);
   $('dados-linhas').innerHTML = [
-    linha('Criada no painel', m.enviado_em, '🕓'),
+    linha('Criada no painel', m.enviado_em, ic('relogio', 'ic-so')),
     linha('Enviada ao WhatsApp', m.wa_message_id ? (m.processado_em || m.enviado_em) : null, '✓'),
     linha('Entregue', m.entregue_em, '✓✓'),
     linha('Lida', m.lida_em, '<span class="tick-lida">✓✓</span>'),
-  ].join('') + (m.status_leitura === 'erro' ? `<p class="erro mt-2">⚠ ${escaparHtml(m.erro_detalhe || 'Falha no envio')}</p>` : '')
+  ].join('') + (m.status_leitura === 'erro' ? `<p class="erro mt-2">${ic('alerta')}${escaparHtml(m.erro_detalhe || 'Falha no envio')}</p>` : '')
     + (m.encaminhada ? '<p class="text-xs text-suave mt-2">↪ Mensagem encaminhada</p>' : '');
   abrirModal($('modal-dados-msg'));
 }
