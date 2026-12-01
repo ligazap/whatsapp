@@ -315,19 +315,24 @@
         </div>
         <button type="button" class="btn-icone -mr-2 -mt-1" data-fechar-modal title="Fechar"><span data-icone="fechar"></span></button>
       </header>
-      <form id="form-transferir" class="modal-corpo space-y-4">
+      <div class="abas px-3" role="tablist">
+        <button type="button" class="aba ativa" data-transf-aba="agentes">Agentes</button>
+        <button type="button" class="aba" data-transf-aba="equipes">Equipes</button>
+      </div>
+      <form id="form-transferir" class="modal-corpo space-y-3">
+        <label class="campo-busca">
+          <input id="transf-busca" type="search" placeholder="Pesquisa" autocomplete="off" />
+          <span data-icone="busca" data-icone-classe="w-4 h-4 text-suave"></span>
+        </label>
+        <div id="transf-lista" class="transf-lista" role="listbox"></div>
+        <p id="transf-dica" class="dica"></p>
         <div>
-          <label class="rotulo" for="transf-departamento">Departamento de destino</label>
-          <select id="transf-departamento" class="campo"></select>
-        </div>
-        <div>
-          <label class="rotulo" for="transf-usuario">Atendente (opcional)</label>
-          <select id="transf-usuario" class="campo"></select>
-          <p class="dica">Sem atendente, o ticket volta para a fila do departamento escolhido.</p>
+          <label class="rotulo" for="transf-motivo">Motivo da transferência <span class="font-normal">(opcional, fica no histórico)</span></label>
+          <input id="transf-motivo" class="campo campo-sm" maxlength="300" placeholder="Ex.: paciente pediu informações do financeiro" />
         </div>
         <footer class="flex justify-end gap-2 pt-1">
           <button type="button" class="btn btn-secundario" data-fechar-modal>Cancelar</button>
-          <button id="btn-confirmar-transferencia" type="submit" class="btn btn-primario">Transferir</button>
+          <button id="btn-confirmar-transferencia" type="submit" class="btn btn-primario" disabled>Transferir</button>
         </footer>
       </form>
     </div>

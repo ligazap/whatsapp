@@ -557,6 +557,18 @@ select teste.ok('fora do expediente: sem mensagem de posição na fila',
 update public.empresas set dias_semana = '{1,2,3,4,5}', horario_inicio = null, horario_fim = null, mensagem_fora_expediente = null where id = :'emp_a';
 update public.departamentos set horario_inicio = null, horario_fim = null where id = :'dep_fin';
 
+-- Transferência com motivo
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select teste.passa('transferir com motivo',
+  format($$select public.transferir_atendimento(%L, %L, null, '  Paciente pediu o Financeiro  ')$$, :'novo', :'dep_fin'));
+select teste.ok('motivo registrado no histórico do ticket',
+  exists (select 1 from public.mensagens where atendimento_id = :'novo' and remetente_tipo = 'sistema'
+          and conteudo like '%transferiu para Financeiro · Motivo: Paciente pediu o Financeiro'));
+select teste.falha('motivo longo demais é recusado',
+  format($$select public.transferir_atendimento(%L, %L, null, %L)$$, :'novo', :'dep_fin', repeat('x', 301)), 'muito longo');
+reset role;
+
 -- -----------------------------------------------------------------------------
 -- Relatório
 -- -----------------------------------------------------------------------------

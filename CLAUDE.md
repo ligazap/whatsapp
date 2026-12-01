@@ -101,7 +101,7 @@ avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy co
 
 ### Testes (rode antes de todo commit que mexa no código)
 ```bash
-tests/sql/run.sh                 # banco: 131 de segurança + 16 de integração (Postgres local do hook)
+tests/sql/run.sh                 # banco: 134 de segurança + 16 de integração (Postgres local do hook)
 cd backend && npm test           # webhook: 26 testes, com Supabase falso e Meta simulada
 ```
 O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem.
@@ -199,8 +199,10 @@ select jobname, schedule, active from cron.job;
   via RPC `definir_variavel`); horário de atendimento da empresa com ajuste por equipe
   (`fn_em_expediente`, fuso America/Fortaleza) e mensagem automática fora do expediente
   (`fn_avisar_fora_expediente`, no máximo 1 a cada 12 h por ticket; suspende o aviso de posição).
+- ✅ Etapa D, parte 8: Transferir com abas Agentes/Equipes, pesquisa, disponibilidade (inclusive motivo
+  da pausa), aviso "Equipe não possui agentes online" e motivo no histórico
+  (`transferir_atendimento(id, equipe, agente, motivo)`).
 - **Roteiro (mapeado a partir da estrutura do IZ.chat, ordem de prioridade):**
-  5. Transferir com abas Agentes/Equipes, aviso de equipe sem agentes online e motivo.
   6. Responder com citação e "Ler mais…" em mensagens longas.
   8. Avaliação (NPS) ao encerrar.
   9. Mídias: galeria (imagens, vídeos, áudios, arquivos), download, encaminhar, áudio gravado.

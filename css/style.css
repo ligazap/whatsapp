@@ -563,3 +563,12 @@ details[open] > summary::before { content: '▾ '; }
 .var-acao:hover { background: rgb(var(--cor-elevado)); color: rgb(var(--cor-destaque-forte)); }
 .dia-semana { padding: .2rem .55rem; border-radius: 999px; border: 1px solid rgb(var(--cor-borda)); cursor: pointer; user-select: none; }
 .dia-semana.ativo { background: rgb(var(--cor-destaque)); border-color: rgb(var(--cor-destaque)); color: #fff; }
+
+/* Transferir */
+.transf-lista { max-height: 280px; overflow-y: auto; display: flex; flex-direction: column; gap: .25rem; }
+.transf-item { display: flex; align-items: center; gap: .6rem; width: 100%; text-align: left; padding: .5rem .6rem; border-radius: 10px; border: 1px solid transparent; }
+.transf-item:hover { background: rgb(var(--cor-elevado)); }
+.transf-item.escolhido { border-color: rgb(var(--cor-destaque)); background: rgb(var(--cor-destaque) / .08); }
+.transf-item.indisponivel { opacity: .55; }
+.transf-item .avatar { width: 34px; height: 34px; font-size: .75rem; }
+.transf-sub { font-size: .7rem; color: rgb(var(--cor-suave)); }

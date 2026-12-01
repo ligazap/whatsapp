@@ -1062,8 +1062,9 @@ begin
 end $$;
 
 -- 5.3 Transferir para departamento e/ou atendente
+drop function if exists public.transferir_atendimento(uuid, uuid, uuid);
 create or replace function public.transferir_atendimento(
-  p_atendimento_id uuid, p_departamento_id uuid, p_usuario_id uuid
+  p_atendimento_id uuid, p_departamento_id uuid, p_usuario_id uuid, p_motivo text default null
 ) returns void language plpgsql security definer set search_path = '' as $$
 declare
   v_eu      public.usuarios := public.fn_exigir_usuario();
@@ -1094,8 +1095,12 @@ begin
     if not found then raise exception 'Atendente de destino inválido.' using errcode = '22023'; end if;
   end if;
 
+  if char_length(coalesce(p_motivo, '')) > 300 then
+    raise exception 'Motivo muito longo (máx. 300 caracteres).' using errcode = '22023';
+  end if;
   perform public.fn_registrar_sistema(p_atendimento_id,
-    v_eu.nome || ' transferiu para ' || coalesce(v_dep, 'Fila geral') || coalesce(' → ' || v_destino, ''));
+    v_eu.nome || ' transferiu para ' || coalesce(v_dep, 'Fila geral') || coalesce(' → ' || v_destino, '')
+    || coalesce(' · Motivo: ' || nullif(btrim(p_motivo), ''), ''));
 
   update public.atendimentos
   set departamento_id = p_departamento_id,
@@ -1343,7 +1348,7 @@ grant execute on function
   public.criar_atendimento(text, text, uuid, uuid, text, uuid, text[]),
   public.enviar_modelo(uuid, uuid, text[]),
   public.assumir_atendimento(uuid),
-  public.transferir_atendimento(uuid, uuid, uuid),
+  public.transferir_atendimento(uuid, uuid, uuid, text),
   public.encerrar_atendimento(uuid, uuid),
   public.definir_pausa(uuid),
   public.definir_variavel(uuid, uuid, text),

@@ -195,7 +195,7 @@ async function atualizarModelos() {
 
 async function carregarUsuarios() {
   const { data, error } = await supabase
-    .from('usuarios').select('id, nome, email, funcao, avatar_url, status_online, visto_em, ativo').order('nome');
+    .from('usuarios').select('id, nome, email, funcao, avatar_url, status_online, visto_em, ativo, pausa_motivo').order('nome');
   if (error) throw error;
   estado.usuarios = data;
 }
@@ -695,38 +695,96 @@ const acaoReabrir = () => comTrava(async () => {
   trocarAba('meus');
 });
 
-function abrirTransferir() {
+// ---------------------------------------------------------------------------
+// Transferir (abas Agentes / Equipes, como no IZ.chat)
+// ---------------------------------------------------------------------------
+const transf = { aba: 'agentes', escolhido: null, membros: [] };
+
+async function abrirTransferir() {
   const a = atual();
   if (!a) return;
-  $('transf-ticket').textContent = `${a.codigo_ticket} · ${a.contato?.nome ?? ''}`;
-  $('transf-departamento').innerHTML =
-    '<option value="">Fila geral (sem departamento)</option>' +
-    estado.departamentos.map((d) =>
-      `<option value="${d.id}" ${d.id === a.departamento_id ? 'selected' : ''}>${escaparHtml(d.nome)}</option>`).join('');
-  $('transf-usuario').innerHTML =
-    '<option value="">— Deixar na fila do departamento —</option>' +
-    estado.usuarios
-      .filter((u) => u.id !== a.usuario_id && u.ativo !== false)
-      .sort((x, y) => Number(estaOnline(y)) - Number(estaOnline(x)))
-      .map((u) => `<option value="${u.id}">${estaOnline(u) ? '🟢' : '⚪'} ${escaparHtml(u.nome)} · ${ROTULO_FUNCAO[u.funcao]}</option>`)
-      .join('');
+  $('transf-ticket').textContent = `${a.codigo_ticket} · ${a.contato?.nome ?? ''} · equipe atual: ${a.departamento?.nome ?? 'Fila geral'}`;
+  $('transf-busca').value = '';
+  $('transf-motivo').value = '';
+  transf.escolhido = null;
+  await carregarUsuarios().catch(() => {});
+  const { data } = await supabase.from('usuario_departamentos').select('usuario_id, departamento_id, recebendo');
+  transf.membros = data ?? [];
+  trocarAbaTransf('agentes');
   abrirModal($('modal-transferir'));
+  setTimeout(() => $('transf-busca').focus(), 60);
+}
+
+function trocarAbaTransf(aba) {
+  transf.aba = aba;
+  transf.escolhido = null;
+  document.querySelectorAll('[data-transf-aba]').forEach((b) => b.classList.toggle('ativa', b.dataset.transfAba === aba));
+  renderizarTransf();
+}
+
+function renderizarTransf() {
+  const a = atual();
+  const termo = $('transf-busca').value.trim().toLowerCase();
+  let html = '';
+  if (transf.aba === 'agentes') {
+    const lista = estado.usuarios
+      .filter((u) => u.ativo !== false && u.id !== a?.usuario_id && (!termo || u.nome.toLowerCase().includes(termo)))
+      .sort((x, y) => Number(estaOnline(y)) - Number(estaOnline(x)) || x.nome.localeCompare(y.nome));
+    html = lista.map((u) => {
+      const on = estaOnline(u);
+      const equipes = transf.membros.filter((m) => m.usuario_id === u.id)
+        .map((m) => estado.departamentos.find((d) => d.id === m.departamento_id)?.nome).filter(Boolean);
+      return `
+        <button type="button" class="transf-item ${on ? '' : 'indisponivel'} ${transf.escolhido === u.id ? 'escolhido' : ''}" data-transf="${u.id}">
+          <span class="relative"><span class="avatar">${escaparHtml(iniciais(u.nome))}</span>
+            <span class="status-dot ${on ? 'online' : 'offline'}"></span></span>
+          <span class="flex-1 min-w-0">
+            <span class="block truncate text-sm font-medium">${escaparHtml(u.nome)}</span>
+            <span class="transf-sub block truncate">${on ? 'Disponível' : (u.pausa_motivo ? `Em pausa: ${escaparHtml(u.pausa_motivo)}` : 'Indisponível')} · ${ROTULO_FUNCAO[u.funcao] ?? ''}${equipes.length ? ` · ${escaparHtml(equipes.join(', '))}` : ''}</span>
+          </span>
+        </button>`;
+    }).join('');
+    $('transf-dica').textContent = 'O atendimento passa para o agente escolhido e continua na equipe atual.';
+  } else {
+    const opcoes = [{ id: '', nome: 'Fila geral (sem equipe)' }, ...estado.departamentos]
+      .filter((d) => !termo || d.nome.toLowerCase().includes(termo));
+    html = opcoes.map((d) => {
+      const onlines = d.id
+        ? transf.membros.filter((m) => m.departamento_id === d.id && m.recebendo)
+          .filter((m) => estaOnline(estado.usuarios.find((u) => u.id === m.usuario_id))).length
+        : null;
+      const semNinguem = d.id && onlines === 0;
+      return `
+        <button type="button" class="transf-item ${transf.escolhido === d.id ? 'escolhido' : ''}" data-transf="${d.id}"
+          ${semNinguem ? 'title="Equipe não possui agentes online"' : ''}>
+          <span class="avatar" style="background:${escaparHtml(d.cor_identificacao ?? '#667781')}">${icone('usuarios', 'w-4 h-4')}</span>
+          <span class="flex-1 min-w-0">
+            <span class="block truncate text-sm font-medium">${escaparHtml(d.nome)}${d.id === (a?.departamento_id ?? '') ? ' <span class="transf-sub">(atual)</span>' : ''}</span>
+            <span class="transf-sub block">${d.id ? (semNinguem ? '⚠ Equipe não possui agentes online' : `${onlines} agente(s) online`) : 'Qualquer agente pode assumir'}</span>
+          </span>
+        </button>`;
+    }).join('');
+    $('transf-dica').textContent = 'O atendimento volta para a fila (em espera) da equipe escolhida.';
+  }
+  $('transf-lista').innerHTML = html || '<p class="text-sm text-suave p-3">Nenhum resultado encontrado!</p>';
+  $('btn-confirmar-transferencia').disabled = transf.escolhido === null;
 }
 
 const confirmarTransferencia = (ev) => { ev.preventDefault(); return comTrava(async () => {
   const a = atual();
-  if (!a) return;
-  const depId = $('transf-departamento').value || null;
-  const usuarioId = $('transf-usuario').value || null;
-  const dep = estado.departamentos.find((d) => d.id === depId);
-  const usr = estado.usuarios.find((u) => u.id === usuarioId);
-  const destino = [dep?.nome ?? 'Fila geral', usr?.nome].filter(Boolean).join(' → ');
-
+  if (!a || transf.escolhido === null) return;
+  const paraAgente = transf.aba === 'agentes';
+  const depId = paraAgente ? (a.departamento_id ?? null) : (transf.escolhido || null);
+  const usuarioId = paraAgente ? transf.escolhido : null;
+  const destino = paraAgente
+    ? estado.usuarios.find((u) => u.id === usuarioId)?.nome
+    : (estado.departamentos.find((d) => d.id === depId)?.nome ?? 'Fila geral');
   const botao = $('btn-confirmar-transferencia');
   botao.disabled = true;
   try {
     await rpc('transferir_atendimento', {
       p_atendimento_id: a.id, p_departamento_id: depId, p_usuario_id: usuarioId,
+      p_motivo: $('transf-motivo').value.trim() || null,
     });
     fecharModal($('modal-transferir'));
     toast(`Transferido para ${destino}.`, 'sucesso');
@@ -1629,6 +1687,14 @@ function vincularEventos() {
   $('btn-reabrir').addEventListener('click', acaoReabrir);
   $('btn-transferir').addEventListener('click', abrirTransferir);
   $('form-transferir').addEventListener('submit', confirmarTransferencia);
+  document.querySelectorAll('[data-transf-aba]').forEach((b) => b.addEventListener('click', () => trocarAbaTransf(b.dataset.transfAba)));
+  $('transf-busca').addEventListener('input', renderizarTransf);
+  $('transf-lista').addEventListener('click', (ev) => {
+    const item = ev.target.closest('[data-transf]');
+    if (!item) return;
+    transf.escolhido = item.dataset.transf;
+    renderizarTransf();
+  });
 
   $('btn-voltar').addEventListener('click', fecharChat);
   $('btn-detalhes').addEventListener('click', () => { estado.detalhesAbertos = !estado.detalhesAbertos; aplicarVisibilidadeDetalhes(); });
