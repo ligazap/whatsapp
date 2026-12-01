@@ -466,6 +466,7 @@ async function selecionarAtendimento(id) {
   renderizarInfoTicket();
 
   if (trocou) {
+    cancelarCitacao();
     renderizarDetalhesContato();
     aplicarVisibilidadeDetalhes();
     $('input-mensagem').value = '';
@@ -531,6 +532,12 @@ function renderizarMensagens(forcarRolagem = false) {
   if (forcarRolagem || pertoDoFim) cont.scrollTop = cont.scrollHeight;
 }
 
+const LIMITE_LER_MAIS = 700;
+const textosExpandidos = new Set();
+const autorDe = (m) => (m.remetente_tipo === 'atendente'
+  ? (m.remetente_nome || 'Atendente')
+  : (atual()?.contato?.nome || m.remetente_nome || 'Cliente'));
+
 function htmlMensagem(m, anterior) {
   if (m.remetente_tipo === 'sistema') {
     return `<div class="msg-sistema"><span>${escaparHtml(m.conteudo)} · ${formatarHora(m.enviado_em)}</span></div>`;
@@ -542,12 +549,27 @@ function htmlMensagem(m, anterior) {
     && (anterior.remetente_nome || '') === (m.remetente_nome || '')
     && new Date(m.enviado_em) - new Date(anterior.enviado_em) < 5 * 60 * 1000;
   const avatar = `<div class="msg-avatar ${continuacao ? 'oculto' : ''}" title="${escaparHtml(autor)}">${escaparHtml(iniciais(autor))}</div>`;
+  // Citação da mensagem respondida
+  const citada = m.resposta_a ? estado.mensagens.find((x) => x.id === m.resposta_a) : null;
+  const htmlCitacao = m.resposta_a ? `
+    <button type="button" class="citacao" data-ir-msg="${m.resposta_a}" title="Ir para a mensagem">
+      <b>${escaparHtml(citada ? autorDe(citada) : 'Mensagem')}</b>
+      <span>${escaparHtml(citada ? citada.conteudo : 'Mensagem anterior (fora do histórico carregado)')}</span>
+    </button>` : '';
+  // "Ler mais…" em textos longos
+  const longo = !textosExpandidos.has(m.id) && (m.conteudo.length > LIMITE_LER_MAIS || m.conteudo.split('\n').length > 14);
+  const texto = longo ? `${m.conteudo.slice(0, 500).split('\n').slice(0, 10).join('\n')}…` : m.conteudo;
   return `
-    <div class="msg-linha ${saida ? 'saida' : 'entrada'} ${continuacao ? 'continuacao' : ''}">
+    <div class="msg-linha ${saida ? 'saida' : 'entrada'} ${continuacao ? 'continuacao' : ''}" data-msg-id="${m.id}">
       ${saida ? '' : avatar}
       <div class="bolha ${saida ? 'bolha-saida' : 'bolha-entrada'}">
         ${continuacao ? '' : `<div class="bolha-autor">${escaparHtml(autor)}</div>`}
-        <div class="bolha-texto">${escaparHtml(m.conteudo)}</div>
+        ${htmlCitacao}
+        <div class="bolha-texto">${escaparHtml(texto)}</div>
+        <div class="bolha-acoes">
+          ${longo ? `<button type="button" data-ler-mais="${m.id}">Ler mais…</button>` : ''}
+          <button type="button" data-responder="${m.id}">Responder</button>
+        </div>
         <div class="bolha-meta">${m.tipo === 'template' ? '<span title="Modelo aprovado">📄</span> ' : ''}${formatarHora(m.enviado_em)}${saida ? htmlStatusEnvio(m) : ''}</div>
       </div>
       ${saida ? avatar : ''}
@@ -794,6 +816,42 @@ const confirmarTransferencia = (ev) => { ev.preventDefault(); return comTrava(as
   }
 }); };
 
+// ---------------------------------------------------------------------------
+// Responder com citação
+// ---------------------------------------------------------------------------
+function responderA(id) {
+  const a = atual();
+  if (!podeResponder(a)) return toast('Assuma o atendimento para responder.', 'aviso');
+  if (!janelaAberta(a)) return toast('A janela de 24 h está fechada: envie um modelo aprovado.', 'aviso');
+  const m = estado.mensagens.find((x) => x.id === id);
+  if (!m) return;
+  estado.respondendo = id;
+  $('citacao-autor').textContent = autorDe(m);
+  $('citacao-texto').textContent = m.conteudo;
+  mostrar('citacao-barra', true);
+  $('input-mensagem').focus();
+}
+
+function cancelarCitacao() {
+  estado.respondendo = null;
+  mostrar('citacao-barra', false);
+}
+
+function cliqueNasMensagens(ev) {
+  const responder = ev.target.closest('[data-responder]');
+  if (responder) return responderA(responder.dataset.responder);
+  const lerMais = ev.target.closest('[data-ler-mais]');
+  if (lerMais) { textosExpandidos.add(lerMais.dataset.lerMais); return renderizarMensagens(); }
+  const ir = ev.target.closest('[data-ir-msg]');
+  if (ir) {
+    const alvo = document.querySelector(`[data-msg-id="${CSS.escape(ir.dataset.irMsg)}"]`);
+    if (!alvo) return toast('A mensagem citada está fora do histórico carregado.', 'info', 2000);
+    alvo.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    alvo.classList.add('destacada');
+    setTimeout(() => alvo.classList.remove('destacada'), 1500);
+  }
+}
+
 async function enviarMensagem(ev) {
   ev?.preventDefault();
   const a = atual();
@@ -810,7 +868,7 @@ async function enviarMensagem(ev) {
     .from('mensagens')
     // Remetente, status "pendente" e horário são definidos pelo banco (trigger);
     // o backend envia à Meta e atualiza o status.
-    .insert({ atendimento_id: a.id, conteudo: texto })
+    .insert({ atendimento_id: a.id, conteudo: texto, ...(estado.respondendo ? { resposta_a: estado.respondendo } : {}) })
     .select()
     .single();
 
@@ -820,6 +878,7 @@ async function enviarMensagem(ev) {
     toast(`Não foi possível enviar: ${error.message}`, 'erro');
     return;
   }
+  cancelarCitacao();
   upsertMensagem(data, true);
 }
 
@@ -1724,6 +1783,8 @@ function vincularEventos() {
   $('det-notas').addEventListener('click', apagarNota);
   $('btn-modelo').addEventListener('click', abrirModalModelo);
   $('btn-historico').addEventListener('click', abrirHistorico);
+  $('chat-mensagens').addEventListener('click', cliqueNasMensagens);
+  $('citacao-cancelar').addEventListener('click', cancelarCitacao);
   $('historico-lista').addEventListener('click', abrirDoHistorico);
   $('btn-pausa').addEventListener('click', abrirMenuPausa);
   $('menu-pausa').addEventListener('click', entrarEmPausa);

@@ -140,6 +140,13 @@
           <div id="aviso-janela" class="hidden aviso-janela">
             ⏰ A janela de 24 h está fechada: o cliente não escreve há mais de 24 h. Pela regra da Meta, só é possível enviar um <strong>modelo aprovado</strong> (botão 📄).
           </div>
+          <div id="citacao-barra" class="citacao-barra hidden">
+            <div class="min-w-0 flex-1">
+              <p id="citacao-autor" class="text-xs font-semibold"></p>
+              <p id="citacao-texto" class="text-xs text-suave truncate"></p>
+            </div>
+            <button type="button" id="citacao-cancelar" class="btn-icone" title="Cancelar resposta"><span data-icone="fechar" data-icone-classe="w-4 h-4"></span></button>
+          </div>
           <div id="sugestoes-respostas" class="sugestoes hidden" role="listbox" aria-label="Respostas rápidas"></div>
           <div id="seletor-emoji" class="seletor-emoji hidden" role="dialog" aria-label="Emojis">
             <div id="emoji-categorias" class="emoji-categorias"></div>

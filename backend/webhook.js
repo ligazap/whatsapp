@@ -248,8 +248,17 @@ async function registrarMensagemEntrada(canal, msg, nomePerfil) {
   const contato = await obterOuCriarContato(canal.empresa_id, ddi, numero, nomePerfil);
   const atendimentoId = await obterOuCriarAtendimento(canal.empresa_id, contato.id, canal.id);
 
+  // Cliente respondeu citando uma mensagem: liga à mensagem citada, se for deste atendimento
+  let respostaA = null;
+  if (msg.context?.id) {
+    const { data: citada } = await db().from('mensagens').select('id')
+      .eq('wa_message_id', msg.context.id).eq('atendimento_id', atendimentoId).maybeSingle();
+    respostaA = citada?.id ?? null;
+  }
+
   // empresa_id da mensagem é preenchido pelo trigger a partir do atendimento
   const { error } = await db().from('mensagens').insert({
+    resposta_a: respostaA,
     atendimento_id: atendimentoId,
     remetente_tipo: 'cliente',
     remetente_nome: contato.nome,
@@ -494,7 +503,7 @@ async function enviarMensagemSaida(registro) {
     .eq('status_leitura', 'pendente')
     .eq('remetente_tipo', 'atendente')
     .is('wa_message_id', null)
-    .select('id, atendimento_id, conteudo, tipo, modelo_id, modelo_parametros')
+    .select('id, atendimento_id, conteudo, tipo, modelo_id, modelo_parametros, resposta_a')
     .maybeSingle();
   if (erroReserva) throw erroReserva;
   if (!msg) return { ok: true, ignorado: 'já processada' };
@@ -520,6 +529,11 @@ async function enviarMensagemSaida(registro) {
     if (at.canal.status === 'inativo') return falhar('Canal inativo.');
 
     let conteudoMeta = { type: 'text', text: { preview_url: true, body: msg.conteudo } };
+    // Resposta com citação: a Meta mostra a mensagem citada no WhatsApp do cliente
+    if (msg.resposta_a) {
+      const { data: citada } = await db().from('mensagens').select('wa_message_id').eq('id', msg.resposta_a).maybeSingle();
+      if (citada?.wa_message_id) conteudoMeta.context = { message_id: citada.wa_message_id };
+    }
     if (msg.tipo === 'template') {
       const { data: modelo, error: erroModelo } = await db()
         .from('modelos_mensagem').select('nome, idioma').eq('id', msg.modelo_id).maybeSingle();
@@ -527,6 +541,7 @@ async function enviarMensagemSaida(registro) {
       if (!modelo) return falhar('O modelo desta mensagem não existe mais. Sincronize os modelos e envie de novo.');
       const params = Array.isArray(msg.modelo_parametros) ? msg.modelo_parametros : [];
       conteudoMeta = {
+        ...(conteudoMeta.context ? { context: conteudoMeta.context } : {}),
         type: 'template',
         template: {
           name: modelo.nome,

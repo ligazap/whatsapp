@@ -58,10 +58,10 @@ function evento(value) {
   };
 }
 
-const eventoMensagem = ({ from = '5585988887777', nome = 'Maria Cliente', id = 'wamid.ENTRADA1', texto = 'Oi!', phoneNumberId } = {}) => {
+const eventoMensagem = ({ from = '5585988887777', nome = 'Maria Cliente', id = 'wamid.ENTRADA1', texto = 'Oi!', phoneNumberId, citando } = {}) => {
   const e = evento({
     contacts: [{ profile: { name: nome }, wa_id: from }],
-    messages: [{ from, id, timestamp: agoraSeg(), type: 'text', text: { body: texto } }],
+    messages: [{ from, id, timestamp: agoraSeg(), type: 'text', text: { body: texto }, ...(citando ? { context: { from: '558540001000', id: citando } } : {}) }],
   });
   if (phoneNumberId) e.entry[0].changes[0].value.metadata.phone_number_id = phoneNumberId;
   return e;
@@ -369,4 +369,27 @@ test('erros da Meta traduzidos e avisos da conta guardados no diário', async ()
   assert.equal(traduzirErroMeta(999999, 'Algo novo'), '999999 – Algo novo');
   await postMeta({ object: 'whatsapp_business_account', entry: [{ id: 'W', changes: [{ field: 'account_update', value: { event: 'DISABLED_UPDATE', ban_info: { waba_ban_state: 'SCHEDULE_FOR_DISABLE' } } }] }] });
   assert.match(db.tabelas.webhook_registros.at(-1).detalhe, /account_update.*DISABLED_UPDATE/);
+});
+
+// ---------------------------------------------------------------- citação
+test('cliente responde citando uma mensagem: a citação é ligada', async () => {
+  await postMeta(eventoMensagem({ id: 'wamid.ORIGINAL' }));
+  await postMeta(eventoMensagem({ id: 'wamid.RESPOSTA', texto: 'Isso!', citando: 'wamid.ORIGINAL' }));
+  const original = db.tabelas.mensagens.find((m) => m.wa_message_id === 'wamid.ORIGINAL');
+  const resposta = db.tabelas.mensagens.find((m) => m.wa_message_id === 'wamid.RESPOSTA');
+  assert.equal(resposta.resposta_a, original.id);
+});
+
+test('citação de mensagem desconhecida não quebra a entrada', async () => {
+  await postMeta(eventoMensagem({ id: 'wamid.X1', citando: 'wamid.NAO_EXISTE' }));
+  assert.equal(db.tabelas.mensagens[0].resposta_a, null);
+});
+
+test('atendente responde citando: envio leva context.message_id', async () => {
+  const m = criarConversaComPendente();
+  db.tabelas.mensagens.push({ id: 'cit-1', empresa_id: EMPRESA, atendimento_id: 'at-1', remetente_tipo: 'cliente', conteudo: 'Pode ser terça?', wa_message_id: 'wamid.CLIENTE9', status_leitura: 'lida' });
+  m.resposta_a = 'cit-1';
+  await avisoEnvio(m.id);
+  assert.deepEqual(chamadasMeta[0].corpo.context, { message_id: 'wamid.CLIENTE9' });
+  assert.equal(chamadasMeta[0].corpo.text.body, 'Olá, tudo bem?');
 });

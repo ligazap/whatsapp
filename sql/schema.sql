@@ -395,6 +395,10 @@ alter table public.departamentos add column if not exists horario_fim time;
 alter table public.departamentos add column if not exists dias_semana smallint[];
 alter table public.atendimentos add column if not exists fora_expediente_avisado_em timestamptz;
 
+-- Resposta com citação: a mensagem que esta responde (sempre do mesmo atendimento)
+alter table public.mensagens add column if not exists resposta_a uuid references public.mensagens (id) on delete set null;
+create index if not exists mensagens_resposta_idx on public.mensagens (resposta_a) where resposta_a is not null;
+
 -- Presença real: o front envia um "batimento" a cada minuto (registrar_presenca).
 -- Online = status_online (escolha da pessoa) e visto_em recente.
 alter table public.usuarios add column if not exists visto_em timestamptz;
@@ -581,6 +585,12 @@ begin
   from public.atendimentos a where a.id = new.atendimento_id;
   if new.empresa_id is null then
     raise exception 'Atendimento inexistente.' using errcode = '23503';
+  end if;
+  -- Só se cita mensagem do mesmo atendimento
+  if new.resposta_a is not null and not exists (
+    select 1 from public.mensagens m where m.id = new.resposta_a and m.atendimento_id = new.atendimento_id
+  ) then
+    raise exception 'Mensagem citada inválida.' using errcode = '22023';
   end if;
 
   if current_user = 'authenticated' then
@@ -1310,7 +1320,7 @@ grant select, delete                on public.atendimentos to authenticated;
 
 -- Mensagens: o front só informa o ticket e o texto; o resto é definido pelo trigger
 grant select                        on public.mensagens to authenticated;
-grant insert (atendimento_id, conteudo) on public.mensagens to authenticated;
+grant insert (atendimento_id, conteudo, resposta_a) on public.mensagens to authenticated;
 
 grant select, delete                on public.convites to authenticated;
 

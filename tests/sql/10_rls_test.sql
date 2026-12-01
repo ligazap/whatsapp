@@ -569,6 +569,21 @@ select teste.falha('motivo longo demais é recusado',
   format($$select public.transferir_atendimento(%L, %L, null, %L)$$, :'novo', :'dep_fin', repeat('x', 301)), 'muito longo');
 reset role;
 
+-- Resposta com citação
+select a.id as tk_resp from public.atendimentos a join public.usuarios u on u.id = a.usuario_id
+where u.email = 'ana@loja-a.com' and a.status = 'ativo'
+  and exists (select 1 from public.mensagens m where m.atendimento_id = a.id and m.remetente_tipo = 'cliente') limit 1 \gset
+select id as msg_citada from public.mensagens where atendimento_id = :'tk_resp' and remetente_tipo = 'cliente' limit 1 \gset
+select id as msg_outro from public.mensagens where atendimento_id <> :'tk_resp' limit 1 \gset
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select teste.passa('responder citando mensagem do mesmo atendimento',
+  format($$insert into public.mensagens (atendimento_id, conteudo, resposta_a) values (%L, 'Sim, confirmado!', %L)$$, :'tk_resp', :'msg_citada'));
+select teste.ok('citação gravada', exists (select 1 from public.mensagens where atendimento_id = :'tk_resp' and resposta_a = :'msg_citada'));
+select teste.falha('não cita mensagem de outro atendimento',
+  format($$insert into public.mensagens (atendimento_id, conteudo, resposta_a) values (%L, 'x', %L)$$, :'tk_resp', :'msg_outro'), 'citada inválida');
+reset role;
+
 -- -----------------------------------------------------------------------------
 -- Relatório
 -- -----------------------------------------------------------------------------
