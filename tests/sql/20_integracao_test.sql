@@ -17,7 +17,7 @@ set role authenticated;
 select teste.passa('sem Vault, a mensagem é gravada normalmente',
   format($$insert into public.mensagens (atendimento_id, conteudo) values (%L, 'sem integração')$$, :'ticket'));
 select teste.falha('front não chama fn_avisar_backend',
-  $$select public.fn_avisar_backend('{}'::jsonb)$$, 'permission denied');
+  $$select privado.fn_avisar_backend('{}'::jsonb)$$, 'permission denied');
 reset role;
 select teste.ok('sem Vault, nenhuma chamada ao backend', (select count(*) = 0 from net.chamadas));
 

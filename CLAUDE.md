@@ -61,11 +61,14 @@ também ficam em português.
    `fn_mensagem_antes_inserir` define remetente, status e horário quando `current_user = 'authenticated'`.
    Esse trigger **não pode** ser `SECURITY DEFINER`, senão `current_user` muda e a proteção some.
 4. **Grants por coluna** e `anon` sem acesso a nada. Todo objeto novo: revogue tudo e conceda o mínimo.
-5. Tabelas só do backend (`canais_segredos`, `status_orfaos`, `webhook_registros`): RLS ligada,
+5. **Funções internas (`fn_*`) ficam no schema `privado`**, fora da API do PostgREST. Função nova
+   chamada pelo front vai em `public` (RPC); auxiliar de política/trigger vai em `privado`, com EXECUTE
+   só se a política precisar. Os testes falham se aparecer `fn_*` no `public` ou FK sem índice.
+6. Tabelas só do backend (`canais_segredos`, `status_orfaos`, `webhook_registros`): RLS ligada,
    **sem políticas e sem grants** para `authenticated`. O aviso "RLS sem política" do Supabase é proposital.
-6. `service_role` **somente** na Vercel. Nunca no front, nunca em arquivo.
-7. A CSP fica em `index.html` e `dashboard.html`. Ao trocar o projeto Supabase, atualize `connect-src`.
-8. Todo conteúdo exibido passa por `escaparHtml`.
+7. `service_role` **somente** na Vercel. Nunca no front, nunca em arquivo.
+8. A CSP fica em `index.html` e `dashboard.html`. Ao trocar o projeto Supabase, atualize `connect-src`.
+9. Todo conteúdo exibido passa por `escaparHtml`.
 
 ---
 
@@ -101,7 +104,7 @@ avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy co
 
 ### Testes (rode antes de todo commit que mexa no código)
 ```bash
-tests/sql/run.sh                 # banco: 164 de segurança + 24 de integração (Postgres local do hook)
+tests/sql/run.sh                 # banco: 167 de segurança + 24 de integração (Postgres local do hook)
 cd backend && npm test           # webhook: 39 testes, com Supabase falso e Meta simulada
 ```
 O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem.
@@ -229,7 +232,6 @@ select jobname, schedule, active from cron.job;
   motivos e NPS, tabelas por atendente e equipe, exportação CSV (";" e BOM para o Excel).
 - **Roteiro (mapeado a partir da estrutura do IZ.chat, ordem de prioridade):**
   9. Mídias: falta encaminhar mensagem/mídia para outro atendimento.
-  13. Acabamento técnico: Configurações completas (canais, departamentos, equipe), mover funções
-      `fn_*` para um schema privado (aviso do advisor), índices nas FKs compostas, build do Tailwind
+  13. Acabamento técnico: Configurações completas (canais, departamentos, equipe), build do Tailwind
       (sair do CDN), planos e cobrança, LGPD.
   Fora do escopo por enquanto: outros canais (Instagram, Telegram etc.) e ligações.

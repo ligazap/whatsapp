@@ -93,7 +93,7 @@ set role anon;
 select teste.falha('anon não lê atendimentos', 'select * from public.atendimentos', 'permission denied');
 select teste.falha('anon não lê contatos', 'select * from public.contatos', 'permission denied');
 select teste.falha('anon não executa funções auxiliares',
-  $$select public.fn_pode_ver_atendimento(gen_random_uuid())$$, 'permission denied');
+  $$select privado.fn_pode_ver_atendimento(gen_random_uuid())$$, 'permission denied');
 select teste.falha('anon não chama RPCs', $$select public.criar_convite('x@x.com')$$, 'permission denied');
 reset role;
 
@@ -259,7 +259,7 @@ select teste.ok('mensagem nova não gera sinal (evita recarga da equipe a cada m
 select set_config('request.jwt.claim.sub', teste.uid('sergio@loja-a.com'), false);
 set role authenticated;
 select teste.ok('equipe vê sinais da própria empresa',
-  (select count(*) > 0 and bool_and(empresa_id = public.fn_empresa_atual()) from public.atendimentos_sinais));
+  (select count(*) > 0 and bool_and(empresa_id = privado.fn_empresa_atual()) from public.atendimentos_sinais));
 select teste.falha('front não grava sinais',
   $$insert into public.atendimentos_sinais (atendimento_id, empresa_id, status) values (gen_random_uuid(), gen_random_uuid(), 'ativo')$$,
   'permission denied');
@@ -339,7 +339,7 @@ set role authenticated;
 select teste.passa('admin cria resposta rápida', $$insert into public.respostas_rapidas (atalho, conteudo) values ('ola', 'Olá! Como posso ajudar?')$$);
 select teste.falha('atalho inválido é recusado', $$insert into public.respostas_rapidas (atalho, conteudo) values ('Com Espaço', 'x')$$, 'check');
 select teste.passa('admin liga a saudação automática',
-  $$update public.empresas set saudacao_automatica = 'Olá {{cliente}}, meu nome é {{atendente}}. Como posso ajudar?' where id = public.fn_empresa_atual()$$);
+  $$update public.empresas set saudacao_automatica = 'Olá {{cliente}}, meu nome é {{atendente}}. Como posso ajudar?' where id = privado.fn_empresa_atual()$$);
 select teste.falha('nota não aceita autor forjado', format($$insert into public.anotacoes (atendimento_id, texto, autor_nome) values (%L, 'x', 'Forjado')$$, :'novo'), 'permission denied');
 select teste.passa('nota interna no próprio ticket', format($$insert into public.anotacoes (atendimento_id, texto) values (%L, '  Cliente prefere contato à tarde  ')$$, :'novo'));
 select teste.ok('nota com autor definido pelo servidor e texto aparado',
@@ -351,7 +351,7 @@ set role authenticated;
 select teste.ok('supervisor (gestor) vê respostas e notas', (select count(*) = 1 from public.respostas_rapidas) and (select count(*) >= 1 from public.anotacoes));
 select teste.passa('supervisor edita resposta rápida', $$update public.respostas_rapidas set conteudo = 'Olá! Em que posso ajudar?' where atalho = 'ola'$$);
 select teste.falha('supervisor não muda a saudação (só admin)',
-  $$update public.empresas set saudacao_automatica = 'x' where id = public.fn_empresa_atual() returning 1$$, '___');
+  $$update public.empresas set saudacao_automatica = 'x' where id = privado.fn_empresa_atual() returning 1$$, '___');
 reset role;
 delete from teste.resultados where nome = 'supervisor não muda a saudação (só admin)';
 select teste.ok('supervisor não muda a saudação (só admin)',
@@ -586,12 +586,12 @@ reset role;
 update public.empresas set horario_inicio = '07:00', horario_fim = '19:30', dias_semana = '{1,2,3,4,5}',
   mensagem_fora_expediente = 'Nosso horário é das {{inicio}} às {{fim}}. Responderemos assim que possível.' where id = :'emp_a';
 update public.departamentos set horario_inicio = '08:00', horario_fim = '12:00' where id = :'dep_fin';
-select teste.ok('empresa aberta numa terça às 10h (13h UTC)', public.fn_em_expediente(:'emp_a', null, '2026-12-01 13:00+00'));
-select teste.ok('empresa fechada numa terça às 20h (23h UTC)', not public.fn_em_expediente(:'emp_a', null, '2026-12-01 23:00+00'));
-select teste.ok('empresa fechada no domingo', not public.fn_em_expediente(:'emp_a', null, '2026-12-06 13:00+00'));
-select teste.ok('equipe com horário próprio: fechada às 13h locais', not public.fn_em_expediente(:'emp_a', :'dep_fin', '2026-12-01 16:00+00'));
+select teste.ok('empresa aberta numa terça às 10h (13h UTC)', privado.fn_em_expediente(:'emp_a', null, '2026-12-01 13:00+00'));
+select teste.ok('empresa fechada numa terça às 20h (23h UTC)', not privado.fn_em_expediente(:'emp_a', null, '2026-12-01 23:00+00'));
+select teste.ok('empresa fechada no domingo', not privado.fn_em_expediente(:'emp_a', null, '2026-12-06 13:00+00'));
+select teste.ok('equipe com horário próprio: fechada às 13h locais', not privado.fn_em_expediente(:'emp_a', :'dep_fin', '2026-12-01 16:00+00'));
 select empresa_id as emp_b_id from public.usuarios where email = 'bruno@loja-b.com' \gset
-select teste.ok('empresa sem horário configurado está sempre aberta', public.fn_em_expediente(:'emp_b_id', null, '2026-12-06 03:00+00'));
+select teste.ok('empresa sem horário configurado está sempre aberta', privado.fn_em_expediente(:'emp_b_id', null, '2026-12-06 03:00+00'));
 
 -- Força "fechado agora" (sem dia útil) e manda mensagem de cliente
 update public.empresas set dias_semana = '{}' where id = :'emp_a';
@@ -705,6 +705,20 @@ select set_config('request.jwt.claim.sub', '', false);
 set role authenticated;
 select teste.falha('sem login não há relatório', format($$select public.relatorio_atendimentos(%L::date, %L::date)$$, :'hoje', :'hoje'), '');
 reset role;
+
+-- Acabamento técnico: funções internas fora da API e FKs indexadas
+select teste.ok('nenhuma função interna (fn_*) no schema public exposto pela API',
+  not exists (select 1 from pg_proc where pronamespace = 'public'::regnamespace and proname like 'fn\_%'));
+select teste.ok('anon não usa o schema privado', not has_schema_privilege('anon', 'privado', 'usage'));
+select teste.ok('toda chave estrangeira do schema public tem índice que a cobre',
+  not exists (select 1 from pg_constraint c where c.contype = 'f' and c.connamespace = 'public'::regnamespace
+    and not exists (select 1 from pg_index i where i.indrelid = c.conrelid
+      and (i.indkey::int2[])[0:array_length(c.conkey, 1) - 1] @> c.conkey
+      and (i.indkey::int2[])[0:array_length(c.conkey, 1) - 1] <@ c.conkey)),
+  (select string_agg(conrelid::regclass || '.' || conname, ', ') from pg_constraint c where c.contype = 'f' and c.connamespace = 'public'::regnamespace
+    and not exists (select 1 from pg_index i where i.indrelid = c.conrelid
+      and (i.indkey::int2[])[0:array_length(c.conkey, 1) - 1] @> c.conkey
+      and (i.indkey::int2[])[0:array_length(c.conkey, 1) - 1] <@ c.conkey)));
 
 -- -----------------------------------------------------------------------------
 -- Relatório

@@ -20,7 +20,7 @@
 -- =============================================================================
 
 -- Chamada HTTP assíncrona ao backend (pg_net não bloqueia o INSERT)
-create or replace function public.fn_avisar_backend(p_corpo jsonb)
+create or replace function privado.fn_avisar_backend(p_corpo jsonb)
 returns void language plpgsql security definer set search_path = '' as $$
 declare
   v_url     text;
@@ -44,14 +44,14 @@ exception when others then
   raise warning 'Ligazap: não foi possível avisar o backend: %', sqlerrm;
 end $$;
 
-revoke all on function public.fn_avisar_backend(jsonb) from public, anon, authenticated;
+revoke all on function privado.fn_avisar_backend(jsonb) from public, anon, authenticated;
 
 -- Aviso imediato de envio. O corpo leva só o id: o backend lê o conteúdo do banco.
-create or replace function public.fn_mensagem_avisar_envio()
+create or replace function privado.fn_mensagem_avisar_envio()
 returns trigger language plpgsql security definer set search_path = '' as $$
 begin
   if new.remetente_tipo = 'atendente' and new.status_leitura = 'pendente' then
-    perform public.fn_avisar_backend(jsonb_build_object(
+    perform privado.fn_avisar_backend(jsonb_build_object(
       'type', 'INSERT',
       'table', 'mensagens',
       'record', jsonb_build_object('id', new.id, 'remetente_tipo', new.remetente_tipo)
@@ -60,22 +60,22 @@ begin
   return null;
 end $$;
 
-revoke all on function public.fn_mensagem_avisar_envio() from public, anon, authenticated;
+revoke all on function privado.fn_mensagem_avisar_envio() from public, anon, authenticated;
 
 drop trigger if exists trg_mensagens_avisar_envio on public.mensagens;
 create trigger trg_mensagens_avisar_envio
   after insert on public.mensagens
-  for each row execute function public.fn_mensagem_avisar_envio();
+  for each row execute function privado.fn_mensagem_avisar_envio();
 
 -- Sincronizar modelos de mensagem com a Meta agora (admin; senão, roda de hora em hora)
 create or replace function public.sincronizar_modelos()
 returns void language plpgsql security definer set search_path = '' as $$
-declare v_eu public.usuarios := public.fn_exigir_usuario();
+declare v_eu public.usuarios := privado.fn_exigir_usuario();
 begin
   if v_eu.funcao <> 'admin' then
     raise exception 'Apenas administradores podem sincronizar modelos.' using errcode = '42501';
   end if;
-  perform public.fn_avisar_backend(jsonb_build_object('tipo', 'sincronizar_modelos', 'empresa_id', v_eu.empresa_id));
+  perform privado.fn_avisar_backend(jsonb_build_object('tipo', 'sincronizar_modelos', 'empresa_id', v_eu.empresa_id));
 end $$;
 
 revoke all on function public.sincronizar_modelos() from public, anon;
@@ -85,7 +85,7 @@ grant execute on function public.sincronizar_modelos() to authenticated;
 select cron.schedule(
   'ligazap-sincronizar-modelos',
   '23 * * * *',
-  $$ select public.fn_avisar_backend('{"tipo": "sincronizar_modelos"}'::jsonb) $$
+  $$ select privado.fn_avisar_backend('{"tipo": "sincronizar_modelos"}'::jsonb) $$
 );
 
 -- -----------------------------------------------------------------------------
@@ -108,20 +108,20 @@ on conflict (id) do update set public = false, file_size_limit = excluded.file_s
 drop policy if exists ligazap_midias_ler on storage.objects;
 create policy ligazap_midias_ler on storage.objects for select to authenticated
   using (bucket_id = 'midias'
-         and (storage.foldername(name))[1] = (select public.fn_empresa_atual())::text
-         and public.fn_pode_ver_atendimento(public.fn_uuid_ou_nulo((storage.foldername(name))[2])));
+         and (storage.foldername(name))[1] = (select privado.fn_empresa_atual())::text
+         and privado.fn_pode_ver_atendimento(privado.fn_uuid_ou_nulo((storage.foldername(name))[2])));
 
 drop policy if exists ligazap_midias_enviar on storage.objects;
 create policy ligazap_midias_enviar on storage.objects for insert to authenticated
   with check (bucket_id = 'midias'
-              and (storage.foldername(name))[1] = (select public.fn_empresa_atual())::text
-              and public.fn_pode_responder(public.fn_uuid_ou_nulo((storage.foldername(name))[2])));
+              and (storage.foldername(name))[1] = (select privado.fn_empresa_atual())::text
+              and privado.fn_pode_responder(privado.fn_uuid_ou_nulo((storage.foldername(name))[2])));
 
 -- Varredura a cada minuto (cron.schedule com o mesmo nome substitui o agendamento)
 select cron.schedule(
   'ligazap-varredura',
   '* * * * *',
-  $$ select public.fn_avisar_backend('{"tipo": "varredura"}'::jsonb) $$
+  $$ select privado.fn_avisar_backend('{"tipo": "varredura"}'::jsonb) $$
 );
 
 -- Fila de espera: avisa/atualiza a posição dos clientes a cada minuto
@@ -141,3 +141,17 @@ select cron.schedule(
 -- Conferir depois:
 --   select jobname, schedule, active from cron.job;
 --   select status_code, content, created from net._http_response order by created desc limit 10;
+
+-- Limpeza: versões antigas das funções internas no schema public (ver schema.sql)
+do $$
+declare f record;
+begin
+  for f in select p.oid::regprocedure as assinatura from pg_proc p
+           where p.pronamespace = 'public'::regnamespace and p.proname like 'fn\_%' loop
+    begin
+      execute format('drop function %s', f.assinatura);
+    exception when dependent_objects_still_exist then
+      raise warning 'Ligazap: % ainda tem dependências e não foi removida', f.assinatura;
+    end;
+  end loop;
+end $$;
