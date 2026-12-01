@@ -32,6 +32,7 @@ export function inicializarCadastros(opcoes) {
   $('form-canal').addEventListener('submit', criarCanal);
   $('lista-canais-config').addEventListener('click', cliqueCanais);
   $('lista-canais-config').addEventListener('change', mudarCanal);
+  $('btn-salvar-retencao').addEventListener('click', salvarRetencao);
 }
 
 const admin = () => ctx.perfil().funcao === 'admin';
@@ -51,7 +52,7 @@ export async function carregarCadastros() {
   renderizarEquipes();
   if (admin()) {
     renderizarUsuarios();
-    await Promise.all([carregarConvites(), renderizarCanais()]);
+    await Promise.all([carregarConvites(), renderizarCanais(), carregarPrivacidade()]);
   }
 }
 
@@ -302,4 +303,39 @@ async function criarCanal(ev) {
   toast('Canal criado. Configure o token para ele enviar mensagens.', 'sucesso', 4000);
   await carregarCadastros();
   await ctx.aoMudar();
+}
+
+// ---------------------------------------------------------------- privacidade (LGPD)
+const ACOES_LGPD = {
+  exportar_contato: 'Exportou os dados de um contato',
+  anonimizar_contato: 'Anonimizou um contato',
+  excluir_contato: 'Excluiu um contato',
+  prazo_de_guarda: 'Prazo de guarda aplicado',
+};
+
+async function carregarPrivacidade() {
+  const [emp, reg] = await Promise.all([
+    supabase.from('empresas').select('retencao_dias').eq('id', ctx.perfil().empresa_id).maybeSingle(),
+    supabase.from('registros_lgpd').select('acao, usuario_nome, detalhe, criado_em').order('criado_em', { ascending: false }).limit(100),
+  ]);
+  $('retencao-dias').value = emp.data?.retencao_dias ? String(emp.data.retencao_dias) : '';
+  const lista = reg.data ?? [];
+  $('lista-registros-lgpd').innerHTML = lista.length
+    ? lista.map((r) => {
+      const d = r.detalhe ?? {};
+      const extra = r.acao === 'prazo_de_guarda' ? ` · ${d.atendimentos} atendimentos, ${d.mensagens} mensagens`
+        : r.acao === 'anonimizar_contato' ? ` · ${d.mensagens ?? 0} mensagens`
+          : r.acao === 'excluir_contato' && d.final_telefone ? ` · telefone final ${escaparHtml(d.final_telefone)}` : '';
+      return `<div class="cad-linha text-xs"><span class="flex-1"><b>${ACOES_LGPD[r.acao] ?? escaparHtml(r.acao)}</b>${extra}</span>
+        <span class="text-suave">${escaparHtml(r.usuario_nome ?? 'Automático')} · ${formatarDataHora(r.criado_em)}</span></div>`;
+    }).join('')
+    : '<p class="text-xs text-suave">Nenhuma ação registrada ainda.</p>';
+}
+
+async function salvarRetencao() {
+  const valor = $('retencao-dias').value ? Number($('retencao-dias').value) : null;
+  if (valor && !confirm(`Apagar o texto e os arquivos das conversas encerradas há mais de ${valor} dias, todos os dias? O que já passou do prazo será apagado na próxima madrugada e não pode ser recuperado.`)) return;
+  const { error } = await supabase.from('empresas').update({ retencao_dias: valor }).eq('id', ctx.perfil().empresa_id);
+  if (error) return toast(error.message, 'erro');
+  toast(valor ? 'Prazo de guarda ativado.' : 'Prazo de guarda desligado: as conversas ficam guardadas.', 'sucesso', 3000);
 }

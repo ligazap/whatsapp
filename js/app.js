@@ -1792,6 +1792,7 @@ function vincularEventos() {
   });
   inicializarContatos({
     ehGestor,
+    ehAdmin: () => estado.perfil.funcao === 'admin',
     etiquetas: () => estado.etiquetas,
     contatoEtiquetas: () => estado.contatoEtiquetas,
     aoAlterarContato,

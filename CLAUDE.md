@@ -104,8 +104,8 @@ avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy co
 
 ### Testes (rode antes de todo commit que mexa no código)
 ```bash
-tests/sql/run.sh                 # banco: 174 de segurança + 24 de integração (Postgres local do hook)
-cd backend && npm test           # webhook: 39 testes, com Supabase falso e Meta simulada
+tests/sql/run.sh                 # banco: 191 de segurança + 24 de integração (Postgres local do hook)
+cd backend && npm test           # webhook: 41 testes, com Supabase falso e Meta simulada
 ```
 O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem.
 **Mudou classes do Tailwind no HTML/JS?** Rode `npm run css` e versione `css/tailwind.css`: o CI confere
@@ -125,6 +125,12 @@ se o arquivo está em dia. O `tailwind.css` vem depois do `style.css` (a mesma o
 
 ### Mudou o backend?
 Push na `main` → a Vercel publica sozinha. Confira com `GET /health` e pelo diário (`webhook_registros`).
+
+### Notas no Obsidian
+O cofre do Obsidian do usuário é um **repositório privado** separado (sincronizado pelo plugin Obsidian Git).
+Ao fim de cada etapa, atualize `Projetos/Ligazap/Roteiro.md`, `Pendências.md` e `Decisões.md` lá (leia antes
+e preserve o que o usuário editou). Nunca grave segredos nem dados de pacientes no cofre. Enquanto o
+repositório não estiver ligado à sessão, prepare as notas e avise o usuário.
 
 ### Commits
 Mensagens em português, assunto curto no imperativo e corpo explicando o porquê. Atualize o
@@ -234,7 +240,7 @@ select jobname, schedule, active from cron.job;
   motivos e NPS, tabelas por atendente e equipe, exportação CSV (";" e BOM para o Excel).
 - **Roteiro (mapeado a partir da estrutura do IZ.chat, ordem de prioridade):**
   9. Mídias: falta encaminhar mensagem/mídia para outro atendimento.
-  13. Acabamento técnico: planos e cobrança, LGPD.
+  13. Acabamento técnico: planos e cobrança.
 - ✅ Acabamento técnico, parte 1: funções `fn_*` no schema `privado` (fora da API), índices em todas as FKs
   e Tailwind gerado estaticamente (sem o CDN de desenvolvimento; CSP sem `cdn.tailwindcss.com`).
 - ✅ Acabamento técnico, parte 2: Configurações completas (`js/config-cadastros.js`). Usuários (admin): função,
@@ -242,4 +248,9 @@ select jobname, schedule, active from cron.job;
   muda cor e apaga; admin e supervisor escolhem os membros. Canais (admin): nome, número, Phone number ID, WABA
   (`canais.waba_id_meta`), situação, apagar (só sem atendimentos) e **troca do token** pela RPC
   `definir_token_canal`; a RPC `situacao_tokens_canais` diz só se há token e quando mudou (nunca o valor).
+- ✅ LGPD: RPCs `exportar_dados_contato` e `anonimizar_contato` (só admin; anonimizar exige atendimentos
+  encerrados), exclusão de contato registrada (trigger em `contatos`), `registros_lgpd` (só admin lê; ninguém
+  grava pelo painel), fila `midias_remover` (sem acesso do painel) esvaziada pela varredura do backend,
+  prazo de guarda `empresas.retencao_dias` (30 a 3650 dias; pg_cron `ligazap-prazo-guarda` às 05:41 UTC limpa
+  texto e arquivos de atendimentos encerrados e mantém números para relatórios). Aba Configurações → Privacidade.
   Fora do escopo por enquanto: outros canais (Instagram, Telegram etc.) e ligações.

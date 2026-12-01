@@ -494,7 +494,11 @@
             <div><span class="rotulo">Últimos atendimentos</span><div id="ficha-atendimentos" class="space-y-1"></div></div>
           </div>
           <div class="md:col-span-2 flex flex-wrap gap-2 justify-end pt-1">
-            <button id="btn-ficha-excluir" type="button" class="btn btn-secundario text-red-500 mr-auto">Excluir contato</button>
+            <span class="mr-auto flex flex-wrap gap-2">
+              <button id="btn-ficha-excluir" type="button" class="btn btn-secundario text-red-500">Excluir contato</button>
+              <button id="btn-ficha-exportar" type="button" class="btn btn-secundario" title="Baixa tudo o que a empresa guarda deste contato (pedido do titular, LGPD)">Exportar dados</button>
+              <button id="btn-ficha-anonimizar" type="button" class="btn btn-secundario text-red-500" title="Apaga nome, telefone, e-mail, mensagens e arquivos; mantém só números para relatórios">Anonimizar</button>
+            </span>
             <button id="btn-ficha-conversa" type="button" class="btn btn-secundario"><span data-icone="mensagem" data-icone-classe="w-4 h-4"></span>Conversar</button>
             <button id="btn-salvar-ficha" type="submit" class="btn btn-primario">Salvar</button>
           </div>
@@ -631,6 +635,7 @@
         <button type="button" class="aba" data-config="variaveis">Variáveis</button>
         <button type="button" class="aba" data-config="horarios" data-so-admin>Horários</button>
         <button type="button" class="aba" data-config="saudacao" data-so-admin>Automáticas</button>
+        <button type="button" class="aba" data-config="privacidade" data-so-admin>Privacidade</button>
       </div>
 
       <div data-painel-config="respostas" class="modal-corpo space-y-3">
@@ -739,6 +744,28 @@
         </label>
         <p class="dica">O cliente recebe <b>*Ana:*</b> na primeira linha (negrito no WhatsApp). Sem codinome, vai o nome. Mensagens automáticas e modelos não são assinados.</p>
         <div class="flex justify-end"><button type="button" id="btn-salvar-saudacao" class="btn btn-primario btn-sm">Salvar mensagens automáticas</button></div>
+      </div>
+
+      <div data-painel-config="privacidade" class="modal-corpo space-y-3 hidden">
+        <p class="text-xs text-suave">Ferramentas de LGPD. Pedidos do titular (acesso ou eliminação) ficam na ficha do contato:
+          <b>Contatos → ficha → Exportar dados / Anonimizar</b>.</p>
+        <div>
+          <label class="rotulo" for="retencao-dias">Prazo de guarda das conversas encerradas</label>
+          <div class="flex gap-2">
+            <select id="retencao-dias" class="campo campo-sm flex-1">
+              <option value="">Guardar sem prazo</option>
+              <option value="90">90 dias</option><option value="180">6 meses</option>
+              <option value="365">1 ano</option><option value="730">2 anos</option><option value="1825">5 anos</option>
+            </select>
+            <button type="button" id="btn-salvar-retencao" class="btn btn-primario btn-sm">Salvar</button>
+          </div>
+          <p class="dica">Depois do prazo, o texto e os arquivos das conversas encerradas são apagados todo dia de madrugada. Datas, protocolos,
+            motivos e notas NPS ficam (para os relatórios). Confirme o prazo com o jurídico da empresa antes de ligar.</p>
+        </div>
+        <div>
+          <p class="rotulo">Registro de ações sobre dados pessoais</p>
+          <div id="lista-registros-lgpd" class="space-y-1 max-h-[35vh] overflow-y-auto"></div>
+        </div>
       </div>
 
       <div data-painel-config="equipes" class="modal-corpo space-y-3 hidden">

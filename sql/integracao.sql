@@ -131,6 +131,13 @@ select cron.schedule(
   $$ select public.processar_fila_espera() $$
 );
 
+-- LGPD: prazo de guarda das conversas encerradas (empresas.retencao_dias), todo dia de madrugada
+select cron.schedule(
+  'ligazap-prazo-guarda',
+  '41 5 * * *',
+  $$ select privado.fn_aplicar_prazo_guarda() $$
+);
+
 -- Limpeza diária do histórico do pg_cron (a varredura gera ~1.400 registros por dia)
 select cron.schedule(
   'ligazap-limpar-historico-cron',

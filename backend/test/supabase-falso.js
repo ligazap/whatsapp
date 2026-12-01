@@ -128,6 +128,11 @@ export function criarSupabaseFalso(inicial = {}) {
   const storage = {
     from: (bucket) => ({
       upload: async (caminho, corpo, opcoes = {}) => { arquivos.set(`${bucket}/${caminho}`, { corpo, ...opcoes }); return { data: { path: caminho }, error: null }; },
+      remove: async (caminhos) => {
+        if (storage.falhar) return { data: null, error: { message: storage.falhar } };
+        const removidos = caminhos.filter((c) => arquivos.delete(`${bucket}/${c}`));
+        return { data: removidos.map((name) => ({ name })), error: null };
+      },
       createSignedUrl: async (caminho) => (arquivos.has(`${bucket}/${caminho}`)
         ? { data: { signedUrl: `https://storage.falso/${bucket}/${caminho}?token=t` }, error: null }
         : { data: null, error: { message: 'Object not found' } }),

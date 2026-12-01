@@ -730,6 +730,89 @@ set role authenticated;
 select teste.ok('outra empresa não vê o token de A', not exists (select 1 from public.situacao_tokens_canais() where canal_id = :'canal_a'));
 reset role;
 
+-- LGPD: exportar, anonimizar, excluir, prazo de guarda e registros
+set role service_role;
+insert into public.contatos (empresa_id, nome, ddi, numero_telefone, email) values (:'emp_a', 'Titular Teste', '55', '85980000777', 'titular@x.com')
+returning id as ct_lgpd \gset
+insert into public.atendimentos (empresa_id, contato_id, canal_id, status) values (:'emp_a', :'ct_lgpd', :'canal_a', 'ativo')
+returning id as tk_lgpd \gset
+insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, conteudo, status_leitura, wa_message_id, tipo, midia_caminho, midia_mime, midia_nome)
+values (:'tk_lgpd', 'cliente', 'Titular Teste', 'Meu exame', 'entregue', 'wamid.LGPD1', 'document', :'emp_a' || '/' || :'tk_lgpd' || '/exame.pdf', 'application/pdf', 'exame.pdf'),
+       (:'tk_lgpd', 'cliente', 'Titular Teste', 'Meu CPF é 000', 'entregue', 'wamid.LGPD2', 'text', null, null, null);
+reset role;
+
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select public.exportar_dados_contato(:'ct_lgpd') as exp_lgpd \gset
+select teste.ok('admin exporta os dados do titular (contato, atendimentos e mensagens)',
+  (:'exp_lgpd'::jsonb #>> '{contato,email}') = 'titular@x.com'
+  and jsonb_array_length(:'exp_lgpd'::jsonb #> '{atendimentos,0,mensagens}') = 2);
+select teste.falha('não anonimiza com atendimento em andamento', format($$select public.anonimizar_contato(%L)$$, :'ct_lgpd'), 'Encerre');
+reset role;
+update public.atendimentos set status = 'encerrado', encerrado_em = now() where id = :'tk_lgpd';
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select teste.passa('admin anonimiza o titular', format($$select public.anonimizar_contato(%L)$$, :'ct_lgpd'));
+select teste.ok('registros LGPD visíveis para o admin (exportar e anonimizar)',
+  (select count(*) = 2 from public.registros_lgpd where contato_id = :'ct_lgpd'));
+select teste.falha('ninguém grava registro LGPD pelo painel', format($$insert into public.registros_lgpd (empresa_id, acao) values (%L, 'excluir_contato')$$, :'emp_a'), 'permission denied');
+select teste.falha('painel não acessa a fila de arquivos a remover', $$select * from public.midias_remover$$, 'permission denied');
+reset role;
+select teste.ok('contato anonimizado: sem nome, telefone real e e-mail',
+  (select nome = 'Titular anonimizado' and ddi = '0' and email is null and numero_telefone <> '85980000777' from public.contatos where id = :'ct_lgpd'));
+select teste.ok('mensagens sem conteúdo e sem arquivo; números do atendimento mantidos',
+  (select bool_and(conteudo = '[conteúdo removido (LGPD)]' and midia_caminho is null and remetente_nome = 'Titular') from public.mensagens where atendimento_id = :'tk_lgpd')
+  and (select dados_removidos_em is not null and status = 'encerrado' from public.atendimentos where id = :'tk_lgpd'));
+select teste.ok('arquivo do titular vai para a fila de remoção do Storage',
+  exists (select 1 from public.midias_remover where caminho = :'emp_a' || '/' || :'tk_lgpd' || '/exame.pdf'));
+
+update public.usuarios set funcao = 'atendente' where email = 'sergio@loja-a.com';
+select set_config('request.jwt.claim.sub', teste.uid('sergio@loja-a.com'), false);
+set role authenticated;
+select teste.falha('atendente não exporta dados pessoais', format($$select public.exportar_dados_contato(%L)$$, :'ct_lgpd'), 'administradores');
+select teste.falha('atendente não anonimiza', format($$select public.anonimizar_contato(%L)$$, :'ct_lgpd'), 'administradores');
+select teste.ok('atendente não lê os registros LGPD', (select count(*) = 0 from public.registros_lgpd));
+reset role;
+update public.usuarios set funcao = :'funcao_sergio2' where email = 'sergio@loja-a.com';
+select set_config('request.jwt.claim.sub', teste.uid('bruno@loja-b.com'), false);
+set role authenticated;
+select teste.falha('outra empresa não exporta contato de A', format($$select public.exportar_dados_contato(%L)$$, :'ct_lgpd'), '');
+reset role;
+
+-- Excluir contato: fica registrado e os arquivos vão para a fila
+set role service_role;
+insert into public.contatos (empresa_id, nome, ddi, numero_telefone) values (:'emp_a', 'Para Excluir', '55', '85980000778') returning id as ct_exc \gset
+insert into public.atendimentos (empresa_id, contato_id, canal_id, status) values (:'emp_a', :'ct_exc', :'canal_a', 'encerrado') returning id as tk_exc \gset
+insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, conteudo, status_leitura, wa_message_id, tipo, midia_caminho, midia_mime)
+values (:'tk_exc', 'cliente', 'Para Excluir', '📷 Imagem', 'entregue', 'wamid.EXC1', 'image', :'emp_a' || '/' || :'tk_exc' || '/f.jpg', 'image/jpeg');
+reset role;
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+delete from public.contatos where id = :'ct_exc';
+select teste.ok('exclusão de contato registrada (sem guardar o nome inteiro)',
+  (select count(*) = 1 and bool_and(detalhe ->> 'nome_iniciais' = 'P.') from public.registros_lgpd where contato_id = :'ct_exc' and acao = 'excluir_contato'));
+reset role;
+select teste.ok('arquivos do contato excluído vão para a fila', exists (select 1 from public.midias_remover where caminho like '%/' || :'tk_exc' || '/f.jpg'));
+
+-- Prazo de guarda
+set role service_role;
+insert into public.contatos (empresa_id, nome, ddi, numero_telefone) values (:'emp_a', 'Antigo', '55', '85980000779') returning id as ct_ant \gset
+insert into public.atendimentos (empresa_id, contato_id, canal_id, status, encerrado_em) values (:'emp_a', :'ct_ant', :'canal_a', 'encerrado', now() - interval '40 days') returning id as tk_ant \gset
+insert into public.atendimentos (empresa_id, contato_id, canal_id, status, encerrado_em) values (:'emp_a', :'ct_ant', :'canal_a', 'encerrado', now() - interval '5 days') returning id as tk_rec \gset
+insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, conteudo, status_leitura, wa_message_id) values
+  (:'tk_ant', 'cliente', 'Antigo', 'velho', 'entregue', 'wamid.ANT1'), (:'tk_rec', 'cliente', 'Antigo', 'recente', 'entregue', 'wamid.REC1');
+reset role;
+update public.atendimentos set encerrado_em = now() - interval '40 days' where id = :'tk_ant';
+update public.atendimentos set encerrado_em = now() - interval '5 days' where id = :'tk_rec';
+select teste.falha('prazo de guarda tem mínimo de 30 dias', format($$update public.empresas set retencao_dias = 7 where id = %L$$, :'emp_a'), 'check');
+update public.empresas set retencao_dias = 30 where id = :'emp_a';
+select privado.fn_aplicar_prazo_guarda();
+select teste.ok('prazo de guarda limpa só o que passou do prazo',
+  (select conteudo from public.mensagens where atendimento_id = :'tk_ant') = '[conteúdo removido (LGPD)]'
+  and (select conteudo from public.mensagens where atendimento_id = :'tk_rec') = 'recente'
+  and exists (select 1 from public.registros_lgpd where empresa_id = :'emp_a' and acao = 'prazo_de_guarda'));
+update public.empresas set retencao_dias = null where id = :'emp_a';
+
 -- Acabamento técnico: funções internas fora da API e FKs indexadas
 select teste.ok('nenhuma função interna (fn_*) no schema public exposto pela API',
   not exists (select 1 from pg_proc where pronamespace = 'public'::regnamespace and proname like 'fn\_%'));

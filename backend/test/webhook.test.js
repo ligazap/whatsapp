@@ -266,7 +266,7 @@ test('varredura: reenvia pendente antiga, expira muito antiga, encerra travada e
 
   const r = await varrerMensagens();
 
-  assert.deepEqual(r, { expiradas: 1, interrompidas: 1, enviadas: 1, falharam: 0 });
+  assert.deepEqual(r, { expiradas: 1, interrompidas: 1, enviadas: 1, falharam: 0, midias_removidas: 0 });
   assert.equal(chamadasMeta.length, 1);
   assert.equal(chamadasMeta[0].corpo.text.body, 'atrasada');
   assert.equal(atrasada.status_leitura, 'enviada');
@@ -525,4 +525,29 @@ test('assinatura: desligada (padrão) ou sem codinome usa o comportamento espera
   Object.assign(s, { remetente_usuario_id: 'u-1', remetente_nome: 'Ana Paula Souza' });
   await avisoEnvio(s.id);
   assert.equal(chamadasMeta[1].corpo.text.body, '*Ana Paula Souza:*\nOi de novo');
+});
+
+// ---------------------------------------------------------------- LGPD: arquivos removidos
+test('varredura apaga do Storage os arquivos na fila da LGPD (inclusive os que já não existem)', async () => {
+  await db.storage.from('midias').upload(`${EMPRESA}/at-1/exame.pdf`, Buffer.from('pdf'));
+  db.tabelas.midias_remover = [
+    { caminho: `${EMPRESA}/at-1/exame.pdf`, empresa_id: EMPRESA, pedido_em: new Date().toISOString() },
+    { caminho: `${EMPRESA}/at-1/sumiu.jpg`, empresa_id: EMPRESA, pedido_em: new Date().toISOString() },
+  ];
+  const r = await varrerMensagens();
+  assert.equal(r.midias_removidas, 2);
+  assert.equal(db.arquivos.has(`midias/${EMPRESA}/at-1/exame.pdf`), false);
+  assert.equal(db.tabelas.midias_remover.length, 0);
+});
+
+test('falha no Storage não derruba a varredura e mantém a fila para depois', async () => {
+  db.tabelas.midias_remover = [{ caminho: `${EMPRESA}/at-1/x.pdf`, empresa_id: EMPRESA, pedido_em: new Date().toISOString() }];
+  db.storage.falhar = 'Storage indisponível';
+  try {
+    const r = await varrerMensagens();
+    assert.equal(r.midias_removidas, 0);
+    assert.equal(db.tabelas.midias_remover.length, 1);
+  } finally {
+    db.storage.falhar = null;
+  }
 });

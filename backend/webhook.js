@@ -809,7 +809,7 @@ const MINUTO = 60_000;
 
 export async function varrerMensagens({ agora = Date.now() } = {}) {
   const antes = (ms) => new Date(agora - ms).toISOString();
-  const resultado = { expiradas: 0, interrompidas: 0, enviadas: 0, falharam: 0 };
+  const resultado = { expiradas: 0, interrompidas: 0, enviadas: 0, falharam: 0, midias_removidas: 0 };
 
   // 1) Pendentes há mais de 1h: não envia mais (chegaria ao cliente fora de contexto)
   const { data: expiradas, error: e1 } = await db().from('mensagens')
@@ -852,6 +852,23 @@ export async function varrerMensagens({ agora = Date.now() } = {}) {
   // 5) Diário de chamadas: guarda 7 dias
   const { error: e5 } = await db().from('webhook_registros').delete().lt('recebido_em', antes(7 * 24 * 60 * MINUTO));
   if (e5) throw e5;
+
+  // 6) LGPD: arquivos de mensagens excluídas ou anonimizadas saem do Storage.
+  //    Uma falha aqui não derruba a varredura: a fila fica para a próxima rodada.
+  try {
+    const { data: fila, error: e6 } = await db().from('midias_remover').select('caminho').order('pedido_em').limit(100);
+    if (e6) throw e6;
+    if (fila.length) {
+      const caminhos = fila.map((f) => f.caminho);
+      const { error: e7 } = await db().storage.from('midias').remove(caminhos);
+      if (e7) throw e7;
+      const { error: e8 } = await db().from('midias_remover').delete().in('caminho', caminhos);
+      if (e8) throw e8;
+      resultado.midias_removidas = caminhos.length;
+    }
+  } catch (e) {
+    console.warn('[varredura] remoção de mídias adiada:', e.message);
+  }
 
   return resultado;
 }

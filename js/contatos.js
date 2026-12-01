@@ -69,6 +69,8 @@ export function inicializarContatos(opcoes) {
   });
   $('btn-ficha-conversa').addEventListener('click', () => conversar(ficha));
   $('btn-ficha-excluir').addEventListener('click', excluirContato);
+  $('btn-ficha-exportar').addEventListener('click', exportarDados);
+  $('btn-ficha-anonimizar').addEventListener('click', anonimizar);
 }
 
 /** Abre o módulo (chamado pelo app ao clicar no ícone da barra lateral). */
@@ -235,6 +237,8 @@ export async function abrirFicha(contato) {
   $('ficha-email').value = contato.email ?? '';
   $('ficha-observacoes').value = contato.observacoes ?? '';
   $('btn-ficha-excluir').classList.toggle('hidden', !ctx.ehGestor());
+  $('btn-ficha-exportar').classList.toggle('hidden', !ctx.ehAdmin());
+  $('btn-ficha-anonimizar').classList.toggle('hidden', !ctx.ehAdmin() || contato.nome === 'Titular anonimizado');
   $('busca-vinculo').value = '';
   $('relacao-vinculo').value = '';
   $('resultado-vinculo').innerHTML = '';
@@ -377,12 +381,36 @@ async function salvarFicha(ev) {
 }
 
 async function excluirContato() {
-  if (!confirm(`Excluir o contato ${ficha.nome}? Todos os atendimentos e mensagens dele também serão apagados. Esta ação não pode ser desfeita.`)) return;
+  if (!confirm(`Excluir o contato ${ficha.nome}? Todos os atendimentos, mensagens e arquivos dele também serão apagados (a exclusão fica registrada). Esta ação não pode ser desfeita.`)) return;
   const { data, error } = await supabase.from('contatos').delete().eq('id', ficha.id).select('id');
   if (error || !data?.length) return toast(error?.message ?? 'Você não tem permissão para excluir contatos.', 'erro');
   fecharModal($('modal-ficha-contato'));
   toast('Contato excluído.', 'sucesso', 2000);
   await mostrarContatos();
+}
+
+// ---------------------------------------------------------------- LGPD (só admin)
+async function exportarDados() {
+  const { data, error } = await supabase.rpc('exportar_dados_contato', { p_contato_id: ficha.id });
+  if (error) return toast(error.message, 'erro');
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `dados-contato-${new Date().toISOString().slice(0, 10)}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  toast('Arquivo gerado. Entregue só ao próprio titular, por um canal seguro. A exportação ficou registrada.', 'sucesso', 6000);
+}
+
+async function anonimizar() {
+  const confirmacao = prompt(`Anonimizar ${ficha.nome}?\n\nO nome, o telefone, o e-mail, as observações, o texto de todas as mensagens e os arquivos serão apagados para sempre. Ficam só datas e números para os relatórios.\n\nPara confirmar, digite ANONIMIZAR:`);
+  if (confirmacao?.trim().toUpperCase() !== 'ANONIMIZAR') return;
+  const { data, error } = await supabase.rpc('anonimizar_contato', { p_contato_id: ficha.id });
+  if (error) return toast(error.message, 'erro', 7000);
+  fecharModal($('modal-ficha-contato'));
+  toast(`Contato anonimizado (${data} mensagens apagadas). Os arquivos saem do armazenamento em até 1 minuto.`, 'sucesso', 6000);
+  ctx.aoAlterarContato?.({ id: ficha.id, nome: 'Titular anonimizado', email: null, observacoes: null });
+  if (!$('view-contatos').classList.contains('hidden')) await mostrarContatos();
 }
 
 // ---------------------------------------------------------------- novo contato

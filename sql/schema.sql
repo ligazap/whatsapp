@@ -381,6 +381,33 @@ create table if not exists public.contato_vinculos (
 );
 create index if not exists contato_vinculos_vinculado_idx on public.contato_vinculos (vinculado_id);
 
+-- LGPD: registro das ações sobre dados pessoais (exportar, anonimizar, excluir, prazo de guarda).
+-- Sem FK para o contato: o registro sobrevive à exclusão. Só administradores leem; ninguém grava pelo painel.
+create table if not exists public.registros_lgpd (
+  id          bigserial primary key,
+  empresa_id  uuid not null references public.empresas (id) on delete cascade,
+  usuario_id  uuid,               -- quem fez (null = rotina automática)
+  usuario_nome text,
+  acao        text not null check (acao in ('exportar_contato', 'anonimizar_contato', 'excluir_contato', 'prazo_de_guarda')),
+  contato_id  uuid,
+  detalhe     jsonb not null default '{}'::jsonb,
+  criado_em   timestamptz not null default now()
+);
+create index if not exists registros_lgpd_empresa_idx on public.registros_lgpd (empresa_id, criado_em desc);
+
+-- Arquivos do Storage a apagar (mensagem excluída ou anonimizada). O backend esvazia na varredura.
+create table if not exists public.midias_remover (
+  caminho    text primary key,
+  empresa_id uuid not null,  -- sem FK: precisa aceitar arquivos de uma empresa que está sendo apagada
+  pedido_em  timestamptz not null default now()
+);
+create index if not exists midias_remover_empresa_idx on public.midias_remover (empresa_id);
+
+-- Prazo de guarda das conversas encerradas (null = guardar sem prazo)
+alter table public.empresas add column if not exists retencao_dias int
+  check (retencao_dias is null or retencao_dias between 30 and 3650);
+alter table public.atendimentos add column if not exists dados_removidos_em timestamptz;
+
 -- O atendente escolhe de quais equipes (departamentos) recebe a fila
 alter table public.usuario_departamentos add column if not exists recebendo boolean not null default true;
 
@@ -1416,6 +1443,161 @@ returns timestamptz language sql stable security definer set search_path = '' as
     and a.canal_id = p_canal_id
 $$;
 
+-- 5.13 LGPD -------------------------------------------------------------------
+create or replace function privado.fn_registrar_lgpd(p_empresa uuid, p_acao text, p_contato uuid, p_detalhe jsonb)
+returns void language plpgsql security definer set search_path = '' as $$
+declare v_id uuid := privado.fn_usuario_atual_id();
+begin
+  insert into public.registros_lgpd (empresa_id, usuario_id, usuario_nome, acao, contato_id, detalhe)
+  values (p_empresa, v_id, (select nome from public.usuarios where id = v_id), p_acao, p_contato, coalesce(p_detalhe, '{}'));
+end $$;
+
+-- Mensagem apagada ou sem a mídia: o arquivo entra na fila de remoção do Storage
+create or replace function privado.fn_mensagem_midia_remover()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if old.midia_caminho is not null and (tg_op = 'DELETE' or new.midia_caminho is distinct from old.midia_caminho) then
+    insert into public.midias_remover (caminho, empresa_id) values (old.midia_caminho, old.empresa_id)
+    on conflict (caminho) do nothing;
+  end if;
+  return null;
+end $$;
+
+drop trigger if exists trg_mensagens_midia_remover on public.mensagens;
+create trigger trg_mensagens_midia_remover
+  after update of midia_caminho or delete on public.mensagens
+  for each row execute function privado.fn_mensagem_midia_remover();
+
+-- Exclusão de contato (pelo painel, só gestores pela RLS) fica registrada
+create or replace function privado.fn_contato_excluido()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if privado.fn_usuario_atual_id() is not null then
+    perform privado.fn_registrar_lgpd(old.empresa_id, 'excluir_contato', old.id,
+      jsonb_build_object('nome_iniciais', left(old.nome, 1) || '.', 'final_telefone', right(old.numero_telefone, 4)));
+  end if;
+  return null;
+end $$;
+
+drop trigger if exists trg_contatos_excluido on public.contatos;
+create trigger trg_contatos_excluido
+  after delete on public.contatos
+  for each row execute function privado.fn_contato_excluido();
+
+-- Apaga o conteúdo das mensagens de um conjunto de atendimentos (mantém datas e números para relatórios)
+create or replace function privado.fn_limpar_conteudo_atendimentos(p_ids uuid[])
+returns int language plpgsql security definer set search_path = '' as $$
+declare v_n int;
+begin
+  update public.mensagens
+     set conteudo = '[conteúdo removido (LGPD)]', midia_caminho = null, midia_nome = null,
+         midia_mime = null, midia_tamanho = null, modelo_parametros = null,
+         remetente_nome = case when remetente_tipo = 'cliente' then 'Titular' else remetente_nome end
+   where atendimento_id = any(p_ids);
+  get diagnostics v_n = row_count;
+  update public.anotacoes set texto = '[anotação removida (LGPD)]' where atendimento_id = any(p_ids);
+  update public.atendimentos
+     set ultima_mensagem = '[conteúdo removido]', variaveis = '{}'::jsonb, dados_removidos_em = now()
+   where id = any(p_ids);
+  return v_n;
+end $$;
+
+-- Exportar tudo o que a empresa guarda de um contato (direito de acesso do titular). Só admin.
+create or replace function public.exportar_dados_contato(p_contato_id uuid)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_eu public.usuarios := privado.fn_exigir_usuario();
+  v_c  public.contatos;
+  v_res jsonb;
+begin
+  if v_eu.funcao <> 'admin' then
+    raise exception 'Apenas administradores podem exportar dados pessoais.' using errcode = '42501';
+  end if;
+  select * into v_c from public.contatos where id = p_contato_id and empresa_id = v_eu.empresa_id;
+  if not found then raise exception 'Contato não encontrado.' using errcode = '22023'; end if;
+
+  select jsonb_build_object(
+    'gerado_em', now(),
+    'empresa', (select nome from public.empresas where id = v_eu.empresa_id),
+    'contato', jsonb_build_object('nome', v_c.nome, 'ddi', v_c.ddi, 'telefone', v_c.numero_telefone,
+                                  'email', v_c.email, 'observacoes', v_c.observacoes, 'criado_em', v_c.criado_em),
+    'etiquetas', (select coalesce(jsonb_agg(e.nome order by e.nome), '[]') from public.contato_etiquetas ce
+                  join public.etiquetas e on e.id = ce.etiqueta_id where ce.contato_id = v_c.id),
+    'grupos', (select coalesce(jsonb_agg(g.nome order by g.nome), '[]') from public.grupo_contato_membros m
+               join public.grupos_contatos g on g.id = m.grupo_id where m.contato_id = v_c.id),
+    'atendimentos', (select coalesce(jsonb_agg(jsonb_build_object(
+        'protocolo', a.codigo_ticket, 'status', a.status, 'aberto_em', a.criado_em, 'encerrado_em', a.encerrado_em,
+        'equipe', (select nome from public.departamentos where id = a.departamento_id),
+        'variaveis', a.variaveis, 'avaliacao_nps', a.nps_nota,
+        'mensagens', (select coalesce(jsonb_agg(jsonb_build_object(
+            'em', m.enviado_em, 'de', case m.remetente_tipo when 'cliente' then 'titular' else m.remetente_tipo::text end,
+            'texto', m.conteudo, 'arquivo', m.midia_nome) order by m.enviado_em), '[]')
+          from public.mensagens m where m.atendimento_id = a.id and m.remetente_tipo <> 'sistema')
+      ) order by a.criado_em), '[]') from public.atendimentos a where a.contato_id = v_c.id)
+  ) into v_res;
+
+  perform privado.fn_registrar_lgpd(v_eu.empresa_id, 'exportar_contato', v_c.id, '{}');
+  return v_res;
+end $$;
+
+-- Anonimizar um contato (direito de eliminação): some com nome, telefone, e-mail, textos e arquivos;
+-- ficam só datas e números (relatórios). Só admin; exige os atendimentos encerrados.
+create or replace function public.anonimizar_contato(p_contato_id uuid)
+returns int language plpgsql security definer set search_path = '' as $$
+declare
+  v_eu  public.usuarios := privado.fn_exigir_usuario();
+  v_c   public.contatos;
+  v_ids uuid[];
+  v_n   int;
+begin
+  if v_eu.funcao <> 'admin' then
+    raise exception 'Apenas administradores podem anonimizar dados pessoais.' using errcode = '42501';
+  end if;
+  select * into v_c from public.contatos where id = p_contato_id and empresa_id = v_eu.empresa_id for update;
+  if not found then raise exception 'Contato não encontrado.' using errcode = '22023'; end if;
+  if exists (select 1 from public.atendimentos where contato_id = v_c.id and status <> 'encerrado') then
+    raise exception 'Encerre os atendimentos em andamento deste contato antes de anonimizar.' using errcode = '55000';
+  end if;
+
+  select coalesce(array_agg(id), '{}') into v_ids from public.atendimentos where contato_id = v_c.id;
+  v_n := privado.fn_limpar_conteudo_atendimentos(v_ids);
+  delete from public.contato_etiquetas where contato_id = v_c.id;
+  delete from public.grupo_contato_membros where contato_id = v_c.id;
+  delete from public.contato_vinculos where v_c.id in (contato_id, vinculado_id);
+  -- Telefone aleatório que não é número de verdade (DDI 0): se a pessoa escrever de novo, vira um contato novo
+  update public.contatos
+     set nome = 'Titular anonimizado', ddi = '0',
+         numero_telefone = lpad((floor(random() * 1e14))::bigint::text, 14, '0'),
+         email = null, observacoes = null
+   where id = v_c.id;
+
+  perform privado.fn_registrar_lgpd(v_eu.empresa_id, 'anonimizar_contato', v_c.id,
+    jsonb_build_object('atendimentos', coalesce(array_length(v_ids, 1), 0), 'mensagens', v_n));
+  return v_n;
+end $$;
+
+-- Prazo de guarda: limpa o conteúdo de atendimentos encerrados há mais de N dias (pg_cron, diário)
+create or replace function privado.fn_aplicar_prazo_guarda()
+returns void language plpgsql security definer set search_path = '' as $$
+declare
+  e   record;
+  v_ids uuid[];
+  v_n int;
+begin
+  for e in select id, retencao_dias from public.empresas where retencao_dias is not null loop
+    select coalesce(array_agg(id), '{}') into v_ids from (
+      select id from public.atendimentos
+       where empresa_id = e.id and status = 'encerrado' and dados_removidos_em is null
+         and encerrado_em < now() - make_interval(days => e.retencao_dias)
+       limit 2000) x;
+    if array_length(v_ids, 1) > 0 then
+      v_n := privado.fn_limpar_conteudo_atendimentos(v_ids);
+      insert into public.registros_lgpd (empresa_id, acao, detalhe)
+      values (e.id, 'prazo_de_guarda', jsonb_build_object('dias', e.retencao_dias, 'atendimentos', array_length(v_ids, 1), 'mensagens', v_n));
+    end if;
+  end loop;
+end $$;
+
 -- 5.12 Relatórios (TMA, TME, volume, motivos, NPS) de um período, no fuso da empresa.
 --      Admin e supervisor veem a empresa toda (com filtros por equipe e atendente);
 --      o atendente vê só os atendimentos em que ele é ou foi o responsável.
@@ -1551,7 +1733,9 @@ revoke all on all functions in schema privado from public, anon, authenticated;
 grant select                        on public.empresas to authenticated;
 grant update (nome, saudacao_automatica, fila_mensagem, fila_intervalo_min,
               horario_inicio, horario_fim, dias_semana, mensagem_fora_expediente,
-              nps_ativo, nps_pergunta, nps_agradecimento, assinar_mensagens) on public.empresas to authenticated;
+              nps_ativo, nps_pergunta, nps_agradecimento, assinar_mensagens, retencao_dias) on public.empresas to authenticated;
+grant select                        on public.registros_lgpd to authenticated;
+-- midias_remover: NENHUM privilégio para o front-end (só o backend)
 
 grant select, delete                on public.usuarios to authenticated;
 grant update (nome, avatar_url, status_online, funcao, ativo, codinome, ramal) on public.usuarios to authenticated;
@@ -1634,7 +1818,9 @@ grant execute on function
   public.registrar_presenca(),
   public.definir_recebimento_equipe(uuid, boolean),
   public.janela_contato(text, text, uuid),
-  public.relatorio_atendimentos(date, date, uuid, uuid)
+  public.relatorio_atendimentos(date, date, uuid, uuid),
+  public.exportar_dados_contato(uuid),
+  public.anonimizar_contato(uuid)
 to authenticated;
 
 -- O trigger de cadastro em auth.users é disparado pelo serviço de Auth
@@ -1665,6 +1851,8 @@ alter table public.convites              enable row level security;
 alter table public.atendimentos_sinais   enable row level security;
 alter table public.status_orfaos         enable row level security;
 alter table public.webhook_registros     enable row level security;
+alter table public.registros_lgpd        enable row level security;
+alter table public.midias_remover        enable row level security;  -- sem políticas: só o backend
 alter table public.modelos_mensagem      enable row level security;
 alter table public.respostas_rapidas     enable row level security;
 alter table public.anotacoes             enable row level security;
@@ -1687,7 +1875,7 @@ begin
                                'atendimentos_sinais','modelos_mensagem','respostas_rapidas','anotacoes',
                                'etiquetas','contato_etiquetas','motivos',
                                'campos_personalizados','grupos_contatos','grupo_contato_membros',
-                               'contato_vinculos')
+                               'contato_vinculos','registros_lgpd')
   loop
     execute format('drop policy if exists %I on public.%I', p.policyname, p.tablename);
   end loop;
@@ -1874,6 +2062,10 @@ create policy contato_vinculos_update on public.contato_vinculos for update to a
   with check (empresa_id = (select privado.fn_empresa_atual()));
 create policy contato_vinculos_delete on public.contato_vinculos for delete to authenticated
   using (empresa_id = (select privado.fn_empresa_atual()));
+
+-- REGISTROS LGPD: só administradores da empresa leem; gravação só pelas funções do banco
+create policy registros_lgpd_select on public.registros_lgpd for select to authenticated
+  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_admin()));
 
 -- SINAIS: toda a equipe da empresa (só id + status, sem dados do cliente)
 create policy sinais_select on public.atendimentos_sinais for select to authenticated
