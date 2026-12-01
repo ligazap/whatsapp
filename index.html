@@ -7,8 +7,8 @@
        Supabase, atualize o endereço em connect-src (ver README). -->
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https://lcrypjoyqcjriplgoawh.supabase.co wss://lcrypjoyqcjriplgoawh.supabase.co; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <meta name="referrer" content="same-origin" />
-  <meta name="theme-color" content="#111b21" />
-  <title>Entrar · LigaZap</title>
+  <meta name="theme-color" content="#070b0c" />
+  <title>Entrar · LigaZap · Liga Contra o Câncer</title>
   <link rel="icon" type="image/svg+xml" href="img/ligazap.svg" />
   <link rel="icon" type="image/png" sizes="32x32" href="img/ligazap-32.png" />
   <link rel="apple-touch-icon" href="img/ligazap-180.png" />
@@ -21,37 +21,72 @@
   <link rel="stylesheet" href="css/tailwind.css" />
 </head>
 <body class="min-h-screen bg-app text-texto font-sans antialiased">
-  <div class="min-h-screen grid lg:grid-cols-[1.1fr_1fr]">
+  <div class="min-h-screen grid lg:grid-cols-[1.15fr_1fr]">
 
-    <!-- Painel da marca -->
-    <section class="login-marca hidden lg:flex flex-col justify-between p-12 relative overflow-hidden">
-      <div class="flex items-center gap-3 relative z-10">
-        <img class="logo-marca" src="img/ligazap.svg" alt="LigaZap" width="40" height="40" />
-        <span class="text-lg font-semibold" data-nome-produto>LigaZap</span>
-      </div>
+    <!-- Painel da marca (sempre escuro: preto e verde) -->
+    <section class="login-marca hidden lg:flex flex-col justify-between relative overflow-hidden" aria-label="Central de Atendimento da Liga Contra o Câncer">
+      <div class="lz-brilho lz-brilho-1" aria-hidden="true"></div>
+      <div class="lz-brilho lz-brilho-2" aria-hidden="true"></div>
 
-      <div class="relative z-10 max-w-lg">
-        <h1 class="text-4xl font-bold leading-tight mb-4">
-          Todo o WhatsApp da sua empresa em <span class="text-destaque">uma só caixa de entrada</span>.
-        </h1>
-        <p class="text-suave mb-8">Vários atendentes, departamentos e números conectados, com fila inteligente, transferências e histórico completo em tempo real.</p>
-
-        <div class="space-y-2.5 max-w-sm" aria-hidden="true">
-          <div class="msg-linha entrada"><div class="bolha bolha-entrada"><div class="bolha-texto">Oi! Vocês fazem entrega hoje? 📦</div><div class="bolha-meta">09:41</div></div></div>
-          <div class="msg-linha saida"><div class="bolha bolha-saida"><div class="bolha-autor">Ana · Comercial</div><div class="bolha-texto">Fazemos sim! Pedidos até 14h saem no mesmo dia.</div><div class="bolha-meta">09:42 <span class="tick text-sky-400">✓✓</span></div></div></div>
-          <div class="msg-sistema"><span>Transferido para Financeiro · 09:44</span></div>
+      <header class="lz-topo">
+        <div class="flex items-center gap-3">
+          <img class="logo-marca" src="img/ligazap.svg" alt="" width="40" height="40" />
+          <div class="leading-tight">
+            <span class="block text-base font-semibold" data-nome-produto>LigaZap</span>
+            <span class="block text-[11px] uppercase tracking-[.14em] text-white/55">Liga Contra o Câncer</span>
+          </div>
         </div>
+        <span class="lz-pilula"><span class="lz-ponto" aria-hidden="true"></span>Central de Atendimento</span>
+      </header>
+
+      <div class="lz-meio">
+        <div class="max-w-xl">
+          <p class="lz-sobretitulo">Hospital da Liga Contra o Câncer</p>
+          <h1 class="lz-titulo">Cuidado que começa na <span>primeira mensagem</span>.</h1>
+          <p class="lz-texto">A central de WhatsApp que reúne agendamentos, exames, resultados e orientações aos pacientes em uma só caixa de entrada, com cada equipe no seu lugar e o histórico de cada paciente à mão.</p>
+        </div>
+
+        <div class="lz-cena" aria-hidden="true">
+          <div class="lz-chat">
+            <div class="lz-chat-topo">
+              <span class="lz-chat-avatar"><img src="img/ligazap.svg" alt="" width="22" height="22" /></span>
+              <div class="min-w-0"><b>Central de Atendimento</b><small>Agendamento · online</small></div>
+              <span class="lz-chat-protocolo">#2048</span>
+            </div>
+            <div class="lz-chat-corpo">
+              <div class="lz-msg lz-entrada" style="--atraso: .2s">Bom dia! Preciso remarcar meu exame de imagem.<small>08:02</small></div>
+              <div class="lz-msg lz-saida" style="--atraso: .9s"><b>Juliana · Agendamento</b>Bom dia! Já encontrei um novo horário na quinta, às 9h. Posso confirmar para você?<small>08:03 <span class="lz-ticks">✓✓</span></small></div>
+              <div class="lz-msg lz-entrada" style="--atraso: 1.6s">Pode sim, muito obrigada! 💚<small>08:03</small></div>
+              <div class="lz-sistema" style="--atraso: 2.2s">Exame remarcado · equipe Agendamento</div>
+              <div class="lz-digitando" style="--atraso: 2.8s"><span></span><span></span><span></span></div>
+            </div>
+          </div>
+          <div class="lz-cartao lz-cartao-1"><span class="lz-cartao-icone">✓</span><div><b>Fila por equipe</b><small>Agendamento, Exames, Resultados</small></div></div>
+          <div class="lz-cartao lz-cartao-2"><span class="lz-cartao-icone">🔒</span><div><b>Dados protegidos</b><small>Acesso por convite · LGPD</small></div></div>
+        </div>
+
+        <ul class="lz-recursos">
+          <li><span>01</span><div><b>Atendimento humanizado</b>Saudação, fila com posição e pesquisa de satisfação automáticas.</div></li>
+          <li><span>02</span><div><b>Equipes integradas</b>Transferências com motivo e histórico completo de cada paciente.</div></li>
+          <li><span>03</span><div><b>Gestão em tempo real</b>Pausas, alertas de demora e relatórios para a supervisão.</div></li>
+        </ul>
       </div>
 
-      <p class="text-xs text-suave relative z-10">© <span id="ano"></span> <span data-nome-produto>LigaZap</span>. Integração oficial com a WhatsApp Business Cloud API.</p>
+      <footer class="lz-rodape">
+        <span>© <span id="ano"></span> Liga Contra o Câncer · <span data-nome-produto>LigaZap</span></span>
+        <span>Integração oficial com a WhatsApp Business Cloud API</span>
+      </footer>
     </section>
 
     <!-- Formulários -->
-    <section class="flex items-center justify-center p-6 sm:p-10">
+    <section class="login-form flex items-center justify-center p-6 sm:p-10">
       <div class="w-full max-w-sm">
         <div class="flex items-center gap-3 mb-8 lg:hidden">
-          <img class="logo-marca" src="img/ligazap.svg" alt="LigaZap" width="40" height="40" />
-          <span class="text-lg font-semibold" data-nome-produto>LigaZap</span>
+          <img class="logo-marca" src="img/ligazap.svg" alt="" width="40" height="40" />
+          <div class="leading-tight">
+            <span class="block text-lg font-semibold" data-nome-produto>LigaZap</span>
+            <span class="block text-xs text-suave">Central de Atendimento · Liga Contra o Câncer</span>
+          </div>
         </div>
 
         <div id="aviso-config" class="erro mb-6 hidden">
@@ -60,13 +95,14 @@
 
         <!-- Login -->
         <form id="form-login" class="space-y-4" data-tela="login">
-          <div class="mb-6">
-            <h2 class="text-2xl font-semibold">Entrar</h2>
-            <p class="text-sm text-suave mt-1">Acesse o painel de atendimento.</p>
+          <div class="mb-7">
+            <p class="lz-form-selo"><span class="lz-ponto" aria-hidden="true"></span>Ambiente seguro</p>
+            <h2 class="text-[1.7rem] font-bold tracking-tight">Bem-vindo(a) de volta</h2>
+            <p class="text-sm text-suave mt-1">Entre na Central de Atendimento da Liga Contra o Câncer.</p>
           </div>
           <div>
             <label class="rotulo" for="login-email">E-mail</label>
-            <input id="login-email" type="email" class="campo" autocomplete="email" required placeholder="voce@empresa.com" />
+            <input id="login-email" type="email" class="campo" autocomplete="email" required placeholder="nome@liga.org.br" />
           </div>
           <div>
             <div class="flex items-center justify-between">
@@ -76,8 +112,9 @@
             <input id="login-senha" type="password" class="campo" autocomplete="current-password" required placeholder="••••••••" />
           </div>
           <p class="erro hidden" data-erro></p>
-          <button type="submit" class="btn btn-primario w-full justify-center py-2.5">Entrar</button>
-          <p class="text-sm text-suave text-center">Primeiro acesso? Use o <b>link de convite</b> que você recebeu por e-mail ou do administrador da sua empresa.</p>
+          <button type="submit" class="btn btn-primario w-full justify-center py-2.5 lz-botao">Entrar</button>
+          <p class="text-sm text-suave text-center">Primeiro acesso? Use o <b>link de convite</b> enviado pelo administrador da sua equipe.</p>
+          <p class="lz-aviso-seguro"><span aria-hidden="true">🔒</span>Acesso restrito a colaboradores autorizados. As ações no sistema ficam registradas, conforme a LGPD.</p>
         </form>
 
         <!-- Cadastro -->

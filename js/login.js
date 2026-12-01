@@ -9,7 +9,7 @@ import { toast } from './utils.js';
 
 document.getElementById('ano').textContent = new Date().getFullYear();
 document.querySelectorAll('[data-nome-produto]').forEach((el) => { el.textContent = NOME_PRODUTO; });
-document.title = `Entrar · ${NOME_PRODUTO}`;
+document.title = `Entrar · ${NOME_PRODUTO} · Liga Contra o Câncer`;
 
 const telas = document.querySelectorAll('[data-tela]');
 function irPara(nome) {
