@@ -211,6 +211,125 @@ select teste.ok('outra empresa não vê agendamentos de A', (select count(*) = 0
 select teste.falha('outra empresa não agenda para contato de A', format($$select public.criar_agendamento(now() + interval '1 hour', %L, null, array[%L]::uuid[], 'oi')$$, :'canal', :'c_joana'), 'inválido');
 reset role;
 
+-- Agendamentos 2.0: editar, ritmo, repetição e arquivo
+set role service_role;
+insert into public.contatos (empresa_id, nome, ddi, numero_telefone) values (:'emp', 'Lia Costa', '55', '84911110003');
+reset role;
+select id as c_lia from public.contatos where numero_telefone = '84911110003' \gset
+set role service_role;
+insert into public.atendimentos (empresa_id, contato_id, canal_id, status, ultima_msg_cliente_em) values (:'emp', :'c_lia', :'canal', 'encerrado', now() - interval '1 hour');
+reset role;
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select public.criar_agendamento(now() + interval '1 hour', :'canal', null, array[:'c_joana']::uuid[], 'Primeira versão') as ag_ed \gset
+select teste.passa('quem agendou edita texto, contatos e ritmo antes do envio',
+  format($$select public.editar_agendamento(%L, now() + interval '2 hours', %L, null, array[%L, %L]::uuid[], 'Versão nova', null, null, 'nao', null, 1)$$,
+         :'ag_ed', :'canal', :'c_joana', :'c_lia'));
+select teste.ok('edição gravada (texto, 2 contatos, 1 por minuto)',
+  (select conteudo = 'Versão nova' and por_minuto = 1 and editado_em is not null from public.agendamentos where id = :'ag_ed')
+  and (select count(*) = 2 from public.agendamento_destinos where agendamento_id = :'ag_ed'));
+select teste.falha('repetir sem data final é recusado',
+  format($$select public.criar_agendamento(now() + interval '1 hour', %L, null, array[%L]::uuid[], 'x', null, null, 'semanal')$$, :'canal', :'c_joana'), 'até quando');
+select teste.falha('repetição por mais de 1 ano é recusada',
+  format($$select public.criar_agendamento(now() + interval '1 hour', %L, null, array[%L]::uuid[], 'x', null, null, 'diario', (current_date + 400))$$, :'canal', :'c_joana'), '1 ano');
+select teste.falha('ritmo acima de 200 por minuto é recusado',
+  format($$select public.criar_agendamento(now() + interval '1 hour', %L, null, array[%L]::uuid[], 'x', null, null, 'nao', null, 500)$$, :'canal', :'c_joana'), 'ritmo');
+select teste.falha('arquivo fora da pasta de agendamentos da empresa é recusado',
+  format($$select public.criar_agendamento(now() + interval '1 hour', %L, null, array[%L]::uuid[], null, null, null, 'nao', null, 200, %L, 'application/pdf')$$,
+         :'canal', :'c_joana', gen_random_uuid()::text || '/agendamentos/' || gen_random_uuid()::text || '/a.pdf'), 'Arquivo inválido');
+select teste.falha('arquivo junto com modelo é recusado',
+  format($$select public.criar_agendamento(now() + interval '1 hour', %L, null, array[%L]::uuid[], null, %L, array['a','b'], 'nao', null, 200, %L, 'application/pdf')$$,
+         :'canal', :'c_joana', :'modelo', :'emp' || '/agendamentos/' || gen_random_uuid()::text || '/a.pdf'), 'só vale para mensagens de texto');
+select :'emp' || '/agendamentos/' || gen_random_uuid()::text || '/folheto.pdf' as arq \gset
+select public.criar_agendamento(now() + interval '1 hour', :'canal', null, array[:'c_joana', :'c_lia']::uuid[], '  ', null, null,
+  'semanal', (current_date + 20), 200, :'arq', 'application/pdf', 'folheto.pdf', 2048) as ag_arq \gset
+reset role;
+select teste.ok('arquivo agendado: série começa nela mesma', (select serie_id = id and ocorrencia = 1 from public.agendamentos where id = :'ag_arq'));
+
+-- Atendente não edita o agendamento da Ana
+update public.usuarios set funcao = 'atendente' where email = 'sergio@loja-a.com';
+select set_config('request.jwt.claim.sub', teste.uid('sergio@loja-a.com'), false);
+set role authenticated;
+select teste.falha('atendente não edita agendamento de outra pessoa',
+  format($$select public.editar_agendamento(%L, now() + interval '2 hours', %L, null, array[%L]::uuid[], 'x')$$, :'ag_ed', :'canal', :'c_joana'), 'não encontrado');
+reset role;
+update public.usuarios set funcao = 'admin' where email = 'sergio@loja-a.com';
+
+-- Ritmo: 1 por minuto → uma rodada envia 1 dos 2 contatos
+update public.agendamentos set enviar_em = now() - interval '1 minute' where id in (:'ag_ed', :'ag_arq');
+select privado.fn_processar_agendamentos();
+select teste.ok('ritmo de 1 por minuto: só 1 contato na primeira rodada',
+  (select count(*) filter (where status <> 'pendente') = 1 from public.agendamento_destinos where agendamento_id = :'ag_ed')
+  and (select status = 'agendado' from public.agendamentos where id = :'ag_ed'));
+select teste.falha('depois que o envio começou não dá mais para editar',
+  format($$select public.editar_agendamento(%L, now() + interval '2 hours', %L, null, array[%L]::uuid[], 'x')$$, :'ag_ed', :'canal', :'c_joana'), 'já começou');
+select privado.fn_processar_agendamentos();
+select teste.ok('ritmo: a segunda rodada termina o envio', (select status = 'concluido' from public.agendamentos where id = :'ag_ed'));
+
+select teste.ok('arquivo agendado sai como documento, com o nome do arquivo quando não há texto',
+  (select count(*) = 2 and bool_and(m.tipo = 'document' and m.midia_caminho = :'arq' and m.conteudo = '📄 folheto.pdf' and m.midia_mime = 'application/pdf')
+   from public.agendamento_destinos d join public.mensagens m on m.atendimento_id = d.atendimento_id and m.midia_caminho is not null
+   where d.agendamento_id = :'ag_arq'));
+select teste.ok('repetição semanal: próximo envio criado 7 dias depois, com os mesmos contatos e arquivo',
+  (select count(*) = 1 and bool_and(a.ocorrencia = 2 and a.status = 'agendado' and a.midia_caminho = :'arq'
+          and a.enviar_em between now() + interval '6 days 23 hours' and now() + interval '7 days 1 hour'
+          and (select count(*) from public.agendamento_destinos x where x.agendamento_id = a.id) = 2)
+   from public.agendamentos a where a.serie_id = :'ag_arq' and a.id <> :'ag_arq'));
+select id as ag_arq2 from public.agendamentos where serie_id = :'ag_arq' and ocorrencia = 2 \gset
+
+-- Arquivo compartilhado: só vai para a remoção quando ninguém mais usa
+delete from public.mensagens where midia_caminho = :'arq' and atendimento_id = (select atendimento_id from public.agendamento_destinos where agendamento_id = :'ag_arq' and contato_id = :'c_joana');
+select teste.ok('arquivo usado por outra conversa e pela próxima repetição não é apagado',
+  not exists (select 1 from public.midias_remover where caminho = :'arq'));
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select teste.passa('cancelar o próximo envio encerra a repetição', format($$select public.cancelar_agendamento(%L)$$, :'ag_arq2'));
+reset role;
+delete from public.mensagens where midia_caminho = :'arq';
+select teste.ok('sem ninguém usando, o arquivo vai para a fila de remoção', exists (select 1 from public.midias_remover where caminho = :'arq'));
+
+-- Cálculo das próximas datas (fuso America/Fortaleza, UTC−3; 13h UTC = 10h locais)
+insert into public.agendamentos (empresa_id, criado_por, canal_id, enviar_em, tipo, conteudo, repetir, repetir_ate, status)
+values (:'emp', (select id from public.usuarios where email = 'ana@loja-a.com'), :'canal', '2027-01-31 13:00+00', 'texto', 'mês', 'mensal', '2027-12-31', 'concluido')
+returning id as ag_mes \gset
+update public.agendamentos set serie_id = id where id = :'ag_mes';
+select privado.fn_agendar_proxima(a) as ag_mes2 from public.agendamentos a where id = :'ag_mes' \gset
+select privado.fn_agendar_proxima(a) as ag_mes3 from public.agendamentos a where id = :'ag_mes2' \gset
+select teste.ok('mensal a partir de 31/01: 28/02 e depois volta a 31/03 (não "anda")',
+  (select enviar_em = '2027-02-28 13:00+00' from public.agendamentos where id = :'ag_mes2')
+  and (select enviar_em = '2027-03-31 13:00+00' from public.agendamentos where id = :'ag_mes3'));
+insert into public.feriados (empresa_id, data, nome) values (:'emp', '2027-01-11', 'Feriado de teste');
+insert into public.agendamentos (empresa_id, criado_por, canal_id, enviar_em, tipo, conteudo, repetir, repetir_ate, status)
+values (:'emp', (select id from public.usuarios where email = 'ana@loja-a.com'), :'canal', '2027-01-08 13:00+00', 'texto', 'útil', 'dias_uteis', '2027-02-28', 'concluido')
+returning id as ag_util \gset
+select privado.fn_agendar_proxima(a) as ag_util2 from public.agendamentos a where id = :'ag_util' \gset
+select teste.ok('dias úteis: de sexta pula o fim de semana e o feriado de segunda (vai para terça)',
+  (select enviar_em = '2027-01-12 13:00+00' from public.agendamentos where id = :'ag_util2'));
+insert into public.agendamentos (empresa_id, criado_por, canal_id, enviar_em, tipo, conteudo, repetir, repetir_ate, status)
+values (:'emp', (select id from public.usuarios where email = 'ana@loja-a.com'), :'canal', '2027-01-08 13:00+00', 'texto', 'fim', 'diario', '2027-01-08', 'concluido')
+returning id as ag_fim \gset
+select teste.ok('repetição termina na data final', (select privado.fn_agendar_proxima(a) is null from public.agendamentos a where id = :'ag_fim'));
+delete from public.agendamentos where id in (:'ag_mes', :'ag_mes2', :'ag_mes3', :'ag_util', :'ag_util2', :'ag_fim');
+delete from public.feriados where empresa_id = :'emp';
+
+-- Storage: pasta de agendamentos
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select teste.passa('pessoa da empresa envia arquivo para a pasta de agendamentos',
+  format($$insert into storage.objects (bucket_id, name) values ('midias', %L)$$, :'emp' || '/agendamentos/' || gen_random_uuid()::text || '/x.pdf'));
+select teste.falha('não envia para a pasta de agendamentos de outra empresa',
+  format($$insert into storage.objects (bucket_id, name) values ('midias', %L)$$, gen_random_uuid()::text || '/agendamentos/' || gen_random_uuid()::text || '/x.pdf'), 'row-level security');
+reset role;
+insert into storage.objects (bucket_id, name) values ('midias', :'arq');
+select set_config('request.jwt.claim.sub', teste.uid('bruno@loja-b.com'), false);
+set role authenticated;
+select teste.ok('outra empresa não lê arquivo agendado de A', (select count(*) = 0 from storage.objects where name = :'arq'));
+reset role;
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select teste.ok('quem agendou lê o arquivo do agendamento', (select count(*) = 1 from storage.objects where name = :'arq'));
+reset role;
+
 -- Favoritas, encaminhada e horários de entrega
 select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
 set role authenticated;

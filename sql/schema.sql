@@ -476,6 +476,31 @@ create index if not exists agendamento_destinos_empresa_idx on public.agendament
 create index if not exists agendamento_destinos_agendamento_idx on public.agendamento_destinos (agendamento_id, empresa_id);
 create index if not exists agendamento_destinos_pendentes_idx on public.agendamento_destinos (agendamento_id) where status = 'pendente';
 
+-- Agendamentos 2.0: repetição, ritmo de envio e arquivo anexo.
+--   repetir: nao | diario | dias_uteis (seg–sex, pula feriados) | semanal | mensal, até repetir_ate (data local).
+--   Cada envio da série é um agendamento próprio (serie_id = o primeiro), criado quando o anterior termina.
+--   por_minuto: quantos contatos recebem por minuto (lotes grandes sem disparar tudo de uma vez).
+--   midia_*: arquivo em <empresa>/agendamentos/<uuid>/<arquivo>, enviado com o texto como legenda.
+alter table public.agendamentos add column if not exists repetir text not null default 'nao';
+alter table public.agendamentos add column if not exists repetir_ate date;
+alter table public.agendamentos add column if not exists serie_id uuid;
+alter table public.agendamentos add column if not exists ocorrencia int not null default 1;
+alter table public.agendamentos add column if not exists por_minuto int not null default 200;
+alter table public.agendamentos add column if not exists midia_caminho text;
+alter table public.agendamentos add column if not exists midia_mime text;
+alter table public.agendamentos add column if not exists midia_nome text;
+alter table public.agendamentos add column if not exists midia_tamanho bigint;
+alter table public.agendamentos add column if not exists editado_em timestamptz;
+do $$ begin
+  alter table public.agendamentos add constraint agendamentos_repetir_check
+    check (repetir in ('nao', 'diario', 'dias_uteis', 'semanal', 'mensal'));
+exception when duplicate_object then null; end $$;
+do $$ begin
+  alter table public.agendamentos add constraint agendamentos_por_minuto_check check (por_minuto between 1 and 200);
+exception when duplicate_object then null; end $$;
+create index if not exists agendamentos_serie_idx on public.agendamentos (serie_id) where serie_id is not null;
+create index if not exists agendamentos_midia_idx on public.agendamentos (midia_caminho) where midia_caminho is not null;
+
 -- Lista como no IZ.chat: quem mandou a última mensagem e o status dela (ticks na prévia)
 alter table public.atendimentos add column if not exists ultima_mensagem_id uuid;
 alter table public.atendimentos add column if not exists ultima_remetente text;
@@ -689,6 +714,8 @@ alter table public.mensagens add column if not exists midia_mime text;
 alter table public.mensagens add column if not exists midia_nome text;
 alter table public.mensagens add column if not exists midia_tamanho bigint;
 create index if not exists mensagens_midia_idx on public.mensagens (atendimento_id) where midia_caminho is not null;
+-- O mesmo arquivo pode estar em várias mensagens (agendamento para vários contatos)
+create index if not exists mensagens_midia_caminho_idx on public.mensagens (midia_caminho) where midia_caminho is not null;
 
 -- Converte texto em uuid sem erro (usado nas políticas do Storage)
 create or replace function privado.fn_uuid_ou_nulo(p text)
@@ -1921,7 +1948,10 @@ end $$;
 create or replace function privado.fn_mensagem_midia_remover()
 returns trigger language plpgsql security definer set search_path = '' as $$
 begin
-  if old.midia_caminho is not null and (tg_op = 'DELETE' or new.midia_caminho is distinct from old.midia_caminho) then
+  if old.midia_caminho is not null and (tg_op = 'DELETE' or new.midia_caminho is distinct from old.midia_caminho)
+     -- Arquivo compartilhado (agendamento para vários contatos): só sai quando ninguém mais usa
+     and not exists (select 1 from public.mensagens m where m.midia_caminho = old.midia_caminho)
+     and not exists (select 1 from public.agendamentos a where a.midia_caminho = old.midia_caminho and a.status = 'agendado') then
     insert into public.midias_remover (caminho, empresa_id) values (old.midia_caminho, old.empresa_id)
     on conflict (caminho) do nothing;
   end if;
@@ -2075,19 +2105,17 @@ returns text language sql immutable set search_path = '' as $$
   select case when coalesce(p_nome, '') ~ '^[+0-9 ()-]*$' then '' else split_part(btrim(p_nome), ' ', 1) end
 $$;
 
-create or replace function public.criar_agendamento(
-  p_enviar_em timestamptz, p_canal_id uuid, p_departamento_id uuid, p_contatos uuid[],
-  p_conteudo text default null, p_modelo_id uuid default null, p_parametros text[] default null
-) returns uuid language plpgsql security definer set search_path = '' as $$
+-- Validação comum de criar e editar (erros em português, para o painel mostrar)
+create or replace function privado.fn_validar_agendamento(
+  v_eu public.usuarios, p_enviar_em timestamptz, p_canal_id uuid, p_departamento_id uuid, v_ids uuid[],
+  v_texto text, p_modelo_id uuid, p_parametros text[], p_repetir text, p_repetir_ate date, p_por_minuto int,
+  p_midia_caminho text, p_midia_mime text
+) returns void language plpgsql stable security definer set search_path = '' as $$
 declare
-  v_eu     public.usuarios := privado.fn_exigir_usuario();
-  v_ids    uuid[] := (select array_agg(distinct x) from unnest(coalesce(p_contatos, '{}')) x where x is not null);
-  v_n      int;
+  v_n      int := coalesce(array_length(v_ids, 1), 0);
   v_modelo public.modelos_mensagem;
-  v_id     uuid;
-  v_texto  text := nullif(btrim(coalesce(p_conteudo, '')), '');
+  v_fuso   text := (select fuso from public.empresas where id = v_eu.empresa_id);
 begin
-  v_n := coalesce(array_length(v_ids, 1), 0);
   if v_n = 0 then raise exception 'Escolha pelo menos um contato.' using errcode = '22023'; end if;
   if v_n > 500 then raise exception 'Agende para no máximo 500 contatos por vez.' using errcode = '22023'; end if;
   if v_n > 1 and not privado.fn_is_gestor() then
@@ -2109,6 +2137,40 @@ begin
   if (select count(*) from public.contatos where id = any (v_ids) and empresa_id = v_eu.empresa_id) <> v_n then
     raise exception 'Contato inválido.' using errcode = '22023';
   end if;
+  if coalesce(p_repetir, 'nao') not in ('nao', 'diario', 'dias_uteis', 'semanal', 'mensal') then
+    raise exception 'Repetição inválida.' using errcode = '22023';
+  end if;
+  if coalesce(p_repetir, 'nao') <> 'nao' then
+    if p_repetir_ate is null then
+      raise exception 'Informe até quando a mensagem se repete.' using errcode = '22023';
+    end if;
+    if p_repetir_ate < (p_enviar_em at time zone v_fuso)::date then
+      raise exception 'A data final da repetição precisa ser depois do primeiro envio.' using errcode = '22023';
+    end if;
+    if p_repetir_ate > (now() at time zone v_fuso)::date + 366 then
+      raise exception 'A repetição pode durar no máximo 1 ano.' using errcode = '22023';
+    end if;
+  end if;
+  if coalesce(p_por_minuto, 200) not between 1 and 200 then
+    raise exception 'O ritmo de envio deve ser de 1 a 200 contatos por minuto.' using errcode = '22023';
+  end if;
+  if p_midia_caminho is not null then
+    if p_modelo_id is not null then
+      raise exception 'Arquivo anexo só vale para mensagens de texto.' using errcode = '22023';
+    end if;
+    if split_part(p_midia_caminho, '/', 1) <> v_eu.empresa_id::text
+       or split_part(p_midia_caminho, '/', 2) <> 'agendamentos'
+       or privado.fn_uuid_ou_nulo(split_part(p_midia_caminho, '/', 3)) is null
+       or split_part(p_midia_caminho, '/', 4) = '' or split_part(p_midia_caminho, '/', 5) <> '' then
+      raise exception 'Arquivo inválido.' using errcode = '22023';
+    end if;
+    if coalesce(p_midia_mime, '') = '' then
+      raise exception 'Tipo do arquivo não informado.' using errcode = '22023';
+    end if;
+    if char_length(coalesce(v_texto, '')) > 1024 then
+      raise exception 'Com arquivo, o texto (legenda) deve ter até 1024 caracteres.' using errcode = '22023';
+    end if;
+  end if;
   if p_modelo_id is not null then
     select * into v_modelo from public.modelos_mensagem where id = p_modelo_id and empresa_id = v_eu.empresa_id;
     if not found or v_modelo.canal_id <> p_canal_id or v_modelo.status <> 'APPROVED' or not v_modelo.suportado then
@@ -2117,35 +2179,176 @@ begin
     if coalesce(array_length(p_parametros, 1), 0) <> v_modelo.qtd_parametros then
       raise exception 'O modelo "%" precisa de % variável(is).', v_modelo.nome, v_modelo.qtd_parametros using errcode = '22023';
     end if;
-  elsif v_texto is null then
-    raise exception 'Escreva a mensagem ou escolha um modelo.' using errcode = '22023';
+  elsif v_texto is null and p_midia_caminho is null then
+    raise exception 'Escreva a mensagem, anexe um arquivo ou escolha um modelo.' using errcode = '22023';
   end if;
+end $$;
 
-  insert into public.agendamentos (empresa_id, criado_por, canal_id, departamento_id, enviar_em, tipo, conteudo, modelo_id, parametros)
+-- Assinatura antiga (sem repetição, ritmo e arquivo): substituída pela de baixo
+drop function if exists public.criar_agendamento(timestamptz, uuid, uuid, uuid[], text, uuid, text[]);
+
+create or replace function public.criar_agendamento(
+  p_enviar_em timestamptz, p_canal_id uuid, p_departamento_id uuid, p_contatos uuid[],
+  p_conteudo text default null, p_modelo_id uuid default null, p_parametros text[] default null,
+  p_repetir text default 'nao', p_repetir_ate date default null, p_por_minuto int default 200,
+  p_midia_caminho text default null, p_midia_mime text default null, p_midia_nome text default null,
+  p_midia_tamanho bigint default null
+) returns uuid language plpgsql security definer set search_path = '' as $$
+declare
+  v_eu    public.usuarios := privado.fn_exigir_usuario();
+  v_ids   uuid[] := (select array_agg(distinct x) from unnest(coalesce(p_contatos, '{}')) x where x is not null);
+  v_id    uuid;
+  v_texto text := nullif(btrim(coalesce(p_conteudo, '')), '');
+  v_midia text := nullif(btrim(coalesce(p_midia_caminho, '')), '');
+begin
+  perform privado.fn_validar_agendamento(v_eu, p_enviar_em, p_canal_id, p_departamento_id, v_ids, v_texto,
+    p_modelo_id, p_parametros, p_repetir, p_repetir_ate, p_por_minuto, v_midia, p_midia_mime);
+
+  insert into public.agendamentos (empresa_id, criado_por, canal_id, departamento_id, enviar_em, tipo, conteudo, modelo_id, parametros,
+                                   repetir, repetir_ate, por_minuto, midia_caminho, midia_mime, midia_nome, midia_tamanho)
   values (v_eu.empresa_id, v_eu.id, p_canal_id, p_departamento_id, greatest(p_enviar_em, now()),
           case when p_modelo_id is null then 'texto' else 'modelo' end,
-          case when p_modelo_id is null then v_texto end, p_modelo_id, p_parametros)
+          case when p_modelo_id is null then v_texto end, p_modelo_id, p_parametros,
+          coalesce(p_repetir, 'nao'), case when coalesce(p_repetir, 'nao') <> 'nao' then p_repetir_ate end,
+          coalesce(p_por_minuto, 200), v_midia, case when v_midia is not null then p_midia_mime end,
+          case when v_midia is not null then left(p_midia_nome, 200) end, case when v_midia is not null then p_midia_tamanho end)
   returning id into v_id;
+  update public.agendamentos set serie_id = v_id where id = v_id;
   insert into public.agendamento_destinos (agendamento_id, empresa_id, contato_id)
   select v_id, v_eu.empresa_id, unnest(v_ids);
   return v_id;
 end $$;
 
+-- Editar um agendamento que ainda não começou a sair (quem agendou ou gestor). Os contatos são substituídos.
+create or replace function public.editar_agendamento(
+  p_agendamento_id uuid, p_enviar_em timestamptz, p_canal_id uuid, p_departamento_id uuid, p_contatos uuid[],
+  p_conteudo text default null, p_modelo_id uuid default null, p_parametros text[] default null,
+  p_repetir text default 'nao', p_repetir_ate date default null, p_por_minuto int default 200,
+  p_midia_caminho text default null, p_midia_mime text default null, p_midia_nome text default null,
+  p_midia_tamanho bigint default null
+) returns void language plpgsql security definer set search_path = '' as $$
+declare
+  v_eu    public.usuarios := privado.fn_exigir_usuario();
+  v_ag    public.agendamentos;
+  v_ids   uuid[] := (select array_agg(distinct x) from unnest(coalesce(p_contatos, '{}')) x where x is not null);
+  v_texto text := nullif(btrim(coalesce(p_conteudo, '')), '');
+  v_midia text := nullif(btrim(coalesce(p_midia_caminho, '')), '');
+begin
+  select * into v_ag from public.agendamentos
+   where id = p_agendamento_id and empresa_id = v_eu.empresa_id and status = 'agendado'
+     and (criado_por = v_eu.id or privado.fn_is_gestor())
+  for update;
+  if not found then
+    raise exception 'Agendamento não encontrado ou já enviado.' using errcode = '22023';
+  end if;
+  if exists (select 1 from public.agendamento_destinos where agendamento_id = v_ag.id and status <> 'pendente') then
+    raise exception 'O envio já começou: cancele e crie outro agendamento.' using errcode = '22023';
+  end if;
+  perform privado.fn_validar_agendamento(v_eu, p_enviar_em, p_canal_id, p_departamento_id, v_ids, v_texto,
+    p_modelo_id, p_parametros, p_repetir, p_repetir_ate, p_por_minuto, v_midia, p_midia_mime);
+
+  update public.agendamentos set
+    canal_id = p_canal_id, departamento_id = p_departamento_id, enviar_em = greatest(p_enviar_em, now()),
+    tipo = case when p_modelo_id is null then 'texto' else 'modelo' end,
+    conteudo = case when p_modelo_id is null then v_texto end, modelo_id = p_modelo_id, parametros = p_parametros,
+    repetir = coalesce(p_repetir, 'nao'), repetir_ate = case when coalesce(p_repetir, 'nao') <> 'nao' then p_repetir_ate end,
+    por_minuto = coalesce(p_por_minuto, 200), midia_caminho = v_midia,
+    midia_mime = case when v_midia is not null then p_midia_mime end,
+    midia_nome = case when v_midia is not null then left(p_midia_nome, 200) end,
+    midia_tamanho = case when v_midia is not null then p_midia_tamanho end,
+    editado_em = now()
+  where id = v_ag.id;
+  -- Arquivo trocado ou removido: o antigo sai do Storage se ninguém mais o usa
+  perform privado.fn_liberar_midia_agendamento(v_ag.midia_caminho, v_ag.empresa_id);
+
+  delete from public.agendamento_destinos where agendamento_id = v_ag.id and not (contato_id = any (v_ids));
+  insert into public.agendamento_destinos (agendamento_id, empresa_id, contato_id)
+  select v_ag.id, v_eu.empresa_id, x from unnest(v_ids) x
+  on conflict (agendamento_id, contato_id) do nothing;
+end $$;
+
+-- Arquivo de agendamento que ninguém mais usa vai para a fila de remoção do Storage
+create or replace function privado.fn_liberar_midia_agendamento(p_caminho text, p_empresa_id uuid)
+returns void language plpgsql security definer set search_path = '' as $$
+begin
+  if p_caminho is null
+     or exists (select 1 from public.agendamentos where midia_caminho = p_caminho and status = 'agendado')
+     or exists (select 1 from public.mensagens where midia_caminho = p_caminho) then
+    return;
+  end if;
+  insert into public.midias_remover (caminho, empresa_id) values (p_caminho, p_empresa_id)
+  on conflict (caminho) do nothing;
+end $$;
+
+-- Política do Storage: arquivo de agendamento visível a quem vê o agendamento (quem agendou ou gestor)
+-- ou a quem vê alguma conversa que recebeu esse arquivo
+create or replace function privado.fn_pode_ver_midia_agendada(p_caminho text)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.agendamentos a
+                  where a.midia_caminho = p_caminho and a.empresa_id = privado.fn_empresa_atual()
+                    and (a.criado_por = privado.fn_usuario_atual_id() or privado.fn_is_gestor()))
+      or exists (select 1 from public.mensagens m
+                  where m.midia_caminho = p_caminho and privado.fn_pode_ver_atendimento(m.atendimento_id))
+$$;
+
+-- Cancelar o próximo envio também encerra a repetição
 create or replace function public.cancelar_agendamento(p_agendamento_id uuid)
 returns void language plpgsql security definer set search_path = '' as $$
-declare v_eu public.usuarios := privado.fn_exigir_usuario();
+declare v_eu public.usuarios := privado.fn_exigir_usuario(); v_ag public.agendamentos;
 begin
   update public.agendamentos set status = 'cancelado', processado_em = now()
    where id = p_agendamento_id and empresa_id = v_eu.empresa_id and status = 'agendado'
-     and (criado_por = v_eu.id or privado.fn_is_gestor());
+     and (criado_por = v_eu.id or privado.fn_is_gestor())
+  returning * into v_ag;
   if not found then
     raise exception 'Agendamento não encontrado ou já enviado.' using errcode = '22023';
   end if;
   update public.agendamento_destinos set status = 'cancelado', processado_em = now()
    where agendamento_id = p_agendamento_id and status = 'pendente';
+  perform privado.fn_liberar_midia_agendamento(v_ag.midia_caminho, v_ag.empresa_id);
 end $$;
 
--- pg_cron, a cada minuto: envia os agendamentos vencidos (até 200 contatos por agendamento por rodada)
+-- Próximo envio de uma série (chamado quando um envio termina). Pula para depois de agora se o
+-- processamento atrasou; "dias úteis" pula sábado, domingo e feriados da empresa.
+create or replace function privado.fn_agendar_proxima(p_ag public.agendamentos)
+returns uuid language plpgsql security definer set search_path = '' as $$
+declare
+  v_fuso   text := (select fuso from public.empresas where id = p_ag.empresa_id);
+  v_inicio timestamp;
+  v_local  timestamp := p_ag.enviar_em at time zone v_fuso;
+  v_n      int := p_ag.ocorrencia;
+  v_id     uuid;
+begin
+  if p_ag.repetir = 'nao' or p_ag.repetir_ate is null then return null; end if;
+  select a.enviar_em at time zone v_fuso into v_inicio from public.agendamentos a where a.id = coalesce(p_ag.serie_id, p_ag.id);
+  v_inicio := coalesce(v_inicio, v_local);
+  loop
+    v_n := v_n + 1;
+    v_local := case p_ag.repetir
+      when 'mensal'  then v_inicio + make_interval(months => v_n - 1)   -- a partir do 1º, para o dia 31 não "andar"
+      when 'semanal' then v_local + interval '7 days'
+      else v_local + interval '1 day' end;
+    if p_ag.repetir = 'dias_uteis' then
+      while extract(isodow from v_local) > 5 or privado.fn_feriado(p_ag.empresa_id, v_local::date) is not null loop
+        v_local := v_local + interval '1 day';
+      end loop;
+    end if;
+    exit when (v_local at time zone v_fuso) > now() or v_local::date > p_ag.repetir_ate;
+  end loop;
+  if v_local::date > p_ag.repetir_ate then return null; end if;
+
+  insert into public.agendamentos (empresa_id, criado_por, canal_id, departamento_id, enviar_em, tipo, conteudo, modelo_id, parametros,
+                                   repetir, repetir_ate, serie_id, ocorrencia, por_minuto, midia_caminho, midia_mime, midia_nome, midia_tamanho)
+  values (p_ag.empresa_id, p_ag.criado_por, p_ag.canal_id, p_ag.departamento_id, v_local at time zone v_fuso, p_ag.tipo, p_ag.conteudo,
+          p_ag.modelo_id, p_ag.parametros, p_ag.repetir, p_ag.repetir_ate, coalesce(p_ag.serie_id, p_ag.id), v_n, p_ag.por_minuto,
+          p_ag.midia_caminho, p_ag.midia_mime, p_ag.midia_nome, p_ag.midia_tamanho)
+  returning id into v_id;
+  insert into public.agendamento_destinos (agendamento_id, empresa_id, contato_id)
+  select v_id, p_ag.empresa_id, d.contato_id from public.agendamento_destinos d where d.agendamento_id = p_ag.id;
+  return v_id;
+end $$;
+
+-- pg_cron, a cada minuto: envia os agendamentos vencidos (até por_minuto contatos por agendamento por rodada)
 create or replace function privado.fn_processar_agendamentos()
 returns void language plpgsql security definer set search_path = '' as $$
 declare
@@ -2157,6 +2360,7 @@ declare
   v_jan  timestamptz;
   v_par  text[];
   v_nome text;
+  v_txt  text;
 begin
   for ag in select * from public.agendamentos where status = 'agendado' and enviar_em <= now()
             order by enviar_em limit 20 for update skip locked loop
@@ -2165,10 +2369,12 @@ begin
       update public.agendamento_destinos set status = 'falhou', detalhe = 'Quem agendou não tem mais acesso.', processado_em = now()
        where agendamento_id = ag.id and status = 'pendente';
       update public.agendamentos set status = 'concluido', processado_em = now() where id = ag.id;
+      perform privado.fn_liberar_midia_agendamento(ag.midia_caminho, ag.empresa_id);
       continue;
     end if;
 
-    for d in select * from public.agendamento_destinos where agendamento_id = ag.id and status = 'pendente' limit 200 loop
+    for d in select * from public.agendamento_destinos where agendamento_id = ag.id and status = 'pendente'
+             order by id limit ag.por_minuto loop
       begin
         select * into v_c from public.contatos where id = d.contato_id;
         v_nome := privado.fn_primeiro_nome(v_c.nome);
@@ -2196,9 +2402,23 @@ begin
             from unnest(coalesce(ag.parametros, '{}')) with ordinality as t(x, o);
           perform privado.fn_inserir_modelo(v_at.id, ag.modelo_id, v_par, v_eu);
         else
-          insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, remetente_usuario_id, conteudo, status_leitura)
-          values (v_at.id, 'atendente', v_eu.nome, v_eu.id,
-                  left(btrim(regexp_replace(replace(ag.conteudo, '{{nome}}', v_nome), '\s+([,.!?])', '\1', 'g')), 4096), 'pendente');
+          v_txt := btrim(regexp_replace(replace(coalesce(ag.conteudo, ''), '{{nome}}', v_nome), '\s+([,.!?])', '\1', 'g'));
+          if ag.midia_caminho is not null then
+            -- Arquivo: o texto vira a legenda; o tipo segue o mime (como no envio pelo painel)
+            insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, remetente_usuario_id, conteudo, status_leitura,
+                                          tipo, midia_caminho, midia_mime, midia_nome, midia_tamanho)
+            values (v_at.id, 'atendente', v_eu.nome, v_eu.id,
+                    coalesce(nullif(left(v_txt, 1024), ''), case
+                      when ag.midia_mime like 'image/%' then '📷 Imagem' when ag.midia_mime like 'audio/%' then '🎤 Áudio'
+                      when ag.midia_mime like 'video/%' then '🎬 Vídeo' else '📄 ' || coalesce(ag.midia_nome, 'Documento') end),
+                    'pendente',
+                    case when ag.midia_mime like 'image/%' then 'image' when ag.midia_mime like 'audio/%' then 'audio'
+                         when ag.midia_mime like 'video/%' then 'video' else 'document' end,
+                    ag.midia_caminho, ag.midia_mime, ag.midia_nome, ag.midia_tamanho);
+          else
+            insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, remetente_usuario_id, conteudo, status_leitura)
+            values (v_at.id, 'atendente', v_eu.nome, v_eu.id, left(v_txt, 4096), 'pendente');
+          end if;
         end if;
         update public.agendamento_destinos set status = 'enviado', atendimento_id = v_at.id, processado_em = now() where id = d.id;
       exception when others then
@@ -2208,6 +2428,9 @@ begin
 
     if not exists (select 1 from public.agendamento_destinos where agendamento_id = ag.id and status = 'pendente') then
       update public.agendamentos set status = 'concluido', processado_em = now() where id = ag.id;
+      if privado.fn_agendar_proxima(ag) is null then
+        perform privado.fn_liberar_midia_agendamento(ag.midia_caminho, ag.empresa_id);
+      end if;
     end if;
   end loop;
 end $$;
@@ -2426,7 +2649,8 @@ grant select                        on public.modelos_mensagem to authenticated;
 grant execute on function
   privado.fn_usuario_atual_id(), privado.fn_empresa_atual(), privado.fn_is_admin(),
   privado.fn_is_gestor(), privado.fn_meus_departamentos(),
-  privado.fn_pode_ver_atendimento(uuid), privado.fn_pode_responder(uuid), privado.fn_uuid_ou_nulo(text)
+  privado.fn_pode_ver_atendimento(uuid), privado.fn_pode_responder(uuid), privado.fn_uuid_ou_nulo(text),
+  privado.fn_pode_ver_midia_agendada(text)
 to authenticated;
 
 -- RPCs públicas da aplicação
@@ -2450,7 +2674,8 @@ grant execute on function
   public.exportar_dados_contato(uuid),
   public.sinalizar_digitando(uuid),
   public.reagir_mensagem(uuid, text),
-  public.criar_agendamento(timestamptz, uuid, uuid, uuid[], text, uuid, text[]),
+  public.criar_agendamento(timestamptz, uuid, uuid, uuid[], text, uuid, text[], text, date, int, text, text, text, bigint),
+  public.editar_agendamento(uuid, timestamptz, uuid, uuid, uuid[], text, uuid, text[], text, date, int, text, text, text, bigint),
   public.cancelar_agendamento(uuid),
   public.anonimizar_contato(uuid)
 to authenticated;

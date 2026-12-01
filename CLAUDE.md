@@ -107,7 +107,7 @@ avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy co
 
 ### Testes (rode antes de todo commit que mexa no código)
 ```bash
-tests/sql/run.sh                 # banco: 244 de segurança + 54 de integração (Postgres local do hook)
+tests/sql/run.sh                 # banco: 244 de segurança + 78 de integração (Postgres local do hook)
 cd backend && npm test           # webhook: 47 testes, com Supabase falso e Meta simulada
 ```
 O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem.
@@ -308,3 +308,12 @@ select jobname, schedule, active from cron.job;
   Sugestões de Natal/RN calculadas no front (Páscoa) para o admin conferir; pontos facultativos vêm desmarcados.
   Histórico `config_registros` (trigger `privado.fn_registrar_config` nas tabelas de configuração; só registra ações com
   `auth.uid()`; só admin lê; ninguém grava; 1 ano, limpo em `fn_aplicar_prazo_guarda`); troca de token registra só "novo token".
+- ✅ Etapa 2 (Agendamentos 2.0): `agendamentos.repetir` (nao/diario/dias_uteis/semanal/mensal) até `repetir_ate` (máx. 1 ano);
+  cada envio da série é um agendamento próprio (`serie_id`, `ocorrencia`), criado por `privado.fn_agendar_proxima` quando o
+  anterior termina (mensal ancorado no 1º envio; dias úteis pulam fim de semana e feriados; cancelar o próximo encerra a série).
+  `por_minuto` (1–200) = ritmo do lote por rodada do pg_cron. Arquivo anexo (`midia_*`) em `<empresa>/agendamentos/<uuid>/`
+  (políticas do Storage em `integracao.sql`; leitura por `privado.fn_pode_ver_midia_agendada`); o mesmo arquivo serve a
+  várias mensagens, então a fila `midias_remover` só recebe o caminho quando ninguém mais usa. RPC `editar_agendamento`
+  (mesmos parâmetros + id; só antes de o envio começar; troca os contatos) e validação comum em
+  `privado.fn_validar_agendamento`. Importação de contatos por CSV no front (`js/agendamentos-csv.js`: ";" ou ",", com ou sem
+  cabeçalho, acha contato existente com ou sem o 9 e cadastra os novos).

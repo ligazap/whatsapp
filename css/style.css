@@ -784,6 +784,7 @@ body.modo-relatorios #painel-lista, body.modo-relatorios #painel-chat, body.modo
 .ag-quando { min-width: 118px; display: flex; flex-direction: column; font-size: .8rem; }
 .ag-quando small { color: rgb(var(--cor-suave)); }
 .ag-detalhes { margin-top: .5rem; max-height: 240px; overflow-y: auto; }
+.selo-ag { font-size: .68rem; font-weight: 600; padding: .1rem .5rem; border-radius: 999px; background: rgb(var(--cor-elevado)); color: rgb(var(--cor-suave)); }
 .situacao-ag-pendente { background: rgb(var(--cor-elevado)); color: rgb(var(--cor-suave)); }
 .situacao-ag-enviado { background: rgb(var(--cor-destaque) / .15); color: rgb(var(--cor-destaque-forte)); }
 .situacao-ag-ignorado { background: rgb(245 166 35 / .18); color: rgb(160 100 0); }

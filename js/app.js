@@ -1931,6 +1931,7 @@ function vincularEventos() {
     canais: () => estado.canais,
     departamentos: () => estado.departamentos,
     modelos: () => estado.modelos,
+    empresaId: () => estado.perfil.empresa_id,
     abrirAtendimento: abrirAtendimentoPorId,
   });
   $('btn-agendar').addEventListener('click', () => {

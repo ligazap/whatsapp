@@ -117,6 +117,22 @@ create policy ligazap_midias_enviar on storage.objects for insert to authenticat
               and (storage.foldername(name))[1] = (select privado.fn_empresa_atual())::text
               and privado.fn_pode_responder(privado.fn_uuid_ou_nulo((storage.foldername(name))[2])));
 
+-- Arquivos de mensagens agendadas: <empresa>/agendamentos/<uuid>/<arquivo>. Qualquer pessoa da empresa
+-- envia (o agendamento é validado pela RPC); leem quem vê o agendamento ou uma conversa que recebeu o arquivo.
+drop policy if exists ligazap_midias_agendamento_enviar on storage.objects;
+create policy ligazap_midias_agendamento_enviar on storage.objects for insert to authenticated
+  with check (bucket_id = 'midias'
+              and (storage.foldername(name))[1] = (select privado.fn_empresa_atual())::text
+              and (storage.foldername(name))[2] = 'agendamentos'
+              and privado.fn_uuid_ou_nulo((storage.foldername(name))[3]) is not null);
+
+drop policy if exists ligazap_midias_agendamento_ler on storage.objects;
+create policy ligazap_midias_agendamento_ler on storage.objects for select to authenticated
+  using (bucket_id = 'midias'
+         and (storage.foldername(name))[1] = (select privado.fn_empresa_atual())::text
+         and (storage.foldername(name))[2] = 'agendamentos'
+         and privado.fn_pode_ver_midia_agendada(name));
+
 -- Varredura a cada minuto (cron.schedule com o mesmo nome substitui o agendamento)
 select cron.schedule(
   'ligazap-varredura',

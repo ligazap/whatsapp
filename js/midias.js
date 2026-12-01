@@ -312,3 +312,6 @@ function mostrarAbaGaleria(aba) {
     : '<p class="text-sm text-suave p-4 text-center col-span-full">Nenhuma mídia encontrada!</p>';
   hidratarMidias(el);
 }
+
+// Usados pelo agendamento com arquivo (js/agendamentos.js)
+export { validar as validarArquivo, nomeSeguro, tamanho as tamanhoLegivel };

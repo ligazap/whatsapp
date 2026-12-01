@@ -476,7 +476,12 @@
           <div id="agendar-destinos" class="flex flex-wrap gap-1.5 mb-2"></div>
           <input id="agendar-busca" class="campo campo-sm" placeholder="Adicionar contato: nome ou telefone" autocomplete="off" />
           <div id="agendar-resultados" class="mt-1"></div>
-          <div id="agendar-grupo-caixa" class="mt-2"><select id="agendar-grupo" class="campo campo-sm"></select></div>
+          <div id="agendar-grupo-caixa" class="mt-2 flex flex-wrap gap-2">
+            <select id="agendar-grupo" class="campo campo-sm flex-1 min-w-[12rem]"></select>
+            <button type="button" id="agendar-importar" class="btn btn-secundario btn-sm" title="Colunas: telefone (DDD + número) e, se quiser, nome">
+              <span data-icone="arquivo" data-icone-classe="w-4 h-4"></span>Importar planilha (CSV)</button>
+            <input id="agendar-csv" type="file" accept=".csv,text/csv,text/plain" class="hidden" />
+          </div>
           <p id="agendar-limite" class="dica"></p>
         </div>
         <div class="grid sm:grid-cols-2 gap-2">
@@ -489,6 +494,28 @@
           <button type="button" class="chip-filtro" data-atalho-hora="amanha14">Amanhã às 14h</button>
         </div>
         <div class="grid sm:grid-cols-2 gap-2">
+          <div><label class="rotulo" for="agendar-repetir">Repetir</label>
+            <select id="agendar-repetir" class="campo campo-sm">
+              <option value="nao">Não repetir</option>
+              <option value="diario">Todo dia</option>
+              <option value="dias_uteis">Dias úteis (seg. a sex., sem feriados)</option>
+              <option value="semanal">Toda semana</option>
+              <option value="mensal">Todo mês</option>
+            </select></div>
+          <div id="agendar-ate-caixa" class="hidden"><label class="rotulo" for="agendar-ate">Repetir até</label>
+            <input id="agendar-ate" type="date" class="campo campo-sm" /></div>
+        </div>
+        <div id="agendar-ritmo-caixa" class="hidden">
+          <label class="rotulo" for="agendar-ritmo">Ritmo de envio</label>
+          <select id="agendar-ritmo" class="campo campo-sm">
+            <option value="200">O mais rápido possível (até 200 por minuto)</option>
+            <option value="60">60 contatos por minuto</option>
+            <option value="20">20 contatos por minuto</option>
+            <option value="5">5 contatos por minuto</option>
+          </select>
+          <p id="agendar-ritmo-dica" class="dica"></p>
+        </div>
+        <div class="grid sm:grid-cols-2 gap-2">
           <div><label class="rotulo" for="agendar-canal">Canal</label><select id="agendar-canal" class="campo campo-sm"></select></div>
           <div><label class="rotulo" for="agendar-equipe">Respostas vão para a equipe</label><select id="agendar-equipe" class="campo campo-sm"></select></div>
         </div>
@@ -498,8 +525,14 @@
         </div>
         <div id="agendar-texto-caixa">
           <textarea id="agendar-texto" rows="4" maxlength="4096" class="campo campo-sm resize-none" placeholder="Olá {{nome}}, lembrando da sua consulta amanhã às 14h."></textarea>
-          <p class="dica">{{nome}} vira o primeiro nome de cada contato. <b>Texto livre só chega a quem conversou com a empresa nas últimas 24 h</b>
-            (regra do WhatsApp); para os demais, use um modelo aprovado.</p>
+          <div class="flex flex-wrap items-center gap-2 mt-1.5">
+            <button type="button" id="agendar-anexar" class="btn btn-secundario btn-sm"><span data-icone="clipe" data-icone-classe="w-4 h-4"></span>Anexar arquivo</button>
+            <input id="agendar-arquivo" type="file" class="hidden"
+              accept="image/jpeg,image/png,audio/ogg,audio/mpeg,audio/mp4,audio/aac,video/mp4,video/3gpp,application/pdf,text/plain,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" />
+            <span id="agendar-anexo" class="text-xs"></span>
+          </div>
+          <p class="dica">{{nome}} vira o primeiro nome de cada contato. Com arquivo, o texto vai como legenda (até 1024 caracteres).
+            <b>Texto livre só chega a quem conversou com a empresa nas últimas 24 h</b> (regra do WhatsApp); para os demais, use um modelo aprovado.</p>
         </div>
         <div id="agendar-modelo-caixa" class="hidden space-y-2">
           <select id="agendar-modelo" class="campo campo-sm"></select>
