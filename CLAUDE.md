@@ -104,7 +104,7 @@ avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy co
 
 ### Testes (rode antes de todo commit que mexa no código)
 ```bash
-tests/sql/run.sh                 # banco: 209 de segurança + 54 de integração (Postgres local do hook)
+tests/sql/run.sh                 # banco: 216 de segurança + 54 de integração (Postgres local do hook)
 cd backend && npm test           # webhook: 47 testes, com Supabase falso e Meta simulada
 ```
 O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem.
@@ -267,6 +267,12 @@ select jobname, schedule, active from cron.job;
   `horario_inicio`/`horario_fim` (checados em `definir_pausa`, fuso da empresa); histórico `pausas_registro` (só pela
   RPC; cada um vê o seu, gestor vê todos); alertas ao iniciar, 5 min antes do fim e ao estourar (repete a cada 5 min);
   gestores veem "⏸ em pausa" na lista, monitor com quem excedeu e o histórico do dia, e recebem alerta.
+- ✅ Escala de pausas por atendente (`pausas_escala`: usuário, pausa, horário, duração opcional, dias; gestores montam,
+  a equipe lê). Com escala, `definir_pausa` só deixa iniciar de 10 min antes até o fim do horário da pessoa e usa a
+  duração dela como limite. Na hora marcada, alerta no MEIO da tela (`mostrarAlertaCentral` em `js/alertas.js`, som a
+  cada 8 s até responder; "Iniciar pausa agora" ou "Lembrar em 5 min"); pausa estourada também abre o alerta central.
+  Configurações → Pausas mostra a linha do tempo do dia e marca em vermelho quem da mesma equipe pararia junto.
+  Botão ✎ "Editar contato" no topo do chat, entre transferir e encerrar.
 - **Roteiro (mapeado a partir da estrutura do IZ.chat, ordem de prioridade):**
   13. Acabamento técnico: planos e cobrança.
 - ✅ Acabamento técnico, parte 1: funções `fn_*` no schema `privado` (fora da API), índices em todas as FKs

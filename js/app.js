@@ -671,6 +671,7 @@ function renderizarCabecalho() {
 
   mostrar('btn-assumir', a.status === 'pendente');
   mostrar('btn-transferir', a.status !== 'encerrado');
+  mostrar('btn-editar-chat', true);
   mostrar('btn-encerrar', a.status === 'ativo' && (meu || gestor));
   mostrar('btn-reabrir', a.status === 'encerrado' && (meu || gestor));
 
@@ -1325,15 +1326,24 @@ async function entrarEmPausa(ev) {
   const b = ev.target.closest('[data-pausa]');
   if (!b || b.disabled) return;
   $('menu-pausa').classList.add('hidden');
-  const m = estado.motivos.find((x) => x.id === b.dataset.pausa);
-  if (m && !dentroDaJanela(m)) return toast('Esta pausa está fora do horário permitido.', 'aviso');
-  const { error } = await supabase.rpc('definir_pausa', { p_motivo_id: b.dataset.pausa });
+  await pausarPor(b.dataset.pausa);
+}
+
+/** Inicia a pausa (menu ⏸ ou botão "Iniciar pausa agora" do alerta da escala). O banco confere horário e escala. */
+async function pausarPor(motivoId) {
+  if (!estado.motivos.length) await carregarMotivos();
+  const m = estado.motivos.find((x) => x.id === motivoId);
+  const { error } = await supabase.rpc('definir_pausa', { p_motivo_id: motivoId });
   if (error) return toast(error.message, 'erro', 6000);
+  // O limite vale da escala do atendente (se houver) ou da pausa: lê o que o banco gravou
+  const { data: eu } = await supabase.from('usuarios').select('pausa_desde, pausa_limite_min').eq('id', estado.perfil.id).maybeSingle();
   Object.assign(estado.perfil, {
-    pausa_motivo: m?.nome, pausa_desde: new Date().toISOString(), pausa_motivo_id: m?.id, pausa_limite_min: m?.duracao_max_min ?? null,
+    pausa_motivo: m?.nome, pausa_motivo_id: m?.id,
+    pausa_desde: eu?.pausa_desde ?? new Date().toISOString(),
+    pausa_limite_min: eu ? eu.pausa_limite_min : (m?.duracao_max_min ?? null),
   });
   atualizarStatusUI(false);
-  if (m) avisarInicio(m);
+  if (m) avisarInicio({ ...m, duracao_max_min: estado.perfil.pausa_limite_min });
 }
 
 async function voltarDaPausa() {
@@ -1840,6 +1850,7 @@ function vincularEventos() {
     ehGestor,
     usuarios: () => estado.usuarios,
     voltarDaPausa,
+    pausarPor,
   });
   atualizarMonitor();
   inicializarAnotacoes({
@@ -1928,6 +1939,7 @@ function vincularEventos() {
   $('minhas-equipes').addEventListener('click', alternarEquipe);
   $('historico-filtros').addEventListener('submit', carregarLinhaDoTempo);
   $('btn-editar-contato').addEventListener('click', abrirEdicaoContato);
+  $('btn-editar-chat').addEventListener('click', abrirEdicaoContato);
   $('menu-contexto').addEventListener('click', executarAcaoMenu);
   $('form-etiqueta').addEventListener('submit', criarEtiqueta);
   $('lista-etiquetas-config').addEventListener('click', apagarEtiqueta);

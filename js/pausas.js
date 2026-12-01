@@ -5,18 +5,25 @@
  *     duração limite e janela de horário em que a pausa pode ser usada;
  *   • menu de pausa: mostra o limite e bloqueia pausas fora da janela (o banco também confere);
  *   • alertas: ao iniciar, quando faltam 5 minutos e quando o limite estoura (repete a cada 5 min);
- *   • gestores: "Em pausa" na lista, com quem passou do tempo, histórico do dia e alerta quando alguém excede.
+ *   • gestores: "Em pausa" na lista, com quem passou do tempo, histórico do dia e alerta quando alguém excede;
+ *   • ESCALA por atendente (cada um com o seu horário): alerta no meio da tela na hora da pausa de cada um,
+ *     e a linha do tempo do dia mostra quando duas pessoas da mesma equipe ficariam em pausa juntas.
  * O histórico fica em pausas_registro (gravado só pela RPC definir_pausa).
  */
 import { supabase } from './supabase-client.js';
 import { escaparHtml, toast, abrirModal, icone, formatarHora } from './utils.js';
-import { mostrarAlerta, fecharAlerta } from './alertas.js';
+import { mostrarAlerta, fecharAlerta, mostrarAlertaCentral } from './alertas.js';
 
 const $ = (id) => document.getElementById(id);
 const AVISO_ANTES_MIN = 5;
 const REPETIR_EXCEDIDO_MIN = 5;
 let ctx = null;
 let pausasCfg = [];
+let escala = [];          // pausas_escala da empresa (com nome do usuário e da pausa)
+let equipesDe = new Map(); // usuario_id → Set(departamento_id)
+const adiados = new Map(); // "<escala>|<dia>" → horário (ms) para alertar de novo
+const TOLERANCIA_MIN = 10;
+const DIAS = ['', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
 const avisados = new Set(); // "<usuario>|<inicio>|<marco>": cada alerta sai uma vez
 
 /**
@@ -25,9 +32,17 @@ const avisados = new Set(); // "<usuario>|<inicio>|<marco>": cada alerta sai uma
  * @param {() => boolean} opcoes.ehGestor
  * @param {() => Array} opcoes.usuarios
  * @param {() => Promise<void>} opcoes.voltarDaPausa
+ * @param {(motivoId: string) => Promise<void>} opcoes.pausarPor
  */
 export function inicializarPausas(opcoes) {
   ctx = opcoes;
+  $('form-escala').addEventListener('submit', adicionarEscala);
+  $('form-escala').addEventListener('click', (ev) => ev.target.closest('[data-dia-escala]')?.classList.toggle('ativo'));
+  $('lista-escala').addEventListener('click', removerEscala);
+  $('escala-dia').addEventListener('change', renderizarLinhaDoTempo);
+  carregarEscala();
+  setInterval(carregarEscala, 5 * 60000);
+  setInterval(verificarEscala, 15000);
   $('form-pausa').addEventListener('submit', criarPausa);
   $('lista-pausas-config').addEventListener('change', mudarPausa);
   $('lista-pausas-config').addEventListener('click', excluirPausa);
@@ -65,8 +80,12 @@ export function descreverPausa(m) {
 /** HTML dos itens do menu "Pausar por qual motivo?". */
 export function htmlMenuPausas(motivos) {
   return motivos.map((m) => {
-    const pode = dentroDaJanela(m);
-    const desc = descreverPausa(m);
+    const minha = minhaEscala().filter((e) => e.motivo_id === m.id);
+    const hoje = minha.filter((e) => e.dias.includes(diaIso()));
+    const pode = minha.length ? hoje.some((e) => janelaEscala(e, m).aberta) : dentroDaJanela(m);
+    const desc = minha.length
+      ? (hoje.length ? `sua: ${hoje.map((e) => `${hhmm(e.horario)} (${e.duracao_min ?? m.duracao_max_min ?? 60} min)`).join(', ')}` : 'não escalada para hoje')
+      : descreverPausa(m);
     return `<button type="button" class="menu-item menu-pausa-item" data-pausa="${m.id}" ${pode ? '' : 'disabled'}
         title="${pode ? '' : 'Fora do horário permitido para esta pausa'}">
         ${icone('pausa', 'w-4 h-4')}
@@ -127,6 +146,15 @@ function verificarMarcos(p, decorrido, limite) {
       avisados.add(chave(`excedeu-${rodada}`));
       fecharAlerta('pausa-quase');
       fecharAlerta('pausa-propria');
+      if (!rodada) {
+        mostrarAlertaCentral({
+          tipo: 'perigo', icone: '⚠️',
+          titulo: 'Tempo de pausa esgotado',
+          texto: `${p.pausa_motivo}: o limite de ${p.pausa_limite_min} min acabou. Volte ao atendimento; a supervisão é avisada quando a pausa passa do tempo.`,
+          botoes: [{ rotulo: 'Voltar a ficar disponível', primario: true, fn: () => ctx.voltarDaPausa() }, { rotulo: 'Entendi' }],
+        });
+        return;
+      }
       mostrarAlerta({
         id: 'pausa-excedida',
         tipo: 'perigo',
@@ -221,6 +249,9 @@ export async function carregarPausasConfig() {
         <label class="chave-pausa"><input type="checkbox" data-campo-pausa="ativo" ${m.ativo ? 'checked' : ''} ${gestor ? '' : 'disabled'} /><span></span></label>
         ${gestor ? `<button type="button" class="nota-acao text-red-500" data-excluir-pausa="${m.id}" title="Excluir">${icone('fechar', 'w-4 h-4')}</button>` : '<span></span>'}
       </div>`).join('')}` : '<p class="text-sm text-suave">Nenhuma pausa cadastrada. Sem pausas, o botão ⏸ faz uma pausa simples, sem motivo.</p>';
+  await carregarEscala();
+  $('escala-dia').value = String(diaIso());
+  renderizarEscalaConfig();
 }
 
 async function salvarCampo(id, dados) {
@@ -270,4 +301,175 @@ async function criarPausa(ev) {
   $('form-pausa').reset();
   toast('Pausa criada.', 'sucesso', 2000);
   await carregarPausasConfig();
+}
+
+// ---------------------------------------------------------------- escala por atendente
+const diaIso = (d = new Date()) => ((d.getDay() + 6) % 7) + 1; // 1 = segunda … 7 = domingo
+const minutosDoDia = (t) => { const [h, m] = hhmm(t).split(':').map(Number); return h * 60 + m; };
+const minhaEscala = () => escala.filter((e) => e.usuario_id === ctx?.perfil()?.id);
+
+/** Janela em que a pausa escalada pode ser iniciada: de 10 min antes até o fim da duração. */
+function janelaEscala(e, m, agora = new Date()) {
+  const dur = e.duracao_min ?? m?.duracao_max_min ?? 60;
+  const ini = minutosDoDia(e.horario);
+  const atual = agora.getHours() * 60 + agora.getMinutes();
+  return { aberta: e.dias.includes(diaIso(agora)) && atual >= ini - TOLERANCIA_MIN && atual <= ini + dur, ini, fim: ini + dur, dur };
+}
+
+async function carregarEscala() {
+  const [e, ud] = await Promise.all([
+    supabase.from('pausas_escala').select('id, usuario_id, motivo_id, horario, duracao_min, dias, usuario:usuarios ( nome ), motivo:motivos ( nome, duracao_max_min, ativo )').order('horario'),
+    supabase.from('usuario_departamentos').select('usuario_id, departamento_id'),
+  ]);
+  escala = e.error ? [] : e.data;
+  equipesDe = new Map();
+  for (const r of ud.data ?? []) {
+    if (!equipesDe.has(r.usuario_id)) equipesDe.set(r.usuario_id, new Set());
+    equipesDe.get(r.usuario_id).add(r.departamento_id);
+  }
+  if (!$('lista-escala').closest('.hidden')) renderizarEscalaConfig();
+}
+
+/** A cada 15 s: chegou a hora da minha pausa? Alerta no meio da tela. */
+function verificarEscala() {
+  const p = ctx?.perfil();
+  if (!p || !p.status_online) return; // já em pausa (ou ausente): não chama
+  const agora = new Date();
+  const atual = agora.getHours() * 60 + agora.getMinutes();
+  const dia = agora.toISOString().slice(0, 10);
+  for (const e of minhaEscala()) {
+    if (!e.dias.includes(diaIso(agora)) || e.motivo?.ativo === false) continue;
+    const ini = minutosDoDia(e.horario);
+    const chave = `${e.id}|${dia}`;
+    const adiado = adiados.get(chave);
+    const venceu = adiado ? Date.now() >= adiado : atual >= ini && atual <= ini + 2;
+    if (!venceu || avisados.has(`${chave}|${adiado ?? 0}`)) continue;
+    avisados.add(`${chave}|${adiado ?? 0}`);
+    const dur = e.duracao_min ?? e.motivo?.duracao_max_min ?? 60;
+    const fimTxt = `${String(Math.floor((ini + dur) / 60) % 24).padStart(2, '0')}:${String((ini + dur) % 60).padStart(2, '0')}`;
+    mostrarAlertaCentral({
+      tipo: 'aviso', icone: '⏸',
+      titulo: `Hora da sua pausa: ${e.motivo?.nome ?? 'Pausa'}`,
+      texto: `Seu horário é das ${hhmm(e.horario)} às ${fimTxt} (${dur} min). Termine a mensagem que estiver escrevendo e inicie a pausa: o horário de cada um é combinado para a equipe não parar toda junta.`,
+      botoes: [
+        { rotulo: 'Iniciar pausa agora', primario: true, fn: () => ctx.pausarPor(e.motivo_id) },
+        { rotulo: 'Lembrar em 5 min', fn: () => adiados.set(chave, Date.now() + 5 * 60000) },
+      ],
+    });
+    break;
+  }
+}
+
+/** Pares de pessoas da mesma equipe com pausas sobrepostas no dia escolhido. */
+function conflitos(dia) {
+  const doDia = escala.filter((e) => e.dias.includes(dia) && e.motivo?.ativo !== false)
+    .map((e) => ({ ...e, ini: minutosDoDia(e.horario), fim: minutosDoDia(e.horario) + (e.duracao_min ?? e.motivo?.duracao_max_min ?? 60) }));
+  const lista = [];
+  for (let i = 0; i < doDia.length; i += 1) {
+    for (let j = i + 1; j < doDia.length; j += 1) {
+      const a = doDia[i]; const b = doDia[j];
+      if (a.usuario_id === b.usuario_id) continue;
+      const juntos = Math.min(a.fim, b.fim) - Math.max(a.ini, b.ini);
+      const ea = equipesDe.get(a.usuario_id) ?? new Set();
+      const comum = [...(equipesDe.get(b.usuario_id) ?? [])].some((d) => ea.has(d));
+      if (juntos > 0 && comum) lista.push({ a, b, ini: Math.max(a.ini, b.ini), fim: Math.min(a.fim, b.fim) });
+    }
+  }
+  return lista;
+}
+
+const hm = (min) => `${String(Math.floor(min / 60) % 24).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
+
+function renderizarEscalaConfig() {
+  const gestor = ctx.ehGestor();
+  $('form-escala').classList.toggle('hidden', !gestor);
+  $('escala-usuario').innerHTML = ctx.usuarios().filter((u) => u.ativo !== false)
+    .map((u) => `<option value="${u.id}">${escaparHtml(u.nome)}</option>`).join('');
+  $('escala-pausa').innerHTML = pausasCfg.filter((m) => m.ativo)
+    .map((m) => `<option value="${m.id}">${escaparHtml(m.nome)}${m.duracao_max_min ? ` (${m.duracao_max_min} min)` : ''}</option>`).join('');
+  const porUsuario = new Map();
+  for (const e of escala) {
+    if (!porUsuario.has(e.usuario_id)) porUsuario.set(e.usuario_id, []);
+    porUsuario.get(e.usuario_id).push(e);
+  }
+  $('lista-escala').innerHTML = porUsuario.size ? [...porUsuario.values()].map((itens) => `
+    <div class="escala-pessoa">
+      <b class="text-sm">${escaparHtml(itens[0].usuario?.nome ?? '—')}</b>
+      <div class="flex flex-wrap gap-1.5 mt-1">${itens.map((e) => `
+        <span class="escala-item ${e.motivo?.ativo === false ? 'opacity-50' : ''}">
+          <b>${escaparHtml(e.motivo?.nome ?? '')}</b> ${hhmm(e.horario)} · ${e.duracao_min ?? e.motivo?.duracao_max_min ?? 60} min
+          <small>${e.dias.length === 7 ? 'todos os dias' : e.dias.map((d) => DIAS[d]).join(', ')}</small>
+          ${gestor ? `<button type="button" data-remover-escala="${e.id}" title="Remover">✕</button>` : ''}
+        </span>`).join('')}</div>
+    </div>`).join('') : '<p class="text-sm text-suave">Ninguém escalado ainda. Sem escala, cada pausa segue só o limite e o horário gerais.</p>';
+  renderizarLinhaDoTempo();
+}
+
+function renderizarLinhaDoTempo() {
+  const dia = Number($('escala-dia').value || diaIso());
+  const doDia = escala.filter((e) => e.dias.includes(dia) && e.motivo?.ativo !== false);
+  const pessoas = [...new Map(doDia.map((e) => [e.usuario_id, e.usuario?.nome ?? '—'])).entries()];
+  const lista = conflitos(dia);
+  if (!doDia.length) {
+    $('linha-tempo-escala').innerHTML = '<p class="text-sm text-suave">Ninguém escalado neste dia.</p>';
+    $('conflitos-escala').innerHTML = '';
+    return;
+  }
+  const ini = Math.max(0, Math.min(...doDia.map((e) => minutosDoDia(e.horario))) - 30);
+  const fim = Math.min(24 * 60, Math.max(...doDia.map((e) => minutosDoDia(e.horario) + (e.duracao_min ?? e.motivo?.duracao_max_min ?? 60))) + 30);
+  const pos = (m) => ((m - ini) / (fim - ini)) * 100;
+  const emConflito = new Set(lista.flatMap((c) => [c.a.id, c.b.id]));
+  const marcas = [];
+  for (let m = Math.ceil(ini / 60) * 60; m <= fim; m += 60) marcas.push(m);
+  $('linha-tempo-escala').innerHTML = `
+    <div class="lt-escala">
+      <div class="lt-regua"><span></span><div>${marcas.map((m) => `<i style="left:${pos(m)}%">${hm(m)}</i>`).join('')}</div></div>
+      ${pessoas.map(([uid, nome]) => `
+        <div class="lt-linha"><span class="truncate" title="${escaparHtml(nome)}">${escaparHtml(nome)}</span>
+          <div>${doDia.filter((e) => e.usuario_id === uid).map((e) => {
+    const a = minutosDoDia(e.horario); const b = a + (e.duracao_min ?? e.motivo?.duracao_max_min ?? 60);
+    return `<b class="lt-barra ${emConflito.has(e.id) ? 'conflito' : ''}" style="left:${pos(a)}%;width:${pos(b) - pos(a)}%"
+      title="${escaparHtml(`${e.motivo?.nome}: ${hm(a)}–${hm(b)}`)}">${escaparHtml(e.motivo?.nome ?? '')}</b>`;
+  }).join('')}</div></div>`).join('')}
+    </div>`;
+  $('conflitos-escala').innerHTML = lista.length
+    ? `<p class="erro">⚠ ${lista.length} sobreposição(ões) na mesma equipe:</p><ul class="text-sm list-disc pl-5">${lista.map((c) => `<li><b>${escaparHtml(c.a.usuario?.nome)}</b> e <b>${escaparHtml(c.b.usuario?.nome)}</b> em pausa juntos das ${hm(c.ini)} às ${hm(c.fim)}</li>`).join('')}</ul>`
+    : '<p class="text-sm" style="color:rgb(var(--cor-destaque-forte))">✔ Nenhuma sobreposição entre pessoas da mesma equipe neste dia.</p>';
+}
+
+async function adicionarEscala(ev) {
+  ev.preventDefault();
+  const dias = [...document.querySelectorAll('#form-escala [data-dia-escala].ativo')].map((b) => Number(b.dataset.diaEscala));
+  if (!dias.length) return toast('Escolha pelo menos um dia.', 'aviso');
+  const dados = {
+    usuario_id: $('escala-usuario').value,
+    motivo_id: $('escala-pausa').value,
+    horario: $('escala-horario').value,
+    duracao_min: $('escala-duracao').value ? Number($('escala-duracao').value) : null,
+    dias,
+  };
+  if (!dados.usuario_id || !dados.motivo_id || !dados.horario) return toast('Escolha o atendente, a pausa e o horário.', 'aviso');
+  // Avisa antes de gravar se vai sobrepor alguém da mesma equipe
+  const m = pausasCfg.find((x) => x.id === dados.motivo_id);
+  const teste = { id: 'novo', ...dados, motivo: { nome: m?.nome, duracao_max_min: m?.duracao_max_min, ativo: true }, usuario: { nome: ctx.usuarios().find((u) => u.id === dados.usuario_id)?.nome } };
+  escala.push(teste);
+  const choques = dias.flatMap((d) => conflitos(d).filter((c) => c.a.id === 'novo' || c.b.id === 'novo').map((c) => ({ ...c, d })));
+  escala.pop();
+  if (choques.length && !confirm(`Atenção: ${choques.map((c) => `${DIAS[c.d]} ${hm(c.ini)}–${hm(c.fim)} com ${c.a.id === 'novo' ? c.b.usuario?.nome : c.a.usuario?.nome}`).join('; ')}.\n\nSão da mesma equipe e ficariam em pausa ao mesmo tempo. Salvar mesmo assim?`)) return;
+  const { error } = await supabase.from('pausas_escala').insert(dados);
+  if (error) return toast(error.code === '23505' ? 'Essa pessoa já tem essa pausa nesse horário.' : error.message, 'erro');
+  toast('Horário de pausa adicionado à escala.', 'sucesso', 2000);
+  $('escala-horario').value = '';
+  $('escala-duracao').value = '';
+  await carregarEscala();
+  renderizarEscalaConfig();
+}
+
+async function removerEscala(ev) {
+  const b = ev.target.closest('[data-remover-escala]');
+  if (!b || !confirm('Remover este horário da escala?')) return;
+  const { error } = await supabase.from('pausas_escala').delete().eq('id', b.dataset.removerEscala);
+  if (error) return toast(error.message, 'erro');
+  await carregarEscala();
+  renderizarEscalaConfig();
 }

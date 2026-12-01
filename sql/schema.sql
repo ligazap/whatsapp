@@ -544,6 +544,30 @@ alter table public.usuarios add column if not exists pausa_motivo_id uuid;
 alter table public.usuarios add column if not exists pausa_limite_min int;
 
 -- Histórico das pausas (para relatórios e para o gestor ver quem passou do tempo)
+-- Escala de pausas POR ATENDENTE: cada pessoa tem o seu horário para cada pausa (evita a equipe
+-- inteira em pausa ao mesmo tempo). Sem escala para a pausa, vale a janela geral da pausa.
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'motivos_id_empresa_key') then
+    alter table public.motivos add constraint motivos_id_empresa_key unique (id, empresa_id);
+  end if;
+end $$;
+create table if not exists public.pausas_escala (
+  id          uuid primary key default gen_random_uuid(),
+  empresa_id  uuid not null references public.empresas (id) on delete cascade,
+  usuario_id  uuid not null,
+  motivo_id   uuid not null,
+  horario     time not null,
+  duracao_min int check (duracao_min is null or duracao_min between 1 and 480),  -- vazio = limite da pausa
+  dias        smallint[] not null default '{1,2,3,4,5}' check (dias <@ '{1,2,3,4,5,6,7}' and cardinality(dias) between 1 and 7),
+  criado_em   timestamptz not null default now(),
+  unique (usuario_id, motivo_id, horario),
+  foreign key (usuario_id, empresa_id) references public.usuarios (id, empresa_id) on delete cascade,
+  foreign key (motivo_id, empresa_id) references public.motivos (id, empresa_id) on delete cascade
+);
+create index if not exists pausas_escala_usuario_idx on public.pausas_escala (usuario_id, empresa_id);
+create index if not exists pausas_escala_motivo_idx on public.pausas_escala (motivo_id, empresa_id);
+create index if not exists pausas_escala_empresa_idx on public.pausas_escala (empresa_id);
+
 create table if not exists public.pausas_registro (
   id           uuid primary key default gen_random_uuid(),
   empresa_id   uuid not null references public.empresas (id) on delete cascade,
@@ -804,7 +828,8 @@ declare t text;
 begin
   foreach t in array array['departamentos', 'usuario_departamentos', 'canais', 'contatos', 'respostas_rapidas',
                            'etiquetas', 'contato_etiquetas', 'motivos', 'campos_personalizados',
-                           'grupos_contatos', 'grupo_contato_membros', 'contato_vinculos', 'mensagens_favoritas'] loop
+                           'grupos_contatos', 'grupo_contato_membros', 'contato_vinculos', 'mensagens_favoritas',
+                           'pausas_escala'] loop
     execute format('drop trigger if exists trg_%s_empresa on public.%I', t, t);
     execute format('create trigger trg_%s_empresa before insert on public.%I
                     for each row execute function privado.fn_forcar_empresa()', t, t);
@@ -1611,8 +1636,11 @@ create or replace function public.definir_pausa(p_motivo_id uuid default null)
 returns void language plpgsql security definer set search_path = '' as $$
 declare
   v_eu    public.usuarios := privado.fn_exigir_usuario();
-  v_m     public.motivos;
-  v_agora time;
+  v_m      public.motivos;
+  v_esc    public.pausas_escala;
+  v_local  timestamp;
+  v_agora  time;
+  v_limite int;
 begin
   -- Fecha a pausa em aberto (voltar ou trocar de pausa)
   update public.pausas_registro set fim = now() where usuario_id = v_eu.id and fim is null;
@@ -1624,8 +1652,26 @@ begin
   select * into v_m from public.motivos
   where id = p_motivo_id and empresa_id = v_eu.empresa_id and tipo = 'pausa' and ativo;
   if not found then raise exception 'Motivo de pausa inválido.' using errcode = '22023'; end if;
-  if v_m.horario_inicio is not null and v_m.horario_fim is not null then
-    v_agora := (now() at time zone (select fuso from public.empresas where id = v_eu.empresa_id))::time;
+  v_local := now() at time zone (select fuso from public.empresas where id = v_eu.empresa_id);
+  v_agora := v_local::time;
+  v_limite := v_m.duracao_max_min;
+
+  -- Escala do atendente: pode iniciar de 10 min antes do horário até o fim da pausa escalada
+  if exists (select 1 from public.pausas_escala where usuario_id = v_eu.id and motivo_id = v_m.id) then
+    select e.* into v_esc from public.pausas_escala e
+     where e.usuario_id = v_eu.id and e.motivo_id = v_m.id
+       and extract(isodow from v_local)::smallint = any (e.dias)
+       and v_agora >= e.horario - interval '10 minutes'
+       and v_agora <= e.horario + make_interval(mins => coalesce(e.duracao_min, v_m.duracao_max_min, 60))
+     order by e.horario limit 1;
+    if v_esc.id is null then
+      raise exception 'Sua pausa "%" está escalada para %. Ela pode ser iniciada a partir de 10 minutos antes.', v_m.nome,
+        (select string_agg(to_char(e.horario, 'HH24:MI'), ', ' order by e.horario) from public.pausas_escala e
+          where e.usuario_id = v_eu.id and e.motivo_id = v_m.id and extract(isodow from v_local)::smallint = any (e.dias))
+        using errcode = '22023';
+    end if;
+    v_limite := coalesce(v_esc.duracao_min, v_m.duracao_max_min);
+  elsif v_m.horario_inicio is not null and v_m.horario_fim is not null then
     if not (case when v_m.horario_inicio <= v_m.horario_fim
                  then v_agora between v_m.horario_inicio and v_m.horario_fim
                  else v_agora >= v_m.horario_inicio or v_agora <= v_m.horario_fim end) then
@@ -1634,9 +1680,9 @@ begin
     end if;
   end if;
   insert into public.pausas_registro (empresa_id, usuario_id, motivo_id, motivo_nome, limite_min)
-  values (v_eu.empresa_id, v_eu.id, v_m.id, v_m.nome, v_m.duracao_max_min);
+  values (v_eu.empresa_id, v_eu.id, v_m.id, v_m.nome, v_limite);
   update public.usuarios set status_online = false, pausa_motivo = v_m.nome, pausa_desde = now(),
-         pausa_motivo_id = v_m.id, pausa_limite_min = v_m.duracao_max_min where id = v_eu.id;
+         pausa_motivo_id = v_m.id, pausa_limite_min = v_limite where id = v_eu.id;
 end $$;
 
 -- 5.13 Variáveis do atendimento: quem enxerga o ticket preenche (vazio apaga)
@@ -2158,6 +2204,9 @@ grant select, delete                on public.motivos to authenticated;
 grant insert (tipo, nome, ordem, ativo, pesquisa_nps, duracao_max_min, horario_inicio, horario_fim),
       update (nome, ordem, ativo, pesquisa_nps, duracao_max_min, horario_inicio, horario_fim) on public.motivos to authenticated;
 grant select                        on public.pausas_registro to authenticated;
+grant select, delete                on public.pausas_escala to authenticated;
+grant insert (usuario_id, motivo_id, horario, duracao_min, dias),
+      update (horario, duracao_min, dias) on public.pausas_escala to authenticated;
 
 grant select, delete                on public.etiquetas to authenticated;
 grant insert (nome, cor_identificacao), update (nome, cor_identificacao) on public.etiquetas to authenticated;
@@ -2242,6 +2291,7 @@ alter table public.mensagens_favoritas   enable row level security;
 alter table public.agendamentos          enable row level security;
 alter table public.agendamento_destinos  enable row level security;
 alter table public.pausas_registro       enable row level security;
+alter table public.pausas_escala         enable row level security;
 alter table public.modelos_mensagem      enable row level security;
 alter table public.respostas_rapidas     enable row level security;
 alter table public.anotacoes             enable row level security;
@@ -2265,7 +2315,7 @@ begin
                                'etiquetas','contato_etiquetas','motivos',
                                'campos_personalizados','grupos_contatos','grupo_contato_membros',
                                'contato_vinculos','registros_lgpd','mensagens_favoritas','agendamentos',
-                               'agendamento_destinos','pausas_registro')
+                               'agendamento_destinos','pausas_registro','pausas_escala')
   loop
     execute format('drop policy if exists %I on public.%I', p.policyname, p.tablename);
   end loop;
@@ -2485,6 +2535,17 @@ create policy agendamento_destinos_select on public.agendamento_destinos for sel
 create policy pausas_registro_select on public.pausas_registro for select to authenticated
   using (empresa_id = (select privado.fn_empresa_atual())
          and (usuario_id = (select privado.fn_usuario_atual_id()) or (select privado.fn_is_gestor())));
+
+-- ESCALA DE PAUSAS: a equipe vê (para combinar horários); admin e supervisor montam
+create policy pausas_escala_select on public.pausas_escala for select to authenticated
+  using (empresa_id = (select privado.fn_empresa_atual()));
+create policy pausas_escala_insert on public.pausas_escala for insert to authenticated
+  with check (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_gestor()));
+create policy pausas_escala_update on public.pausas_escala for update to authenticated
+  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_gestor()))
+  with check (empresa_id = (select privado.fn_empresa_atual()));
+create policy pausas_escala_delete on public.pausas_escala for delete to authenticated
+  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_gestor()));
 
 -- SINAIS: toda a equipe da empresa (só id + status, sem dados do cliente)
 create policy sinais_select on public.atendimentos_sinais for select to authenticated

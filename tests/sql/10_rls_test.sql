@@ -850,6 +850,33 @@ set role authenticated;
 select teste.ok('outra empresa não vê pausas de A', (select count(*) = 0 from public.pausas_registro));
 reset role;
 
+-- Escala de pausas por atendente
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+-- Sérgio: Café agora (começou há 5 min, 20 min de duração), todos os dias; e um Café às 3h da madrugada que não vale agora
+select teste.passa('gestor escala a pausa de um atendente', format($$insert into public.pausas_escala (usuario_id, motivo_id, horario, duracao_min, dias)
+  values (%L, %L, ((now() at time zone 'America/Fortaleza') - interval '5 minutes')::time(0), 20, '{1,2,3,4,5,6,7}')$$, :'uid_sergio3', :'p_cafe'));
+select teste.falha('dia da semana inválido na escala é recusado', format($$insert into public.pausas_escala (usuario_id, motivo_id, horario, dias) values (%L, %L, '10:00', '{8}')$$, :'uid_sergio3', :'p_cafe'), 'check');
+reset role;
+update public.usuarios set funcao = 'atendente' where email = 'sergio@loja-a.com';
+select set_config('request.jwt.claim.sub', teste.uid('sergio@loja-a.com'), false);
+set role authenticated;
+select teste.falha('atendente não monta a própria escala', format($$insert into public.pausas_escala (usuario_id, motivo_id, horario) values (%L, %L, '09:00')$$, :'uid_sergio3', :'p_cafe'), 'row-level security');
+select teste.passa('atendente inicia a pausa no horário da sua escala', format($$select public.definir_pausa(%L)$$, :'p_cafe'));
+select teste.ok('limite da pausa vem da escala (20 min)', (select pausa_limite_min = 20 from public.usuarios where id = :'uid_sergio3'));
+select public.definir_pausa(null);
+reset role;
+update public.pausas_escala set horario = ((now() at time zone 'America/Fortaleza') + interval '3 hours')::time(0) where usuario_id = :'uid_sergio3';
+select set_config('request.jwt.claim.sub', teste.uid('sergio@loja-a.com'), false);
+set role authenticated;
+select teste.falha('fora do horário da escala a pausa é recusada', format($$select public.definir_pausa(%L)$$, :'p_cafe'), 'está escalada para');
+reset role;
+select set_config('request.jwt.claim.sub', teste.uid('bruno@loja-b.com'), false);
+set role authenticated;
+select teste.ok('outra empresa não vê a escala de A', (select count(*) = 0 from public.pausas_escala));
+reset role;
+delete from public.pausas_escala where usuario_id = :'uid_sergio3';
+
 -- Anotações 2.0
 set role service_role;
 insert into public.contatos (empresa_id, nome, ddi, numero_telefone) values (:'emp_a', 'Nota Teste', '55', '84955550001') returning id as ct_nota \gset

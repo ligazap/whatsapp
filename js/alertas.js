@@ -60,3 +60,53 @@ export function fecharAlerta(id) {
   acoes.delete(id);
   document.querySelector(`#alertas-fixos [data-alerta="${CSS.escape(id)}"]`)?.remove();
 }
+
+// ---------------------------------------------------------------- alerta central
+let somCentral = null;
+
+/**
+ * Alerta no MEIO da tela, com fundo escurecido, para o que exige atenção total (hora da pausa,
+ * pausa estourada). Toca som a cada 8 s até alguém escolher um botão. Só um por vez.
+ * @param {object} a
+ * @param {string} a.titulo
+ * @param {string} [a.texto]
+ * @param {string} [a.icone]
+ * @param {'info'|'aviso'|'perigo'} [a.tipo]
+ * @param {Array<{rotulo: string, fn?: Function, primario?: boolean}>} a.botoes
+ */
+export function mostrarAlertaCentral({ titulo, texto = '', icone = '⏰', tipo = 'aviso', botoes = [] }) {
+  fecharAlertaCentral();
+  const el = document.createElement('div');
+  el.id = 'alerta-central';
+  el.className = `alerta-central alerta-${tipo}`;
+  el.setAttribute('role', 'alertdialog');
+  el.setAttribute('aria-modal', 'true');
+  el.setAttribute('aria-labelledby', 'alerta-central-titulo');
+  el.innerHTML = `
+    <div class="alerta-central-caixa">
+      <div class="alerta-central-icone" aria-hidden="true">${escaparHtml(icone)}</div>
+      <h2 id="alerta-central-titulo">${escaparHtml(titulo)}</h2>
+      ${texto ? `<p>${escaparHtml(texto)}</p>` : ''}
+      <div class="alerta-central-botoes">
+        ${botoes.map((b, i) => `<button type="button" class="btn ${b.primario ? 'btn-primario' : 'btn-secundario'}" data-botao-central="${i}">${escaparHtml(b.rotulo)}</button>`).join('')}
+      </div>
+    </div>`;
+  el.addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-botao-central]');
+    if (!b) return;
+    const botao = botoes[Number(b.dataset.botaoCentral)];
+    fecharAlertaCentral();
+    botao?.fn?.();
+  });
+  document.body.appendChild(el);
+  el.querySelector('.btn-primario, .btn')?.focus();
+  tocarNotificacao();
+  somCentral = setInterval(tocarNotificacao, 8000);
+  notificar({ titulo, corpo: texto, tag: 'alerta-central', forcar: true });
+}
+
+export function fecharAlertaCentral() {
+  clearInterval(somCentral);
+  somCentral = null;
+  document.getElementById('alerta-central')?.remove();
+}
