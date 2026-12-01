@@ -99,6 +99,46 @@ select teste.passa('falha de rede não impede gravar a mensagem',
   format($$insert into public.mensagens (atendimento_id, conteudo) values (%L, 'rede fora')$$, :'ticket'));
 reset role;
 
+-- Funções do WhatsApp: reações, leitura (ticks azuis) e "digitando…"
+update vault.decrypted_secrets set decrypted_secret = 'https://backend.exemplo/api/webhook' where name = 'ligazap_backend_url';
+select id as msg_cli from public.mensagens where wa_message_id = 'wamid.INTEG1' \gset
+update public.atendimentos set ultima_msg_cliente_em = now(), digitando_em = null where id = :'ticket';
+select coalesce(max(id), 0) as n0 from net.chamadas \gset
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select teste.passa('responsável reage à mensagem do cliente', format($$select public.reagir_mensagem(%L, '👍')$$, :'msg_cli'));
+select teste.falha('reação precisa ser emoji', format($$select public.reagir_mensagem(%L, 'ok')$$, :'msg_cli'), 'emoji');
+select teste.falha('não reage a mensagem que não chegou ao WhatsApp', format($$select public.reagir_mensagem(%L, '👍')$$, :'msg'), 'WhatsApp do cliente');
+select public.sinalizar_digitando(:'ticket');
+select public.sinalizar_digitando(:'ticket');
+reset role;
+select teste.ok('reação gravada e enviada ao backend',
+  (select reacao_equipe = '👍' from public.mensagens where id = :'msg_cli')
+  and exists (select 1 from net.chamadas where id > :n0 and body ->> 'tipo' = 'reacao' and body ->> 'mensagem_id' = :'msg_cli'));
+select teste.ok('"digitando…" avisa no máximo 1 vez a cada 20 s',
+  (select count(*) = 1 from net.chamadas where id > :n0 and body ->> 'tipo' = 'digitando'));
+update public.atendimentos set nao_lidas = 2 where id = :'ticket';
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select public.marcar_como_lido(:'ticket');
+reset role;
+select teste.ok('abrir a conversa manda os ticks azuis ao cliente',
+  exists (select 1 from net.chamadas where id > :n0 and body ->> 'tipo' = 'lido' and body ->> 'atendimento_id' = :'ticket'));
+update public.empresas set confirmar_leitura = false where id = (select empresa_id from public.atendimentos where id = :'ticket');
+update public.atendimentos set nao_lidas = 1, digitando_em = null where id = :'ticket';
+select count(*) as n1 from net.chamadas \gset
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select public.marcar_como_lido(:'ticket');
+select public.sinalizar_digitando(:'ticket');
+reset role;
+select teste.ok('com a confirmação de leitura desligada, nada vai ao cliente', (select count(*) = :n1 from net.chamadas));
+update public.empresas set confirmar_leitura = true where id = (select empresa_id from public.atendimentos where id = :'ticket');
+select set_config('request.jwt.claim.sub', teste.uid('bruno@loja-b.com'), false);
+set role authenticated;
+select teste.falha('outra empresa não reage a mensagem de A', format($$select public.reagir_mensagem(%L, '❤️')$$, :'msg_cli'), 'não encontrada');
+reset role;
+
 \o
 \pset footer off
 select case when ok then '✅' else '❌' end as " ", nome as teste,

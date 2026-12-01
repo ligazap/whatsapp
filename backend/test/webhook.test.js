@@ -551,3 +551,76 @@ test('falha no Storage não derruba a varredura e mantém a fila para depois', a
     db.storage.falhar = null;
   }
 });
+
+// ---------------------------------------------------------------- funções do WhatsApp
+const acaoBanco = (corpo) => processarRequisicao({
+  method: 'POST', headers: { 'x-webhook-secret': process.env.SUPABASE_WEBHOOK_SECRET }, rawBody: JSON.stringify(corpo),
+});
+
+function conversaComMensagemDoCliente() {
+  criarConversaComPendente();
+  db.tabelas.mensagens = [{
+    id: 'msg-cli', empresa_id: EMPRESA, atendimento_id: 'at-1', remetente_tipo: 'cliente', conteudo: 'Oi',
+    status_leitura: 'entregue', wa_message_id: 'wamid.CLI1', enviado_em: new Date().toISOString(),
+  }];
+  return db.tabelas.mensagens[0];
+}
+
+test('reação do cliente marca a mensagem reagida, sem criar mensagem nem atendimento', async () => {
+  const m = conversaComMensagemDoCliente();
+  const reacao = (emoji) => evento({
+    contacts: [{ profile: { name: 'Maria' }, wa_id: '5585988887777' }],
+    messages: [{ from: '5585988887777', id: `wamid.R${emoji.length}`, timestamp: agoraSeg(), type: 'reaction', reaction: { message_id: 'wamid.CLI1', emoji } }],
+  });
+  await postMeta(reacao('❤️'));
+  assert.equal(m.reacao_cliente, '❤️');
+  assert.equal(db.tabelas.mensagens.length, 1);
+  assert.equal(db.tabelas.atendimentos.length, 1);
+  await postMeta(reacao(''));
+  assert.equal(m.reacao_cliente, null);
+});
+
+test('localização e contato recebidos guardam os dados para o cartão do painel', async () => {
+  await postMeta(evento({
+    contacts: [{ profile: { name: 'Maria' }, wa_id: '5585988887777' }],
+    messages: [
+      { from: '5585988887777', id: 'wamid.LOC', timestamp: agoraSeg(), type: 'location', location: { latitude: -5.79, longitude: -35.2, name: 'Clínica', address: 'Rua A, 10' } },
+      { from: '5585988887777', id: 'wamid.VCF', timestamp: agoraSeg(), type: 'contacts', contacts: [{ name: { formatted_name: 'João Filho' }, phones: [{ phone: '+55 84 99999-0000', wa_id: '5584999990000', type: 'CELL' }] }] },
+    ],
+  }));
+  const loc = db.tabelas.mensagens.find((x) => x.wa_message_id === 'wamid.LOC');
+  assert.deepEqual(loc.dados, { latitude: -5.79, longitude: -35.2, nome: 'Clínica', endereco: 'Rua A, 10' });
+  const vcf = db.tabelas.mensagens.find((x) => x.wa_message_id === 'wamid.VCF');
+  assert.equal(vcf.dados.contatos[0].nome, 'João Filho');
+  assert.equal(vcf.dados.contatos[0].telefones[0].wa_id, '5584999990000');
+});
+
+test('reação da equipe vai à Meta como type reaction (e vazia para tirar)', async () => {
+  const m = conversaComMensagemDoCliente();
+  m.reacao_equipe = '👍';
+  const r = await acaoBanco({ tipo: 'reacao', mensagem_id: 'msg-cli' });
+  assert.equal(r.status, 200);
+  assert.deepEqual(chamadasMeta[0].corpo, {
+    messaging_product: 'whatsapp', recipient_type: 'individual', to: '5585988887777',
+    type: 'reaction', reaction: { message_id: 'wamid.CLI1', emoji: '👍' },
+  });
+  m.reacao_equipe = null;
+  await acaoBanco({ tipo: 'reacao', mensagem_id: 'msg-cli' });
+  assert.equal(chamadasMeta[1].corpo.reaction.emoji, '');
+});
+
+test('ticks azuis: marca como lida a última do cliente uma vez só; "digitando" manda o indicador', async () => {
+  conversaComMensagemDoCliente();
+  await acaoBanco({ tipo: 'lido', atendimento_id: 'at-1' });
+  assert.deepEqual(chamadasMeta[0].corpo, { messaging_product: 'whatsapp', status: 'read', message_id: 'wamid.CLI1' });
+  assert.equal(db.tabelas.atendimentos[0].lido_wa_id, 'wamid.CLI1');
+  await acaoBanco({ tipo: 'lido', atendimento_id: 'at-1' });
+  assert.equal(chamadasMeta.length, 1);
+  await acaoBanco({ tipo: 'digitando', atendimento_id: 'at-1' });
+  assert.deepEqual(chamadasMeta[1].corpo.typing_indicator, { type: 'text' });
+});
+
+test('ações do painel exigem o segredo do banco', async () => {
+  const r = await processarRequisicao({ method: 'POST', rawBody: JSON.stringify({ tipo: 'lido', atendimento_id: 'at-1' }) });
+  assert.equal(r.status, 401);
+});

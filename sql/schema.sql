@@ -403,6 +403,14 @@ create table if not exists public.midias_remover (
 );
 create index if not exists midias_remover_empresa_idx on public.midias_remover (empresa_id);
 
+-- Funções do WhatsApp: reações, dados estruturados (localização, contatos), leitura e "digitando…"
+alter table public.mensagens add column if not exists dados jsonb;            -- localização / contatos recebidos
+alter table public.mensagens add column if not exists reacao_cliente text;    -- emoji com que o cliente reagiu
+alter table public.mensagens add column if not exists reacao_equipe text;     -- emoji com que a empresa reagiu
+alter table public.atendimentos add column if not exists lido_wa_id text;     -- última mensagem do cliente marcada como lida na Meta
+alter table public.atendimentos add column if not exists digitando_em timestamptz;
+alter table public.empresas add column if not exists confirmar_leitura boolean not null default true;
+
 -- Prazo de guarda das conversas encerradas (null = guardar sem prazo)
 alter table public.empresas add column if not exists retencao_dias int
   check (retencao_dias is null or retencao_dias between 30 and 3650);
@@ -1318,7 +1326,55 @@ begin
   if found then
     update public.mensagens set status_leitura = 'lida'
     where atendimento_id = p_atendimento_id and remetente_tipo = 'cliente' and status_leitura <> 'lida';
+    -- Ticks azuis para o cliente (se a empresa mostra a leitura)
+    if (select confirmar_leitura from public.empresas where id = v_eu.empresa_id) then
+      perform privado.fn_avisar_backend(jsonb_build_object('tipo', 'lido', 'atendimento_id', p_atendimento_id));
+    end if;
   end if;
+end $$;
+
+-- 5.6b "Digitando…" para o cliente (no máximo 1 aviso a cada 20 s; só quem pode responder, com a janela aberta)
+create or replace function public.sinalizar_digitando(p_atendimento_id uuid)
+returns void language plpgsql security definer set search_path = '' as $$
+declare v_eu public.usuarios := privado.fn_exigir_usuario();
+begin
+  if not privado.fn_pode_responder(p_atendimento_id) then return; end if;
+  if not (select confirmar_leitura from public.empresas where id = v_eu.empresa_id) then return; end if;
+  update public.atendimentos set digitando_em = now()
+   where id = p_atendimento_id and status = 'ativo'
+     and ultima_msg_cliente_em > now() - interval '24 hours'
+     and (digitando_em is null or digitando_em < now() - interval '20 seconds');
+  if found then
+    perform privado.fn_avisar_backend(jsonb_build_object('tipo', 'digitando', 'atendimento_id', p_atendimento_id));
+  end if;
+end $$;
+
+-- 5.6c Reagir a uma mensagem com um emoji (null tira a reação). Vai ao cliente como no WhatsApp.
+create or replace function public.reagir_mensagem(p_mensagem_id uuid, p_emoji text)
+returns void language plpgsql security definer set search_path = '' as $$
+declare
+  v_eu public.usuarios := privado.fn_exigir_usuario();
+  v_m  public.mensagens;
+  v_at public.atendimentos;
+  v_emoji text := nullif(btrim(coalesce(p_emoji, '')), '');
+begin
+  select * into v_m from public.mensagens where id = p_mensagem_id and empresa_id = v_eu.empresa_id;
+  if not found then raise exception 'Mensagem não encontrada.' using errcode = '22023'; end if;
+  if not privado.fn_pode_responder(v_m.atendimento_id) then
+    raise exception 'Assuma o atendimento para reagir.' using errcode = '42501';
+  end if;
+  if v_m.wa_message_id is null or v_m.remetente_tipo = 'sistema' then
+    raise exception 'Esta mensagem não está no WhatsApp do cliente.' using errcode = '22023';
+  end if;
+  if v_emoji is not null and (char_length(v_emoji) > 16 or v_emoji ~ '[[:alnum:][:space:]]') then
+    raise exception 'Reação inválida: use um emoji.' using errcode = '22023';
+  end if;
+  select * into v_at from public.atendimentos where id = v_m.atendimento_id;
+  if v_at.ultima_msg_cliente_em is null or v_at.ultima_msg_cliente_em < now() - interval '24 hours' then
+    raise exception 'A janela de 24 h está fechada: não é possível reagir.' using errcode = '55000';
+  end if;
+  update public.mensagens set reacao_equipe = v_emoji where id = v_m.id;
+  perform privado.fn_avisar_backend(jsonb_build_object('tipo', 'reacao', 'mensagem_id', v_m.id));
 end $$;
 
 -- 5.7 Convidar alguém para a empresa (admin). Devolve o token UMA vez.
@@ -1733,7 +1789,8 @@ revoke all on all functions in schema privado from public, anon, authenticated;
 grant select                        on public.empresas to authenticated;
 grant update (nome, saudacao_automatica, fila_mensagem, fila_intervalo_min,
               horario_inicio, horario_fim, dias_semana, mensagem_fora_expediente,
-              nps_ativo, nps_pergunta, nps_agradecimento, assinar_mensagens, retencao_dias) on public.empresas to authenticated;
+              nps_ativo, nps_pergunta, nps_agradecimento, assinar_mensagens, retencao_dias,
+              confirmar_leitura) on public.empresas to authenticated;
 grant select                        on public.registros_lgpd to authenticated;
 -- midias_remover: NENHUM privilégio para o front-end (só o backend)
 
@@ -1820,6 +1877,8 @@ grant execute on function
   public.janela_contato(text, text, uuid),
   public.relatorio_atendimentos(date, date, uuid, uuid),
   public.exportar_dados_contato(uuid),
+  public.sinalizar_digitando(uuid),
+  public.reagir_mensagem(uuid, text),
   public.anonimizar_contato(uuid)
 to authenticated;
 

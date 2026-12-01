@@ -137,6 +137,21 @@ async function tratarRequisicao({ method, query = {}, headers = {}, rawBody = ''
     }
   }
 
+  // --- Reação, ticks azuis e "digitando…" pedidos pelo painel -------------
+  if (['reacao', 'lido', 'digitando'].includes(corpo.tipo)) {
+    if (!segredoIgual(headers['x-webhook-secret'], process.env.SUPABASE_WEBHOOK_SECRET)) {
+      return { status: 401, body: 'Segredo inválido', registro: { origem: 'banco-acao', detalhe: 'segredo diferente do SUPABASE_WEBHOOK_SECRET' } };
+    }
+    try {
+      const r = await executarAcaoWhatsapp(corpo);
+      // "lido" e "digitando" são frequentes: só vão para o diário quando falham
+      return { status: 200, body: r, registro: (r.ok && corpo.tipo !== 'reacao') ? null : { origem: 'banco-acao', detalhe: `${corpo.tipo}: ${JSON.stringify(r)}` } };
+    } catch (e) {
+      console.error('[acao] erro:', e);
+      return { status: 500, body: { ok: false, erro: e.message }, registro: { origem: 'banco-acao', detalhe: `${corpo.tipo}: erro: ${e.message}` } };
+    }
+  }
+
   // --- Sincronização dos modelos de mensagem ------------------------------
   if (corpo.tipo === 'sincronizar_modelos') {
     if (!segredoIgual(headers['x-webhook-secret'], process.env.SUPABASE_WEBHOOK_SECRET)) {
@@ -242,7 +257,14 @@ async function buscarCanal(phoneNumberId) {
 }
 
 async function registrarMensagemEntrada(canal, msg, nomePerfil) {
-  if (msg.type === 'reaction' && !msg.reaction?.emoji) return; // reação removida
+  // Reação do cliente: marca a mensagem reagida (emoji vazio = reação removida), sem criar mensagem nova
+  if (msg.type === 'reaction') {
+    if (!msg.reaction?.message_id) return;
+    const { error } = await db().from('mensagens').update({ reacao_cliente: msg.reaction.emoji || null })
+      .eq('wa_message_id', msg.reaction.message_id).eq('empresa_id', canal.empresa_id);
+    if (error) throw error;
+    return;
+  }
 
   const { ddi, numero } = separarTelefone(msg.from);
   const contato = await obterOuCriarContato(canal.empresa_id, ddi, numero, nomePerfil);
@@ -268,6 +290,7 @@ async function registrarMensagemEntrada(canal, msg, nomePerfil) {
     remetente_tipo: 'cliente',
     remetente_nome: contato.nome,
     conteudo: extrairConteudo(msg),
+    dados: dadosEstruturados(msg),
     tipo: msg.type ?? 'text',
     status_leitura: 'entregue',
     wa_message_id: msg.id,
@@ -376,6 +399,69 @@ async function assinaturaDe(msg) {
   return nome ? `*${nome}:*\n` : '';
 }
 
+// ===========================================================================
+// Ações pedidas pelo painel via banco: reação, ticks azuis e "digitando…"
+// ===========================================================================
+async function postarNaMeta(atendimentoId, corpoMeta) {
+  const { data: at, error } = await db().from('atendimentos')
+    .select('id, canal_id, lido_wa_id, contato:contatos(ddi, numero_telefone), canal:canais(phone_number_id_meta, status)')
+    .eq('id', atendimentoId).single();
+  if (error) throw error;
+  const token = await tokenDoCanal(at.canal_id);
+  if (!at.canal?.phone_number_id_meta || !token) return { ok: false, erro: 'Canal sem phone_number_id ou token configurado.' };
+  const resposta = await fetch(
+    `https://graph.facebook.com/${GRAPH_API_VERSION}/${encodeURIComponent(at.canal.phone_number_id_meta)}/messages`,
+    {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messaging_product: 'whatsapp', ...corpoMeta(at) }),
+      signal: AbortSignal.timeout(15000),
+    },
+  );
+  const json = await resposta.json().catch(() => ({}));
+  if (!resposta.ok) return { ok: false, erro: traduzirErroMeta(json.error?.code ?? resposta.status, json.error?.message) };
+  return { ok: true, at };
+}
+
+async function ultimaDoCliente(atendimentoId) {
+  const { data } = await db().from('mensagens').select('wa_message_id')
+    .eq('atendimento_id', atendimentoId).eq('remetente_tipo', 'cliente')
+    .order('enviado_em', { ascending: false }).limit(1).maybeSingle();
+  return data?.wa_message_id ?? null;
+}
+
+export async function executarAcaoWhatsapp(corpo) {
+  if (corpo.tipo === 'reacao') {
+    const { data: m, error } = await db().from('mensagens')
+      .select('id, atendimento_id, wa_message_id, reacao_equipe').eq('id', corpo.mensagem_id).single();
+    if (error) throw error;
+    if (!m.wa_message_id) return { ok: false, erro: 'Mensagem sem id do WhatsApp.' };
+    const r = await postarNaMeta(m.atendimento_id, (at) => ({
+      recipient_type: 'individual',
+      to: `${at.contato.ddi}${at.contato.numero_telefone}`,
+      type: 'reaction',
+      reaction: { message_id: m.wa_message_id, emoji: m.reacao_equipe ?? '' }, // vazio = tirar a reação
+    }));
+    return r.ok ? { ok: true } : { ok: false, erro: r.erro };
+  }
+
+  // "lido" e "digitando": confirmam a leitura da última mensagem do cliente (e mostram "digitando…")
+  const waId = await ultimaDoCliente(corpo.atendimento_id);
+  if (!waId) return { ok: true, ignorado: 'sem mensagem do cliente' };
+  if (corpo.tipo === 'lido') {
+    const { data: at } = await db().from('atendimentos').select('lido_wa_id').eq('id', corpo.atendimento_id).single();
+    if (at?.lido_wa_id === waId) return { ok: true, ignorado: 'já marcada como lida' };
+  }
+  const r = await postarNaMeta(corpo.atendimento_id, () => ({
+    status: 'read',
+    message_id: waId,
+    ...(corpo.tipo === 'digitando' ? { typing_indicator: { type: 'text' } } : {}),
+  }));
+  if (!r.ok) return { ok: false, erro: r.erro };
+  await db().from('atendimentos').update({ lido_wa_id: waId }).eq('id', corpo.atendimento_id);
+  return { ok: true };
+}
+
 function legendaDe(msg) {
   const padrao = { image: '📷 Imagem', video: '🎬 Vídeo', audio: '🎤 Áudio', document: `📄 ${msg.midia_nome ?? 'Documento'}` }[msg.tipo];
   return msg.conteudo && msg.conteudo !== padrao ? msg.conteudo : undefined;
@@ -465,6 +551,24 @@ async function obterOuCriarAtendimento(empresaId, contatoId, canalId) {
   if (error?.code === '23505') return (await buscarAberto()).id; // índice único: já foi criado
   if (error) throw error;
   return data.id;
+}
+
+/** Localização e contatos compartilhados: guarda os campos para o painel montar o cartão. */
+export function dadosEstruturados(msg) {
+  if (msg.type === 'location' && msg.location) {
+    const { latitude, longitude, name, address } = msg.location;
+    return { latitude, longitude, nome: name ?? null, endereco: address ?? null };
+  }
+  if (msg.type === 'contacts' && Array.isArray(msg.contacts)) {
+    return {
+      contatos: msg.contacts.slice(0, 10).map((c) => ({
+        nome: c.name?.formatted_name ?? [c.name?.first_name, c.name?.last_name].filter(Boolean).join(' '),
+        telefones: (c.phones ?? []).map((t) => ({ numero: t.phone ?? t.wa_id ?? '', wa_id: t.wa_id ?? null, tipo: t.type ?? null })),
+        empresa: c.org?.company ?? null,
+      })),
+    };
+  }
+  return null;
 }
 
 /** Converte qualquer tipo de mensagem da Cloud API em texto legível para o painel. */

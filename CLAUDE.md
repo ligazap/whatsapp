@@ -104,8 +104,8 @@ avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy co
 
 ### Testes (rode antes de todo commit que mexa no código)
 ```bash
-tests/sql/run.sh                 # banco: 191 de segurança + 24 de integração (Postgres local do hook)
-cd backend && npm test           # webhook: 41 testes, com Supabase falso e Meta simulada
+tests/sql/run.sh                 # banco: 191 de segurança + 32 de integração (Postgres local do hook)
+cd backend && npm test           # webhook: 46 testes, com Supabase falso e Meta simulada
 ```
 O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem.
 **Mudou classes do Tailwind no HTML/JS?** Rode `npm run css` e versione `css/tailwind.css`: o CI confere
@@ -238,8 +238,16 @@ select jobname, schedule, active from cron.job;
   fim, equipe, atendente)` (`SECURITY DEFINER`, fuso da empresa, até 1 ano; atendente só vê os próprios
   atendimentos). Indicadores (volume, encerrados, TME, TMA, NPS, mensagens), gráficos por dia, por hora,
   motivos e NPS, tabelas por atendente e equipe, exportação CSV (";" e BOM para o Excel).
+- ✅ Visual estilo WhatsApp Web (seção final do `css/style.css`): paleta verde-azulada, lista em linhas, balões com
+  rabinho e sem avatar, fundo com padrão próprio (não o do WhatsApp), filtro "Tudo / Não lidas", conversas fixadas
+  (até 3, `localStorage` `ligazap.fixadas`). Ícone `img/ligazap.svg` (balão circular coral com a cruz da Liga).
+- ✅ Funções do WhatsApp (`js/conversa-extras.js`): reações (RPC `reagir_mensagem` → backend `type: reaction`;
+  as do cliente gravam `mensagens.reacao_cliente` sem criar mensagem), ticks azuis ao abrir a conversa
+  (`marcar_como_lido` → backend `status: read`, `atendimentos.lido_wa_id`) e "digitando…" (RPC
+  `sinalizar_digitando`, 1 a cada 20 s) se `empresas.confirmar_leitura`; menu da mensagem (responder, reagir,
+  copiar); cartões de localização e contato (`mensagens.dados`); figurinhas; áudio 1x/1,5x/2x; busca na conversa.
+- ⏳ Próximo lote do WhatsApp: encaminhar, mensagens favoritas, "Dados da mensagem" (horários de entregue/lida).
 - **Roteiro (mapeado a partir da estrutura do IZ.chat, ordem de prioridade):**
-  9. Mídias: falta encaminhar mensagem/mídia para outro atendimento.
   13. Acabamento técnico: planos e cobrança.
 - ✅ Acabamento técnico, parte 1: funções `fn_*` no schema `privado` (fora da API), índices em todas as FKs
   e Tailwind gerado estaticamente (sem o CDN de desenvolvimento; CSP sem `cdn.tailwindcss.com`).

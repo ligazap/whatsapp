@@ -10,6 +10,9 @@ import { iniciarRealtime } from './realtime.js';
 import { inicializarModalAtendimento, abrirModalAtendimento } from './modal-atendimento.js';
 import { inicializarRespostas, carregarRespostas } from './respostas.js';
 import { inicializarEmojis } from './emojis.js';
+import {
+  inicializarExtras, cliqueExtras, htmlReacoes, htmlCartaoEspecial, temCartao, marcarAchados, fecharBusca, fixadas, alternarFixada,
+} from './conversa-extras.js';
 import { inicializarCadastros, carregarCadastros, carregarConvites } from './config-cadastros.js';
 import { inicializarRelatorios, mostrarRelatorios } from './relatorios.js';
 import { inicializarContatos, mostrarContatos, abrirFicha } from './contatos.js';
@@ -54,6 +57,8 @@ const estado = {
   detalhesAbertos: window.innerWidth >= 1280,
   realtimeJaConectou: false,
   acaoEmAndamento: false,
+  soNaoLidas: false,
+  mostrarAutores: true,
 };
 
 const TITULO_BASE = `${NOME_PRODUTO} · Atendimentos`;
@@ -297,6 +302,7 @@ function pertenceAba(a, aba) {
 }
 
 function passaFiltros(a) {
+  if (estado.soNaoLidas && !a.nao_lidas) return false;
   if (estado.filtroDepartamento === 'sem' && a.departamento_id) return false;
   if (estado.filtroDepartamento && estado.filtroDepartamento !== 'sem'
       && a.departamento_id !== estado.filtroDepartamento) return false;
@@ -342,7 +348,9 @@ function renderizarLista() {
   const html = GRUPOS
     .filter((g) => !g.soGestor || ehGestor())
     .map((g) => {
-      const itens = filtrados.filter(g.filtro).sort((x, y) => dataOrdem(y) - dataOrdem(x));
+      const fix = fixadas();
+      const itens = filtrados.filter(g.filtro)
+        .sort((x, y) => (fix.includes(y.id) - fix.includes(x.id)) || (dataOrdem(y) - dataOrdem(x)));
       if (!itens.length && (buscando || g.id === 'outros' || g.id === 'encerrados')) return '';
       const recolhido = recolhidos.has(g.id) && !buscando;
       return `
@@ -372,7 +380,7 @@ function htmlItemLista(a, grupo) {
   const selecionado = a.id === estado.selecionadoId;
   const desde = a.status === 'pendente' ? (a.ultima_msg_cliente_em || a.criado_em) : null;
   return `
-    <button type="button" data-id="${a.id}" class="item-atendimento ${selecionado ? 'selecionado' : ''}">
+    <button type="button" data-id="${a.id}" class="item-atendimento ${selecionado ? 'selecionado' : ''} ${a.nao_lidas ? 'nao-lida' : ''}">
       <div class="avatar">${escaparHtml(iniciais(nome))}</div>
       <div class="flex-1 min-w-0">
         <div class="flex items-center justify-between gap-2">
@@ -380,11 +388,14 @@ function htmlItemLista(a, grupo) {
             <span class="icone-whatsapp shrink-0">${icone('whatsapp', 'w-3.5 h-3.5')}</span>
             <span class="item-nome truncate">${escaparHtml(nome)}</span>
           </span>
-          <span class="text-[11px] shrink-0 text-suave">${formatarHoraLista(a.ultima_mensagem_em || a.criado_em)}</span>
+          <span class="item-hora text-[11px] shrink-0">${formatarHoraLista(a.ultima_mensagem_em || a.criado_em)}</span>
         </div>
         <div class="flex items-center justify-between gap-2 mt-0.5">
           <span class="item-previa truncate ${a.nao_lidas ? '' : 'lida'}">${escaparHtml(a.ultima_mensagem ?? 'Sem mensagens')}</span>
-          ${a.nao_lidas ? `<span class="badge-nao-lidas">${a.nao_lidas > 99 ? '99+' : a.nao_lidas}</span>` : ''}
+          <span class="flex items-center gap-1 shrink-0">
+            ${fixadas().includes(a.id) ? `<span class="item-fixada" title="Conversa fixada">${icone('alfinete', 'w-3.5 h-3.5')}</span>` : ''}
+            ${a.nao_lidas ? `<span class="badge-nao-lidas">${a.nao_lidas > 99 ? '99+' : a.nao_lidas}</span>` : ''}
+          </span>
         </div>
         <div class="item-rodape">
           <span class="truncate">${escaparHtml(a.departamento?.nome ?? 'Fila geral')}</span>
@@ -471,6 +482,7 @@ async function selecionarAtendimento(id) {
   renderizarInfoTicket();
 
   if (trocou) {
+    fecharBusca();
     cancelarCitacao();
     limparAnexos();
     renderizarDetalhesContato();
@@ -537,6 +549,7 @@ function renderizarMensagens(forcarRolagem = false) {
   cont.innerHTML = html;
   if (forcarRolagem || pertoDoFim) cont.scrollTop = cont.scrollHeight;
   hidratarMidias(cont);
+  if (!$('busca-chat').classList.contains('hidden')) marcarAchados();
 }
 
 const LIMITE_LER_MAIS = 700;
@@ -565,22 +578,25 @@ function htmlMensagem(m, anterior) {
     </button>` : '';
   // "Ler mais…" em textos longos
   const longo = !textosExpandidos.has(m.id) && (m.conteudo.length > LIMITE_LER_MAIS || m.conteudo.split('\n').length > 14);
-  const visivel = textoVisivel(m);
+  const visivel = temCartao(m) ? '' : textoVisivel(m);
+  const figurinha = m.tipo === 'sticker' && m.midia_caminho;
   const texto = longo ? `${visivel.slice(0, 500).split('\n').slice(0, 10).join('\n')}…` : visivel;
   return `
-    <div class="msg-linha ${saida ? 'saida' : 'entrada'} ${continuacao ? 'continuacao' : ''}" data-msg-id="${m.id}">
+    <div class="msg-linha ${saida ? 'saida' : 'entrada'} ${continuacao ? 'continuacao' : 'primeira'} ${(m.reacao_cliente || m.reacao_equipe) ? 'com-reacao' : ''}" data-msg-id="${m.id}">
       ${saida ? '' : avatar}
-      <div class="bolha ${saida ? 'bolha-saida' : 'bolha-entrada'}">
-        ${continuacao ? '' : `<div class="bolha-autor">${escaparHtml(autor)}</div>`}
+      ${saida && m.wa_message_id ? `<button type="button" class="btn-reagir" data-reagir="${m.id}" title="Reagir">${'☺'}</button>` : ''}
+      <div class="bolha ${saida ? 'bolha-saida' : 'bolha-entrada'} ${figurinha ? 'figurinha' : ''}">
+        <button type="button" class="bolha-menu-btn" data-menu-msg="${m.id}" title="Mais opções" aria-label="Mais opções">⌄</button>
+        ${continuacao || !estado.mostrarAutores ? '' : `<div class="bolha-autor">${escaparHtml(autor)}</div>`}
         ${htmlCitacao}
         ${m.midia_caminho ? htmlMidia(m) : ''}
+        ${htmlCartaoEspecial(m)}
         ${texto ? `<div class="bolha-texto">${escaparHtml(texto)}</div>` : ''}
-        <div class="bolha-acoes">
-          ${longo ? `<button type="button" data-ler-mais="${m.id}">Ler mais…</button>` : ''}
-          <button type="button" data-responder="${m.id}">Responder</button>
-        </div>
+        ${longo ? `<div class="bolha-acoes"><button type="button" data-ler-mais="${m.id}">Ler mais…</button></div>` : ''}
         <div class="bolha-meta">${m.tipo === 'template' ? '<span title="Modelo aprovado">📄</span> ' : ''}${formatarHora(m.enviado_em)}${saida ? htmlStatusEnvio(m) : ''}</div>
+        ${htmlReacoes(m)}
       </div>
+      ${!saida && m.wa_message_id ? `<button type="button" class="btn-reagir" data-reagir="${m.id}" title="Reagir">${'☺'}</button>` : ''}
       ${saida ? avatar : ''}
     </div>`;
 }
@@ -847,6 +863,7 @@ function cancelarCitacao() {
 }
 
 function cliqueNasMensagens(ev) {
+  if (cliqueExtras(ev)) return;
   const responder = ev.target.closest('[data-responder]');
   if (responder) return responderA(responder.dataset.responder);
   const lerMais = ev.target.closest('[data-ler-mais]');
@@ -1094,12 +1111,13 @@ async function abrirConfig(aba = 'respostas') {
   carregarCadastros();
   if (admin) {
     const { data } = await supabase.from('empresas')
-      .select('saudacao_automatica, fila_mensagem, fila_intervalo_min, nps_ativo, nps_pergunta, nps_agradecimento, assinar_mensagens').eq('id', estado.perfil.empresa_id).maybeSingle();
+      .select('saudacao_automatica, fila_mensagem, fila_intervalo_min, nps_ativo, nps_pergunta, nps_agradecimento, assinar_mensagens, confirmar_leitura').eq('id', estado.perfil.empresa_id).maybeSingle();
     $('saudacao-texto').value = data?.saudacao_automatica ?? '';
     $('fila-texto').value = data?.fila_mensagem ?? '';
     $('fila-intervalo').value = data?.fila_intervalo_min ?? 10;
     $('nps-ativo').checked = Boolean(data?.nps_ativo);
     $('assinar-mensagens').checked = Boolean(data?.assinar_mensagens);
+    $('confirmar-leitura').checked = data?.confirmar_leitura !== false;
     $('nps-pergunta').value = data?.nps_pergunta ?? '';
     $('nps-agradecimento').value = data?.nps_agradecimento ?? '';
   }
@@ -1116,6 +1134,7 @@ async function salvarSaudacao() {
       saudacao_automatica: texto || null, fila_mensagem: fila || null, fila_intervalo_min: intervalo,
       nps_ativo: $('nps-ativo').checked,
       assinar_mensagens: $('assinar-mensagens').checked,
+      confirmar_leitura: $('confirmar-leitura').checked,
       ...($('nps-pergunta').value.trim() ? { nps_pergunta: $('nps-pergunta').value.trim() } : {}),
       nps_agradecimento: $('nps-agradecimento').value.trim() || null,
     })
@@ -1356,13 +1375,14 @@ function abrirMenuContexto(gatilho) {
   if (!a) return;
   const meu = a.usuario_id === estado.perfil.id;
   const visivel = {
-    modelo: podeResponder(a), historico: true, editar: true,
+    modelo: podeResponder(a), historico: true, editar: true, fixar: true,
     assumir: a.status === 'pendente',
     transferir: a.status !== 'encerrado',
     encerrar: a.status === 'ativo' && (meu || ehGestor()),
     reabrir: a.status === 'encerrado' && (meu || ehGestor()),
   };
   const menu = $('menu-contexto');
+  menu.querySelector('[data-texto-fixar]').textContent = fixadas().includes(a.id) ? 'Desafixar conversa' : 'Fixar conversa';
   menu.querySelectorAll('[data-acao]').forEach((b) => b.classList.toggle('hidden', !visivel[b.dataset.acao]));
   menu.classList.remove('hidden');
   const r = gatilho.getBoundingClientRect();
@@ -1377,7 +1397,7 @@ async function executarAcaoMenu(ev) {
   $('menu-contexto').classList.add('hidden');
   await selecionarAtendimento(idMenu);
   ({
-    modelo: abrirModalModelo, historico: abrirHistorico, editar: abrirEdicaoContato,
+    modelo: abrirModalModelo, historico: abrirHistorico, editar: abrirEdicaoContato, fixar: () => alternarFixada(idMenu),
     assumir: acaoAssumir, transferir: abrirTransferir, encerrar: acaoEncerrar, reabrir: acaoReabrir,
   })[acao]?.();
 }
@@ -1777,6 +1797,20 @@ function vincularEventos() {
     if (['atendimentos', 'contatos', 'relatorios'].includes(v)) return trocarView(v);
     if (v === 'configuracoes' && ehGestor()) return abrirConfig();
     toast(`O módulo "${b.title}" chega na próxima etapa do projeto.`, 'info');
+  }));
+  inicializarExtras({
+    atual,
+    mensagens: () => estado.mensagens,
+    responderA,
+    podeEnviar: () => podeResponder(atual()) && janelaAberta(atual()),
+    aoAtualizarMensagem: (m) => upsertMensagem(m),
+    iniciarConversa: (preset) => abrirModalAtendimento(preset),
+    aoMudarFixadas: renderizarLista,
+  });
+  document.querySelectorAll('[data-filtro-lista]').forEach((b) => b.addEventListener('click', () => {
+    estado.soNaoLidas = b.dataset.filtroLista === 'nao-lidas';
+    document.querySelectorAll('[data-filtro-lista]').forEach((x) => x.classList.toggle('ativo', x === b));
+    renderizarLista();
   }));
   inicializarCadastros({
     perfil: () => estado.perfil,

@@ -26,7 +26,9 @@ const REGRAS = {
       'application/vnd.openxmlformats-officedocument.presentationml.presentation'],
   },
 };
-const ROTULO = { image: '📷 Imagem', audio: '🎤 Áudio', video: '🎬 Vídeo' };
+const ROTULO = { image: '📷 Imagem', audio: '🎤 Áudio', video: '🎬 Vídeo', sticker: '💟 Figurinha' };
+// Textos automáticos que o backend grava para mídias recebidas (escondidos quando a mídia aparece)
+const ROTULOS_RECEBIDOS = new Set(['📷 Imagem', '🎬 Vídeo', '🎤 Áudio', '🎤 Mensagem de voz', '🎵 Áudio', '💟 Figurinha']);
 
 let ctx = null;
 let pendentes = []; // arquivos na prévia: { arquivo, tipo, url }
@@ -233,7 +235,10 @@ export function htmlMidia(m) {
   if (m.tipo === 'image' || (m.midia_mime || '').startsWith('image/')) {
     return `<a class="midia midia-imagem" data-midia="${c}" target="_blank" rel="noopener"><img alt="Imagem" loading="lazy" /></a>`;
   }
-  if (m.tipo === 'audio') return `<audio class="midia midia-audio" data-midia="${c}" controls preload="none"></audio>`;
+  if (m.tipo === 'audio') {
+    return `<div class="audio-caixa"><audio class="midia midia-audio" data-midia="${c}" controls preload="none"></audio>
+      <button type="button" class="audio-vel" data-vel title="Velocidade">1x</button></div>`;
+  }
   if (m.tipo === 'video') return `<video class="midia midia-video" data-midia="${c}" controls preload="metadata"></video>`;
   const kb = m.midia_tamanho ? ` · ${tamanho(m.midia_tamanho)}` : '';
   return `<a class="midia midia-doc" data-midia="${c}" data-baixar="${nome}" target="_blank" rel="noopener">
@@ -244,7 +249,10 @@ export function htmlMidia(m) {
 export function textoVisivel(m) {
   if (!m.midia_caminho) return m.conteudo;
   const padrao = m.tipo === 'document' ? `📄 ${m.midia_nome ?? 'Documento'}` : ROTULO[m.tipo];
-  return m.conteudo === padrao ? '' : m.conteudo;
+  if (m.conteudo === padrao || ROTULOS_RECEBIDOS.has(m.conteudo)) return '';
+  // Recebidas com legenda chegam como "📷 Imagem: legenda": mostra só a legenda
+  const comLegenda = /^(📷 Imagem|🎬 Vídeo|📄 Documento(: [^:]+)?): ([\s\S]+)$/u.exec(m.conteudo);
+  return comLegenda ? comLegenda[3] : m.conteudo;
 }
 
 /** Busca links temporários (1 h) para as mídias visíveis, em lote. */

@@ -11,9 +11,9 @@
   --cor-borda: 222 226 230;
   --cor-texto: 17 27 33;            /* #111b21 */
   --cor-suave: 102 119 129;         /* #667781 */
-  --cor-destaque: 201 67 75;        /* #c9434b: coral da Liga (texto branco com contraste 4,8:1) */
-  --cor-destaque-forte: 184 58 66;  /* #b83a42: links e textos em destaque */
-  --cor-bolha-saida: 253 230 225;   /* #fde6e1 */
+  --cor-destaque: 0 168 132;        /* #00a884 */
+  --cor-destaque-forte: 0 128 105;  /* #008069 */
+  --cor-bolha-saida: 217 253 211;   /* #d9fdd3 */
   --cor-bolha-entrada: 255 255 255;
   --cor-perigo: 220 38 38;
   --cor-alerta: 234 88 12;          /* laranja do cronômetro */
@@ -32,9 +32,9 @@
   --cor-borda: 42 57 66;
   --cor-texto: 233 237 239;
   --cor-suave: 134 150 160;
-  --cor-destaque: 201 67 75;        /* #c9434b */
-  --cor-destaque-forte: 242 154 134; /* #f29a86: legível sobre o fundo escuro */
-  --cor-bolha-saida: 61 42 44;      /* #3d2a2c */
+  --cor-destaque: 0 168 132;
+  --cor-destaque-forte: 6 207 156;
+  --cor-bolha-saida: 0 92 75;       /* #005c4b */
   --cor-bolha-entrada: 32 44 51;
   --cor-perigo: 239 68 68;
   --cor-alerta: 245 166 35;
@@ -62,7 +62,7 @@ code { font-size: .85em; background: rgb(var(--cor-elevado)); padding: .1rem .3r
 /* ---------------------------------------------------------------- Marca */
 .logo-marca {
   width: 40px; height: 40px; flex-shrink: 0; display: block; object-fit: contain;
-  filter: drop-shadow(0 4px 10px rgb(209 74 81 / .35));
+  filter: drop-shadow(0 3px 8px rgb(0 0 0 / .18));
 }
 
 /* ---------------------------------------------------------------- Botões */
@@ -688,3 +688,87 @@ body.modo-relatorios #painel-lista, body.modo-relatorios #painel-chat, body.modo
 .cad-linha:hover { background: rgb(var(--cor-elevado)); }
 .cad-cartao { border: 1px solid rgb(var(--cor-borda)); border-radius: 10px; padding: .7rem; }
 .cad-cor { width: 36px; height: 32px; border-radius: 6px; border: 1px solid rgb(var(--cor-borda)); padding: 2px; background: transparent; cursor: pointer; flex-shrink: 0; }
+
+/* ==========================================================================
+   Visual estilo WhatsApp Web (organização, balões e cores; sem logos nem o
+   papel de parede do WhatsApp: o padrão do fundo é próprio do LigaZap)
+   ========================================================================== */
+:root { --padrao-chat: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22160%22%20height%3D%22160%22%20viewBox%3D%220%200%20160%20160%22%3E%3Cg%20fill%3D%22none%22%20stroke%3D%22%23000%22%20stroke-opacity%3D%220.035%22%20stroke-width%3D%221.6%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%0A%3Cpath%20d%3D%22M14%2014h26a6%206%200%200%201%206%206v12a6%206%200%200%201-6%206H24l-8%206v-6h-2a6%206%200%200%201-6-6V20a6%206%200%200%201%206-6z%22%2F%3E%0A%3Cpath%20d%3D%22M98%2022c-4-6-14-3-12%205%202%206%2012%2011%2012%2011s10-5%2012-11c2-8-8-11-12-5z%22%2F%3E%0A%3Cpath%20d%3D%22M128%2080h8v-8h8v8h8v8h-8v8h-8v-8h-8z%22%2F%3E%0A%3Cpath%20d%3D%22M60%2092l5%205%2010-10M70%2097l10-10%22%2F%3E%0A%3Ccircle%20cx%3D%2230%22%20cy%3D%22118%22%20r%3D%2211%22%2F%3E%3Cpath%20d%3D%22M25%20121c3%203%207%203%2010%200M26%20114h.01M34%20114h.01%22%2F%3E%0A%3Cpath%20d%3D%22M112%20128l3%207%207%20.6-5.3%204.6%201.6%207-6.3-3.8-6.3%203.8%201.6-7-5.3-4.6%207-.6z%22%2F%3E%0A%3Cpath%20d%3D%22M60%2040h20v14H60zM60%2040l10%208%2010-8%22%2F%3E%0A%3Cpath%20d%3D%22M140%2030a8%208%200%201%201%200%20.1%22%2F%3E%0A%3C%2Fg%3E%3C%2Fsvg%3E"); --cor-tick-lida: 83 189 235; }
+:root[data-tema="escuro"] { --padrao-chat: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22160%22%20height%3D%22160%22%20viewBox%3D%220%200%20160%20160%22%3E%3Cg%20fill%3D%22none%22%20stroke%3D%22%23fff%22%20stroke-opacity%3D%220.025%22%20stroke-width%3D%221.6%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%0A%3Cpath%20d%3D%22M14%2014h26a6%206%200%200%201%206%206v12a6%206%200%200%201-6%206H24l-8%206v-6h-2a6%206%200%200%201-6-6V20a6%206%200%200%201%206-6z%22%2F%3E%0A%3Cpath%20d%3D%22M98%2022c-4-6-14-3-12%205%202%206%2012%2011%2012%2011s10-5%2012-11c2-8-8-11-12-5z%22%2F%3E%0A%3Cpath%20d%3D%22M128%2080h8v-8h8v8h8v8h-8v8h-8v-8h-8z%22%2F%3E%0A%3Cpath%20d%3D%22M60%2092l5%205%2010-10M70%2097l10-10%22%2F%3E%0A%3Ccircle%20cx%3D%2230%22%20cy%3D%22118%22%20r%3D%2211%22%2F%3E%3Cpath%20d%3D%22M25%20121c3%203%207%203%2010%200M26%20114h.01M34%20114h.01%22%2F%3E%0A%3Cpath%20d%3D%22M112%20128l3%207%207%20.6-5.3%204.6%201.6%207-6.3-3.8-6.3%203.8%201.6-7-5.3-4.6%207-.6z%22%2F%3E%0A%3Cpath%20d%3D%22M60%2040h20v14H60zM60%2040l10%208%2010-8%22%2F%3E%0A%3Cpath%20d%3D%22M140%2030a8%208%200%201%201%200%20.1%22%2F%3E%0A%3C%2Fg%3E%3C%2Fsvg%3E"); }
+
+/* Lista de conversas: linhas, não cartões */
+.item-atendimento { border: 0 !important; border-radius: 0 !important; margin: 0 !important; box-shadow: none !important;
+  background: transparent; padding: .72rem .9rem .72rem .75rem; border-bottom: 1px solid rgb(var(--cor-borda) / .55) !important; }
+.item-atendimento:hover { background: rgb(var(--cor-elevado) / .8) !important; }
+.item-atendimento.selecionado { background: rgb(var(--cor-elevado)) !important; box-shadow: none !important; }
+.item-atendimento .avatar { width: 49px; height: 49px; }
+.item-hora { color: rgb(var(--cor-suave)); }
+.item-atendimento.nao-lida .item-hora { color: rgb(var(--cor-destaque)); font-weight: 600; }
+.item-atendimento.nao-lida .item-previa { color: rgb(var(--cor-texto)); font-weight: 600; }
+.item-atendimento.nao-lida .item-nome { font-weight: 700; }
+.badge-nao-lidas { background: rgb(var(--cor-destaque)) !important; color: rgb(var(--texto-no-destaque)) !important;
+  min-width: 20px; height: 20px; border-radius: 999px; font-size: .7rem; font-weight: 700; display: inline-grid; place-items: center; padding: 0 .35rem; }
+.item-fixada { color: rgb(var(--cor-suave)); display: inline-flex; }
+.chip-filtro { font-size: .8rem; padding: .3rem .8rem; border-radius: 999px; background: rgb(var(--cor-elevado)); color: rgb(var(--cor-suave)); font-weight: 500; }
+.chip-filtro:hover { background: rgb(var(--cor-borda)); }
+.chip-filtro.ativo { background: rgb(var(--cor-destaque) / .15); color: rgb(var(--cor-destaque-forte)); }
+
+/* Fundo do chat com padrão discreto */
+.chat-fundo { background-color: rgb(var(--cor-chat)) !important; background-image: var(--padrao-chat) !important; background-size: 200px 200px !important; }
+
+/* Balões */
+.msg-avatar { display: none !important; }
+.msg-linha { gap: .35rem; align-items: center; }
+.msg-linha.primeira { margin-top: 8px; }
+.bolha { position: relative; border-radius: 7.5px !important; padding: .35rem .5rem .4rem .6rem; max-width: min(65%, 560px);
+  box-shadow: 0 1px .5px rgb(11 20 26 / .13); }
+.msg-linha.primeira.saida .bolha { border-top-right-radius: 0 !important; }
+.msg-linha.primeira.entrada .bolha { border-top-left-radius: 0 !important; }
+.msg-linha.primeira .bolha::before { content: ''; position: absolute; top: 0; width: 8px; height: 13px; }
+.msg-linha.primeira.saida .bolha::before { right: -8px; background: rgb(var(--cor-bolha-saida)); clip-path: polygon(0 0, 100% 0, 0 100%); }
+.msg-linha.primeira.entrada .bolha::before { left: -8px; background: rgb(var(--cor-bolha-entrada)); clip-path: polygon(0 0, 100% 0, 100% 100%); }
+.bolha.figurinha { background: transparent !important; box-shadow: none !important; }
+.bolha.figurinha::before { display: none; }
+.bolha.figurinha .midia-imagem img { max-width: 150px; max-height: 150px; min-width: 0; min-height: 0; background: transparent; object-fit: contain; }
+.bolha-meta { font-size: .68rem; color: rgb(var(--cor-suave)); }
+.tick-lida { color: rgb(var(--cor-tick-lida)) !important; }
+.bolha-autor { font-size: .78rem; }
+
+/* Menu da mensagem (⌄) e reagir (☺), aparecem ao passar o mouse */
+.bolha-menu-btn { position: absolute; top: 2px; right: 3px; z-index: 2; width: 22px; height: 20px; border-radius: 6px; font-size: .95rem; line-height: 1;
+  color: rgb(var(--cor-suave)); opacity: 0; transition: opacity .12s; background: inherit; }
+.msg-linha:hover .bolha-menu-btn, .bolha-menu-btn:focus-visible { opacity: 1; }
+.btn-reagir { width: 28px; height: 28px; border-radius: 999px; flex-shrink: 0; font-size: 1rem; color: rgb(var(--cor-suave));
+  background: rgb(var(--cor-painel) / .85); box-shadow: 0 1px 2px rgb(0 0 0 / .15); opacity: 0; transition: opacity .12s; }
+.msg-linha:hover .btn-reagir, .btn-reagir:focus-visible { opacity: 1; }
+@media (hover: none) { .bolha-menu-btn, .btn-reagir { opacity: .7; } }
+.barra-reacoes { position: fixed; z-index: 60; display: flex; gap: .15rem; padding: .3rem .4rem; border-radius: 999px;
+  background: rgb(var(--cor-painel)); box-shadow: 0 6px 24px rgb(0 0 0 / .2); }
+.barra-reacoes button { width: 38px; height: 38px; border-radius: 999px; font-size: 1.35rem; transition: transform .1s; }
+.barra-reacoes button:hover { transform: scale(1.18); background: rgb(var(--cor-elevado)); }
+.barra-reacoes button.ativa { background: rgb(var(--cor-destaque) / .18); }
+.barra-reacoes button.tirar { font-size: .9rem; color: rgb(var(--cor-suave)); }
+.reacoes { position: absolute; bottom: -15px; display: flex; gap: 1px; padding: 1px 5px; border-radius: 12px; font-size: .85rem;
+  background: rgb(var(--cor-painel)); box-shadow: 0 1px 3px rgb(0 0 0 / .18); }
+.msg-linha.entrada .reacoes { left: 8px; }
+.msg-linha.saida .reacoes { right: 8px; }
+.msg-linha.com-reacao { margin-bottom: 16px; }
+
+/* Cartões de localização e contato */
+.cartao-local, .cartao-contato { display: flex; align-items: center; gap: .6rem; padding: .55rem .6rem; margin: .1rem 0 .3rem; border-radius: 6px;
+  background: rgb(0 0 0 / .045); color: inherit; min-width: 230px; }
+:root[data-tema="escuro"] .cartao-local, :root[data-tema="escuro"] .cartao-contato { background: rgb(255 255 255 / .06); }
+.cartao-local small, .cartao-contato small { color: rgb(var(--cor-suave)); font-size: .72rem; }
+.cartao-local-mapa { width: 44px; height: 44px; border-radius: 8px; display: grid; place-items: center; font-size: 1.4rem; flex-shrink: 0;
+  background: rgb(var(--cor-destaque) / .15); }
+.cartao-link { color: rgb(var(--cor-tick-lida)) !important; font-weight: 600; font-size: .74rem; }
+
+/* Áudio com velocidade */
+.audio-caixa { display: flex; align-items: center; gap: .35rem; }
+.audio-vel { font-size: .72rem; font-weight: 700; padding: .15rem .45rem; border-radius: 999px; background: rgb(var(--cor-suave) / .18); color: rgb(var(--cor-texto)); min-width: 38px; }
+
+/* Busca dentro da conversa */
+.busca-chat { display: flex; align-items: center; gap: .4rem; padding: .4rem .9rem; background: rgb(var(--cor-painel)); border-bottom: 1px solid rgb(var(--cor-borda)); }
+.busca-chat input { flex: 1; min-width: 0; background: rgb(var(--cor-elevado)); border-radius: 8px; padding: .4rem .7rem; font-size: .875rem; outline: none; }
+.msg-linha.achada .bolha { box-shadow: 0 0 0 2px rgb(255 210 121 / .7); }
+.msg-linha.achada-atual .bolha { box-shadow: 0 0 0 3px rgb(255 190 60); }

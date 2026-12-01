@@ -92,6 +92,10 @@
         <button id="btn-filtros" class="btn-icone" title="Filtros"><span data-icone="filtro"></span></button>
         <button id="btn-novo-atendimento" class="btn-novo" title="Novo atendimento"><span data-icone="mais" data-icone-classe="w-5 h-5"></span></button>
       </div>
+      <div class="px-3 pb-2 flex gap-1.5" role="tablist" aria-label="Filtro da lista">
+        <button type="button" class="chip-filtro ativo" data-filtro-lista="tudo">Tudo</button>
+        <button type="button" class="chip-filtro" data-filtro-lista="nao-lidas">Não lidas</button>
+      </div>
       <div id="painel-filtros" class="hidden px-3 pb-2 flex gap-2">
         <select id="filtro-departamento" class="campo campo-sm flex-1 min-w-0" aria-label="Filtrar por departamento"></select>
         <select id="filtro-canal" class="campo campo-sm flex-1 min-w-0" aria-label="Filtrar por canal"></select>
@@ -136,6 +140,7 @@
             <button id="btn-assumir" class="btn btn-primario btn-sm hidden" title="Assumir atendimento">
               <span data-icone="assumir" data-icone-classe="w-4 h-4"></span><span class="hidden sm:inline">Assumir</span>
             </button>
+            <button id="btn-buscar-chat" class="btn-icone" title="Pesquisar na conversa"><span data-icone="busca"></span></button>
             <button id="btn-historico" class="btn-icone" title="Histórico de atendimentos do contato"><span data-icone="historico"></span></button>
             <button id="btn-transferir" class="btn-icone hidden" title="Transferir"><span data-icone="transferir"></span></button>
             <button id="btn-reabrir" class="btn-icone hidden" title="Reabrir atendimento"><span data-icone="reabrir"></span></button>
@@ -144,6 +149,14 @@
           </div>
         </header>
 
+        <div id="busca-chat" class="busca-chat hidden" role="search">
+          <span data-icone="busca" data-icone-classe="w-4 h-4 text-suave"></span>
+          <input id="busca-chat-texto" type="search" placeholder="Pesquisar mensagens nesta conversa" autocomplete="off" />
+          <span id="busca-chat-contador" class="text-xs text-suave whitespace-nowrap"></span>
+          <button id="busca-chat-anterior" type="button" class="btn-icone" title="Anterior (Shift+Enter)">▲</button>
+          <button id="busca-chat-proxima" type="button" class="btn-icone" title="Próxima (Enter)">▼</button>
+          <button id="busca-chat-fechar" type="button" class="btn-icone" title="Fechar (Esc)"><span data-icone="fechar" data-icone-classe="w-4 h-4"></span></button>
+        </div>
         <div id="chat-mensagens" class="flex-1 overflow-y-auto px-3 sm:px-6 lg:px-10 py-4 flex flex-col"></div>
 
         <footer class="chat-rodape">
@@ -449,9 +462,18 @@
   <!-- ================= Menu de pausa ================= -->
   <div id="menu-pausa" class="menu-contexto hidden" role="menu"></div>
 
+  <!-- ================= Menu da mensagem e reações ================= -->
+  <div id="menu-mensagem" class="menu-contexto hidden" role="menu">
+    <button type="button" class="menu-item" data-acao-msg="responder">Responder</button>
+    <button type="button" class="menu-item" data-acao-msg="reagir">Reagir</button>
+    <button type="button" class="menu-item" data-acao-msg="copiar">Copiar</button>
+  </div>
+  <div id="barra-reacoes" class="barra-reacoes hidden" role="menu" aria-label="Reações"></div>
+
   <!-- ================= Menu de contexto do cartão ================= -->
   <div id="menu-contexto" class="menu-contexto hidden" role="menu">
     <button type="button" class="menu-item" data-acao="modelo"><span data-icone="modelo" data-icone-classe="w-4 h-4"></span>Enviar modelo de mensagem</button>
+    <button type="button" class="menu-item" data-acao="fixar"><span data-icone="alfinete" data-icone-classe="w-4 h-4"></span><span data-texto-fixar>Fixar conversa</span></button>
     <button type="button" class="menu-item" data-acao="historico"><span data-icone="historico" data-icone-classe="w-4 h-4"></span>Linha do tempo</button>
     <button type="button" class="menu-item" data-acao="editar"><span data-icone="nota" data-icone-classe="w-4 h-4"></span>Editar contato e etiquetas</button>
     <button type="button" class="menu-item" data-acao="assumir"><span data-icone="assumir" data-icone-classe="w-4 h-4"></span>Assumir atendimento</button>
@@ -744,6 +766,10 @@
         <label class="flex items-center gap-2 text-sm font-medium cursor-pointer">
           <input id="assinar-mensagens" type="checkbox" class="w-4 h-4" /> Assinar as mensagens com o codinome do atendente
         </label>
+        <label class="flex items-center gap-2 text-sm font-medium cursor-pointer">
+          <input id="confirmar-leitura" type="checkbox" class="w-4 h-4" /> Mostrar ao cliente a leitura (ticks azuis) e "digitando…"
+        </label>
+        <p class="dica">Como no WhatsApp: ao abrir a conversa, o cliente vê que a mensagem foi lida; enquanto você escreve, vê "digitando…".</p>
         <p class="dica">O cliente recebe <b>*Ana:*</b> na primeira linha (negrito no WhatsApp). Sem codinome, vai o nome. Mensagens automáticas e modelos não são assinados.</p>
         <div class="flex justify-end"><button type="button" id="btn-salvar-saudacao" class="btn btn-primario btn-sm">Salvar mensagens automáticas</button></div>
       </div>
