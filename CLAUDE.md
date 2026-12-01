@@ -343,3 +343,7 @@ select jobname, schedule, active from cron.job;
   `fn_*` no public, políticas com `(select …)`, sem índice duplicado (checado também em produção). Reforços: permissões
   padrão de objetos futuros fechadas no `schema.sql` (`alter default privileges for role postgres … revoke`) e o backend só
   manda o token da Meta para domínios da Meta ao baixar mídia (`urlDaMeta`) e confere o tamanho real (16 MB).
+- ✅ Tela de entrada por empresa (`js/marcas.js`): textos da tela de login por chave (`index.html?empresa=liga`, lembrada no
+  navegador em `ligazap.marca`; sem chave = marca "padrao" neutra). Fica no site, e não no banco, para manter o `anon` sem
+  acesso a nada. Só `textContent`. Convites levam `&empresa=`: o fornecedor escolhe a tela de entrada; o convite da equipe usa a
+  marca de quem gerou. Empresa nova = novo bloco em `MARCAS` (sem dados reais de pacientes; a conversa de exemplo é fictícia).

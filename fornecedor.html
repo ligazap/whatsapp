@@ -65,6 +65,8 @@
                 <div><label class="rotulo" for="forn-licencas">Licenças</label><input id="forn-licencas" type="number" min="1" max="10000" class="campo campo-sm" placeholder="sem limite" /></div>
               </div>
               <p id="forn-valor-novo" class="dica"></p>
+              <div><label class="rotulo" for="forn-marca">Tela de entrada do convite</label><select id="forn-marca" class="campo campo-sm"></select>
+                <p class="dica">Identidade mostrada no login. Marcas novas são cadastradas em <code>js/marcas.js</code>.</p></div>
               <p id="erro-forn" class="erro hidden" role="alert"></p>
               <button class="btn btn-primario btn-sm w-full">Criar empresa e convite</button>
             </form>
@@ -123,6 +125,7 @@
           <label class="rotulo" for="forn-ed-convite">Novo convite de administrador</label>
           <div class="flex gap-2"><input id="forn-ed-convite" type="email" class="campo campo-sm" placeholder="email@cliente.com" />
             <button type="button" id="btn-forn-convidar" class="btn btn-secundario btn-sm whitespace-nowrap">Gerar link</button></div>
+          <select id="forn-ed-marca" class="campo campo-sm mt-2" aria-label="Tela de entrada do convite"></select>
           <p class="dica">Para quando o primeiro convite venceu ou o cliente trocou de responsável.</p>
         </div>
         <p id="erro-forn-editar" class="erro hidden" role="alert"></p>

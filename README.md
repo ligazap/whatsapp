@@ -35,6 +35,7 @@ ligazap/
 │   ├── anotacoes.js         # Anotações do paciente (tipos, fixar, lembrete)
 │   ├── agendamentos.js      # Mensagens agendadas (repetição, ritmo, arquivo, edição)
 │   ├── agendamentos-csv.js  # Importação de contatos por planilha CSV
+│   ├── marcas.js            # Textos da tela de entrada de cada empresa (?empresa=)
 │   ├── demora.js            # Alerta de demora para administradores e supervisores
 │   ├── conversa-extras.js   # Reações, busca, encaminhar, favoritas, dados da mensagem
 │   ├── midias.js            # Fotos, áudios, vídeos, documentos e galeria
@@ -71,6 +72,9 @@ O LigaZap é vendido por **licença**: **não existe auto-cadastro**. Todo acess
   **valor por atendente**. Na empresa, escolha o plano e quantas **licenças** (atendentes) ela contratou; o valor mensal é
   `valor fixo + valor por atendente × licenças`. Cada usuário ativo usa uma licença: sem licença livre, o banco não ativa
   convites, não reativa usuários e o admin do cliente não gera convites novos. Em branco = sem limite (cobra pelos usuários ativos).
+- **Tela de entrada de cada empresa:** os textos do login ficam em `js/marcas.js` (um bloco por empresa). O endereço
+  `https://ligazap.github.io/whatsapp/?empresa=liga` mostra a identidade da Liga e o navegador lembra a escolha; sem
+  `?empresa=`, aparece a tela neutra do LigaZap. Os convites gerados já incluem a marca.
 - **Quem é fornecedor:** uma lista fora da API, que só o dono do banco altera (SQL Editor do Supabase):
   `insert into privado.fornecedores (auth_user_id) select id from auth.users where email = 'voce@exemplo.com';`
   Sem o painel, o mesmo passo de criar empresa é `select privado.fn_criar_empresa_cliente('Nome', 'admin@cliente.com');`.

@@ -8,6 +8,7 @@
  */
 import { supabase } from './supabase-client.js';
 import { exigirSessao, urlBase } from './auth.js';
+import { listaMarcas } from './marcas.js';
 import { escaparHtml, toast, abrirModal, fecharModal, registrarModaisGlobais, hidratarIcones, formatarDataHora } from './utils.js';
 
 const $ = (id) => document.getElementById(id);
@@ -18,7 +19,9 @@ let editando = null;
 const reais = (v) => (v == null ? '—' : Number(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }));
 const valorDe = (plano, licencas, uso = 0) => (plano ? Number(plano.valor_base) + Number(plano.valor_atendente) * (licencas || uso) : null);
 
-const linkConvite = (token, email) => `${urlBase()}index.html?convite=${encodeURIComponent(token)}&email=${encodeURIComponent(email)}`;
+const linkConvite = (token, email, marca = '') => `${urlBase()}index.html?${new URLSearchParams({ convite: token, email, ...(marca ? { empresa: marca } : {}) })}`;
+const opcoesMarcas = () => `<option value="">Padrão (LigaZap)</option>${listaMarcas()
+  .map((m) => `<option value="${escaparHtml(m.chave)}">${escaparHtml(m.nome)} (?empresa=${escaparHtml(m.chave)})</option>`).join('')}`;
 const ACOES = {
   criou_empresa: 'Criou a empresa', alterou_empresa: 'Alterou a empresa', suspendeu_empresa: 'Suspendeu o acesso',
   reativou_empresa: 'Reativou o acesso', convidou_admin: 'Gerou convite de administrador',
@@ -158,7 +161,7 @@ async function criarEmpresa(ev) {
     p_licencas: $('forn-licencas').value ? Number($('forn-licencas').value) : null,
   });
   if (error) { erro.textContent = error.message; erro.classList.remove('hidden'); return; }
-  $('forn-link').value = linkConvite(data.token, email);
+  $('forn-link').value = linkConvite(data.token, email, $('forn-marca').value);
   $('forn-convite').classList.remove('hidden');
   $('form-forn-empresa').reset();
   atualizarValorNovo();
@@ -203,7 +206,7 @@ async function convidar() {
   const { data, error } = await supabase.rpc('fornecedor_convite_admin', { p_empresa_id: editando.id, p_email: email });
   if (error) { $('erro-forn-editar').textContent = error.message; $('erro-forn-editar').classList.remove('hidden'); return; }
   fecharModal($('modal-forn-editar'));
-  $('forn-link').value = linkConvite(data, email);
+  $('forn-link').value = linkConvite(data, email, $('forn-ed-marca').value);
   $('forn-convite').classList.remove('hidden');
   $('forn-convite').scrollIntoView({ block: 'center', behavior: 'smooth' });
   toast('Convite gerado. Copie o link ao lado.', 'sucesso', 4000);
@@ -220,6 +223,8 @@ async function iniciar() {
   $('forn-carregando').classList.add('hidden');
   if (error || !eu) { $('forn-restrito').classList.remove('hidden'); return; }
   $('forn-conteudo').classList.remove('hidden');
+  $('forn-marca').innerHTML = opcoesMarcas();
+  $('forn-ed-marca').innerHTML = opcoesMarcas();
   $('form-forn-empresa').addEventListener('submit', criarEmpresa);
   $('forn-busca').addEventListener('input', renderizarLista);
   $('forn-lista').addEventListener('click', (ev) => { const b = ev.target.closest('[data-editar]'); if (b) abrirEditar(b.dataset.editar); });

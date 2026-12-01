@@ -27,6 +27,7 @@ import { inicializarContatos, mostrarContatos, abrirFicha } from './contatos.js'
 import { inicializarMidias, htmlMidia, textoVisivel, hidratarMidias, abrirGaleria, limpar as limparAnexos } from './midias.js';
 import { alternarTema } from './tema.js';
 import { iniciarAlertaDemora } from './demora.js';
+import { chaveMarca } from './marcas.js';
 import { janelaAberta, carregarModelos, preencherSeletor, montarCampos, lerParametros, validarParametros } from './modelos.js';
 import {
   escaparHtml, iniciais, corAvatar, formatarTelefone, formatarHora, formatarHoraLista,
@@ -1724,6 +1725,8 @@ async function enviarConvite(ev) {
     return;
   }
   const params = new URLSearchParams({ convite: token, email });
+  const marca = chaveMarca(''); // a tela de entrada da empresa, se esta pessoa entrou por ela
+  if (marca) params.set('empresa', marca);
   $('convite-link').value = `${urlBase()}index.html?${params}`;
   $('convite-resultado').classList.remove('hidden');
   $('convite-link').select();

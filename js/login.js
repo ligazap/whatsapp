@@ -6,10 +6,22 @@
 import { login, cadastrar, recuperarSenha, atualizarSenha, redirecionarSeLogado, aoMudarAutenticacao } from './auth.js';
 import { estaConfigurado, NOME_PRODUTO } from './supabase-client.js';
 import { toast } from './utils.js';
+import { MARCAS, chaveMarca } from './marcas.js';
 
 document.getElementById('ano').textContent = new Date().getFullYear();
 document.querySelectorAll('[data-nome-produto]').forEach((el) => { el.textContent = NOME_PRODUTO; });
-document.title = `Entrar · ${NOME_PRODUTO} · Liga Contra o Câncer`;
+
+// Identidade da empresa (?empresa=liga). Só textContent: nada vira HTML.
+const chave = chaveMarca();
+const marca = MARCAS[chave ?? 'padrao'];
+const ler = (caminho) => caminho.split('.').reduce((o, k) => o?.[k], marca);
+document.querySelectorAll('[data-marca]').forEach((el) => {
+  const v = el.dataset.marca === 'rodape' ? (chave ? `${marca.organizacao} · ` : '') : ler(el.dataset.marca);
+  el.textContent = v ?? '';
+});
+document.querySelectorAll('[data-marca-placeholder]').forEach((el) => { el.placeholder = ler(el.dataset.marcaPlaceholder) ?? el.placeholder; });
+document.querySelector('[data-marca-rotulo]')?.setAttribute('aria-label', `${marca.selo} · ${marca.organizacao}`);
+document.title = `Entrar · ${NOME_PRODUTO}${chave ? ` · ${marca.organizacao}` : ''}`;
 
 const telas = document.querySelectorAll('[data-tela]');
 function irPara(nome) {
@@ -60,7 +72,7 @@ if (convite) {
   const emailConvite = parametros.get('email');
   if (emailConvite) document.getElementById('cad-email').value = emailConvite;
   // Tira o token da barra de endereço (histórico, prints, compartilhamento de tela)
-  history.replaceState(null, '', location.pathname);
+  history.replaceState(null, '', location.pathname + (chave ? `?empresa=${chave}` : ''));
 }
 
 aoEnviar(document.getElementById('form-cadastro'), async () => {
