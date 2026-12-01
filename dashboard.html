@@ -238,6 +238,41 @@
       </div>
     </aside>
 
+    <!-- ================= Módulo Relatórios ================= -->
+    <section id="view-relatorios" class="hidden flex-1 min-w-0 flex flex-col min-h-0 bg-app">
+      <header class="flex flex-wrap items-center gap-2 px-5 py-3 border-b border-borda bg-painel">
+        <h2 class="text-lg font-semibold mr-auto">Relatórios</h2>
+        <select id="rel-periodo" class="campo campo-sm w-auto" aria-label="Período">
+          <option value="hoje">Hoje</option><option value="ontem">Ontem</option>
+          <option value="7" selected>Últimos 7 dias</option><option value="30">Últimos 30 dias</option>
+          <option value="mes">Este mês</option><option value="personalizado">Personalizado…</option>
+        </select>
+        <span id="rel-datas" class="hidden flex items-center gap-1">
+          <input id="rel-inicio" type="date" class="campo campo-sm w-auto" aria-label="Início" />
+          <span class="text-suave text-sm">a</span>
+          <input id="rel-fim" type="date" class="campo campo-sm w-auto" aria-label="Fim" />
+        </span>
+        <select id="rel-equipe" class="campo campo-sm w-auto" aria-label="Equipe"></select>
+        <select id="rel-atendente" class="campo campo-sm w-auto" aria-label="Atendente"></select>
+        <button id="btn-rel-csv" type="button" class="btn btn-secundario btn-sm">Exportar CSV</button>
+      </header>
+      <div id="rel-conteudo" class="flex-1 overflow-y-auto p-5 space-y-4">
+        <p id="rel-aviso-atendente" class="hidden text-xs text-suave">Você vê os números dos atendimentos em que é o responsável.</p>
+        <div id="rel-tiles" class="rel-tiles"></div>
+        <div class="rel-grade">
+          <section class="rel-cartao rel-largo"><h3>Atendimentos por dia</h3><div id="rel-dias"></div></section>
+          <section class="rel-cartao"><h3>Por hora do dia</h3><div id="rel-horas"></div></section>
+          <section class="rel-cartao"><h3>Motivos de encerramento</h3><div id="rel-motivos" class="space-y-1.5"></div></section>
+          <section class="rel-cartao"><h3>Satisfação (NPS)</h3><div id="rel-nps" class="space-y-1.5"></div></section>
+          <section class="rel-cartao"><h3>Por equipe</h3><div id="rel-equipes" class="overflow-x-auto"></div></section>
+          <section class="rel-cartao rel-largo"><h3>Por atendente</h3><div id="rel-atendentes" class="overflow-x-auto"></div></section>
+        </div>
+        <p class="text-[11px] text-suave">TME: tempo médio de espera, da abertura até o primeiro atendimento. TMA: tempo médio de atendimento, do primeiro atendimento ao encerramento.
+          NPS: % de promotores (notas 9–10) menos % de detratores (0–6). Os períodos seguem o fuso da empresa.</p>
+      </div>
+      <div id="rel-dica" class="rel-dica hidden" role="tooltip"></div>
+    </section>
+
     <!-- ================= Módulo Contatos ================= -->
     <section id="view-contatos" class="hidden flex-1 min-w-0 flex min-h-0">
       <aside class="w-56 shrink-0 bg-lista border-r border-borda flex flex-col min-h-0 py-3 gap-0.5">

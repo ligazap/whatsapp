@@ -1394,6 +1394,96 @@ returns timestamptz language sql stable security definer set search_path = '' as
     and a.canal_id = p_canal_id
 $$;
 
+-- 5.12 Relatórios (TMA, TME, volume, motivos, NPS) de um período, no fuso da empresa.
+--      Admin e supervisor veem a empresa toda (com filtros por equipe e atendente);
+--      o atendente vê só os atendimentos em que ele é ou foi o responsável.
+--      TME = criação → primeiro atendimento; TMA = primeiro atendimento → encerramento.
+create or replace function public.relatorio_atendimentos(
+  p_inicio date, p_fim date, p_departamento_id uuid default null, p_usuario_id uuid default null)
+returns jsonb language plpgsql stable security definer set search_path = '' as $$
+declare
+  v_eu   public.usuarios := public.fn_exigir_usuario();
+  v_fuso text;
+  v_de   timestamptz;
+  v_ate  timestamptz;
+  v_res  jsonb;
+begin
+  if p_inicio is null or p_fim is null or p_fim < p_inicio then
+    raise exception 'Período inválido.' using errcode = '22023';
+  end if;
+  if p_fim - p_inicio > 366 then
+    raise exception 'Escolha um período de até 1 ano.' using errcode = '22023';
+  end if;
+  if not public.fn_is_gestor() then
+    p_usuario_id := v_eu.id; -- atendente: só os próprios números
+  end if;
+  select fuso into v_fuso from public.empresas where id = v_eu.empresa_id;
+  v_de  := (p_inicio::timestamp) at time zone v_fuso;
+  v_ate := ((p_fim + 1)::timestamp) at time zone v_fuso;
+
+  with base as (
+    select a.*,
+           extract(epoch from (a.primeiro_atendimento_em - a.criado_em)) as tme_s,
+           case when a.status = 'encerrado' and a.primeiro_atendimento_em is not null
+                then extract(epoch from (a.encerrado_em - a.primeiro_atendimento_em)) end as tma_s,
+           (a.criado_em at time zone v_fuso) as local_em
+    from public.atendimentos a
+    where a.empresa_id = v_eu.empresa_id
+      and a.criado_em >= v_de and a.criado_em < v_ate
+      and (p_departamento_id is null or a.departamento_id = p_departamento_id)
+      and (p_usuario_id is null or a.usuario_id = p_usuario_id)
+  ),
+  msgs as (
+    select m.remetente_tipo, count(*) as n
+    from public.mensagens m join base b on b.id = m.atendimento_id
+    where m.remetente_tipo in ('cliente', 'atendente')
+    group by m.remetente_tipo
+  )
+  select jsonb_build_object(
+    'resumo', (select jsonb_build_object(
+        'total', count(*),
+        'encerrados', count(*) filter (where status = 'encerrado'),
+        'em_atendimento', count(*) filter (where status = 'ativo'),
+        'em_espera', count(*) filter (where status = 'pendente'),
+        'sem_atendimento', count(*) filter (where status = 'encerrado' and primeiro_atendimento_em is null),
+        'tme_s', round(avg(tme_s)), 'tma_s', round(avg(tma_s)),
+        'nps_respostas', count(nps_nota),
+        'nps_media', round(avg(nps_nota)::numeric, 1),
+        'nps_promotores', count(*) filter (where nps_nota >= 9),
+        'nps_neutros', count(*) filter (where nps_nota between 7 and 8),
+        'nps_detratores', count(*) filter (where nps_nota <= 6),
+        'msgs_recebidas', coalesce((select n from msgs where remetente_tipo = 'cliente'), 0),
+        'msgs_enviadas', coalesce((select n from msgs where remetente_tipo = 'atendente'), 0))
+      from base),
+    'por_dia', (select coalesce(jsonb_agg(jsonb_build_object('dia', d::date, 'total', coalesce(x.total, 0),
+                    'encerrados', coalesce(x.encerrados, 0)) order by d), '[]')
+      from generate_series(p_inicio, p_fim, interval '1 day') d
+      left join (select local_em::date as dia, count(*) as total, count(*) filter (where status = 'encerrado') as encerrados
+                 from base group by 1) x on x.dia = d::date),
+    'por_hora', (select coalesce(jsonb_agg(jsonb_build_object('hora', h, 'total', coalesce(x.total, 0)) order by h), '[]')
+      from generate_series(0, 23) h
+      left join (select extract(hour from local_em)::int as hora, count(*) as total from base group by 1) x on x.hora = h),
+    'por_motivo', (select coalesce(jsonb_agg(jsonb_build_object('motivo', coalesce(mo.nome, 'Sem tabulação'), 'total', x.total)
+                    order by x.total desc), '[]')
+      from (select motivo_encerramento_id, count(*) as total from base where status = 'encerrado' group by 1) x
+      left join public.motivos mo on mo.id = x.motivo_encerramento_id),
+    'por_atendente', (select coalesce(jsonb_agg(jsonb_build_object('id', u.id, 'nome', coalesce(u.nome, 'Sem responsável'),
+                    'total', x.total, 'encerrados', x.encerrados, 'tme_s', x.tme_s, 'tma_s', x.tma_s,
+                    'nps_media', x.nps_media, 'nps_respostas', x.nps_respostas) order by x.total desc), '[]')
+      from (select usuario_id, count(*) as total, count(*) filter (where status = 'encerrado') as encerrados,
+                   round(avg(tme_s)) as tme_s, round(avg(tma_s)) as tma_s,
+                   round(avg(nps_nota)::numeric, 1) as nps_media, count(nps_nota) as nps_respostas
+            from base group by 1) x
+      left join public.usuarios u on u.id = x.usuario_id),
+    'por_equipe', (select coalesce(jsonb_agg(jsonb_build_object('nome', coalesce(d.nome, 'Fila geral'),
+                    'total', x.total, 'tme_s', x.tme_s, 'tma_s', x.tma_s) order by x.total desc), '[]')
+      from (select departamento_id, count(*) as total, round(avg(tme_s)) as tme_s, round(avg(tma_s)) as tma_s
+            from base group by 1) x
+      left join public.departamentos d on d.id = x.departamento_id)
+  ) into v_res;
+  return v_res;
+end $$;
+
 -- -----------------------------------------------------------------------------
 -- 6. PRIVILÉGIOS (camada extra além da RLS)
 --    Começa do zero e libera só o necessário, coluna a coluna.
@@ -1486,7 +1576,8 @@ grant execute on function
   public.definir_token_canal(uuid, text),
   public.registrar_presenca(),
   public.definir_recebimento_equipe(uuid, boolean),
-  public.janela_contato(text, text, uuid)
+  public.janela_contato(text, text, uuid),
+  public.relatorio_atendimentos(date, date, uuid, uuid)
 to authenticated;
 
 -- O backend (service_role) precisa de acesso total às tabelas

@@ -101,7 +101,7 @@ avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy co
 
 ### Testes (rode antes de todo commit que mexa no código)
 ```bash
-tests/sql/run.sh                 # banco: 157 de segurança + 24 de integração (Postgres local do hook)
+tests/sql/run.sh                 # banco: 164 de segurança + 24 de integração (Postgres local do hook)
 cd backend && npm test           # webhook: 39 testes, com Supabase falso e Meta simulada
 ```
 O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem.
@@ -223,9 +223,12 @@ select jobname, schedule, active from cron.job;
   `empresas.assinar_mensagens` (aba Automáticas, padrão desligado): o backend põe "*Codinome:*" na primeira
   linha dos textos e legendas enviados (não assina automáticas nem modelos). Respostas rápidas em grupos
   (`respostas_rapidas.grupo`), agrupadas no painel, nas Configurações e com o grupo nas sugestões do "/".
+- ✅ Etapa D, parte 14: Relatórios (ícone de gráfico, `js/relatorios.js`) pela RPC `relatorio_atendimentos(início,
+  fim, equipe, atendente)` (`SECURITY DEFINER`, fuso da empresa, até 1 ano; atendente só vê os próprios
+  atendimentos). Indicadores (volume, encerrados, TME, TMA, NPS, mensagens), gráficos por dia, por hora,
+  motivos e NPS, tabelas por atendente e equipe, exportação CSV (";" e BOM para o Excel).
 - **Roteiro (mapeado a partir da estrutura do IZ.chat, ordem de prioridade):**
   9. Mídias: falta encaminhar mensagem/mídia para outro atendimento.
-  12. Relatórios (TMA, TME, volume, motivos de encerramento, NPS); acabamento comercial.
   13. Acabamento técnico: Configurações completas (canais, departamentos, equipe), mover funções
       `fn_*` para um schema privado (aviso do advisor), índices nas FKs compostas, build do Tailwind
       (sair do CDN), planos e cobrança, LGPD.

@@ -669,6 +669,43 @@ select teste.ok('motivo sem pesquisa (ex.: Atendimento Expirado) não envia NPS'
 delete from public.motivos where empresa_id = :'emp_a';
 update public.empresas set nps_ativo = false where id = :'emp_a';
 
+-- Relatórios (RPC relatorio_atendimentos)
+select (now() at time zone 'America/Fortaleza')::date as hoje \gset
+select count(*) as total_a from public.atendimentos where empresa_id = :'emp_a'
+  and (criado_em at time zone 'America/Fortaleza')::date between :'hoje'::date - 1 and :'hoje'::date + 1 \gset
+select id as uid_ana from public.usuarios where email = 'ana@loja-a.com' \gset
+select funcao as funcao_sergio1, id as uid_sergio from public.usuarios where email = 'sergio@loja-a.com' \gset
+select count(*) as total_sergio from public.atendimentos where usuario_id = :'uid_sergio'
+  and (criado_em at time zone 'America/Fortaleza')::date between :'hoje'::date - 1 and :'hoje'::date + 1 \gset
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select public.relatorio_atendimentos(:'hoje'::date - 1, :'hoje'::date + 1) as rel_ana \gset
+select teste.ok('gestor vê o volume da empresa toda no relatório', (:'rel_ana'::jsonb -> 'resumo' ->> 'total')::int = :total_a,
+  :'rel_ana'::jsonb ->> 'resumo');
+select teste.ok('relatório traz dia, hora, motivos, atendentes e equipes',
+  jsonb_array_length(:'rel_ana'::jsonb -> 'por_dia') = 3 and jsonb_array_length(:'rel_ana'::jsonb -> 'por_hora') = 24
+  and jsonb_typeof(:'rel_ana'::jsonb -> 'por_motivo') = 'array' and jsonb_array_length(:'rel_ana'::jsonb -> 'por_atendente') >= 1);
+select teste.falha('período invertido é recusado', format($$select public.relatorio_atendimentos(%L::date, %L::date - 3)$$, :'hoje', :'hoje'), 'inválido');
+select teste.falha('período acima de 1 ano é recusado', format($$select public.relatorio_atendimentos(%L::date - 400, %L::date)$$, :'hoje', :'hoje'), '1 ano');
+reset role;
+update public.usuarios set funcao = 'atendente' where email = 'sergio@loja-a.com';
+select set_config('request.jwt.claim.sub', teste.uid('sergio@loja-a.com'), false);
+set role authenticated;
+select teste.ok('atendente vê só os próprios atendimentos, mesmo pedindo os de outra pessoa',
+  (public.relatorio_atendimentos(:'hoje'::date - 1, :'hoje'::date + 1, null, :'uid_ana') -> 'resumo' ->> 'total')::int = :total_sergio);
+reset role;
+update public.usuarios set funcao = :'funcao_sergio1' where email = 'sergio@loja-a.com';
+select set_config('request.jwt.claim.sub', teste.uid('bruno@loja-b.com'), false);
+set role authenticated;
+select teste.ok('outra empresa não enxerga os números de A',
+  (public.relatorio_atendimentos(:'hoje'::date - 1, :'hoje'::date + 1) -> 'resumo' ->> 'total')::int
+  = (select count(*) from public.atendimentos)); -- só o que Bruno já pode ver da própria empresa
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+set role authenticated;
+select teste.falha('sem login não há relatório', format($$select public.relatorio_atendimentos(%L::date, %L::date)$$, :'hoje', :'hoje'), '');
+reset role;
+
 -- -----------------------------------------------------------------------------
 -- Relatório
 -- -----------------------------------------------------------------------------

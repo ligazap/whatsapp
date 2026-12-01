@@ -10,6 +10,7 @@ import { iniciarRealtime } from './realtime.js';
 import { inicializarModalAtendimento, abrirModalAtendimento } from './modal-atendimento.js';
 import { inicializarRespostas, carregarRespostas } from './respostas.js';
 import { inicializarEmojis } from './emojis.js';
+import { inicializarRelatorios, mostrarRelatorios } from './relatorios.js';
 import { inicializarContatos, mostrarContatos, abrirFicha } from './contatos.js';
 import { inicializarMidias, htmlMidia, textoVisivel, hidratarMidias, abrirGaleria, limpar as limparAnexos } from './midias.js';
 import { alternarTema } from './tema.js';
@@ -1389,10 +1390,13 @@ function fecharMenus() {
 // ---------------------------------------------------------------------------
 /** Alterna entre os módulos Atendimentos e Contatos. */
 function trocarView(v) {
-  document.body.classList.toggle('modo-contatos', v === 'contatos');
-  $('view-contatos').classList.toggle('hidden', v !== 'contatos');
+  for (const modulo of ['contatos', 'relatorios']) {
+    document.body.classList.toggle(`modo-${modulo}`, v === modulo);
+    $(`view-${modulo}`).classList.toggle('hidden', v !== modulo);
+  }
   document.querySelectorAll('.rail-btn[data-view]').forEach((b) => b.classList.toggle('ativo', b.dataset.view === v));
   if (v === 'contatos') mostrarContatos();
+  if (v === 'relatorios') mostrarRelatorios();
 }
 
 function abrirEdicaoContato() {
@@ -1767,10 +1771,15 @@ function vincularEventos() {
 
   document.querySelectorAll('.rail-btn[data-view]').forEach((b) => b.addEventListener('click', () => {
     const v = b.dataset.view;
-    if (v === 'atendimentos' || v === 'contatos') return trocarView(v);
+    if (['atendimentos', 'contatos', 'relatorios'].includes(v)) return trocarView(v);
     if (v === 'configuracoes' && ehGestor()) return abrirConfig();
     toast(`O módulo "${b.title}" chega na próxima etapa do projeto.`, 'info');
   }));
+  inicializarRelatorios({
+    ehGestor,
+    departamentos: () => estado.departamentos,
+    usuarios: () => estado.usuarios.filter((u) => u.ativo !== false),
+  });
   inicializarContatos({
     ehGestor,
     etiquetas: () => estado.etiquetas,
