@@ -11,9 +11,9 @@
   --cor-borda: 222 226 230;
   --cor-texto: 17 27 33;            /* #111b21 */
   --cor-suave: 102 119 129;         /* #667781 */
-  --cor-destaque: 0 168 132;        /* #00a884 */
-  --cor-destaque-forte: 0 128 105;  /* #008069 */
-  --cor-bolha-saida: 217 253 211;   /* #d9fdd3 */
+  --cor-destaque: 201 67 75;        /* #c9434b: coral da Liga (texto branco com contraste 4,8:1) */
+  --cor-destaque-forte: 184 58 66;  /* #b83a42: links e textos em destaque */
+  --cor-bolha-saida: 253 230 225;   /* #fde6e1 */
   --cor-bolha-entrada: 255 255 255;
   --cor-perigo: 220 38 38;
   --cor-alerta: 234 88 12;          /* laranja do cronômetro */
@@ -32,9 +32,9 @@
   --cor-borda: 42 57 66;
   --cor-texto: 233 237 239;
   --cor-suave: 134 150 160;
-  --cor-destaque: 0 168 132;
-  --cor-destaque-forte: 6 207 156;
-  --cor-bolha-saida: 0 92 75;
+  --cor-destaque: 201 67 75;        /* #c9434b */
+  --cor-destaque-forte: 242 154 134; /* #f29a86: legível sobre o fundo escuro */
+  --cor-bolha-saida: 61 42 44;      /* #3d2a2c */
   --cor-bolha-entrada: 32 44 51;
   --cor-perigo: 239 68 68;
   --cor-alerta: 245 166 35;
