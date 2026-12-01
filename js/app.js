@@ -22,6 +22,7 @@ import { inicializarAnotacoes, carregarAnotacoes } from './anotacoes.js';
 import { inicializarAgendamentos, abrirAgendar, abrirAgendadas } from './agendamentos.js';
 import { inicializarCadastros, carregarCadastros, carregarConvites } from './config-cadastros.js';
 import { inicializarAlteracoes, inicializarBusca, podeSair, limpar as limparAlteracoes } from './config/alteracoes.js';
+import { inicializarTextos, atualizarTextos } from './config/textos.js';
 import { inicializarRelatorios, mostrarRelatorios } from './relatorios.js';
 import { inicializarContatos, mostrarContatos, abrirFicha } from './contatos.js';
 import { inicializarMidias, htmlMidia, textoVisivel, hidratarMidias, abrirGaleria, limpar as limparAnexos } from './midias.js';
@@ -49,6 +50,8 @@ const CAMPOS_ATENDIMENTO = `
 
 const estado = {
   perfil: null,
+  permissoes: new Set(),
+  minhasEquipes: new Set(), // equipes de que a pessoa é membro (respostas rápidas por equipe)
   atendimentos: new Map(),
   mensagens: [],
   departamentos: [],
@@ -74,6 +77,8 @@ const estado = {
 const TITULO_BASE = `${NOME_PRODUTO} · Atendimentos`;
 const $ = (id) => document.getElementById(id);
 const ehGestor = () => ['admin', 'supervisor'].includes(estado.perfil?.funcao);
+/** Permissão do perfil de acesso (gestores têm todas). O banco confere de novo em cada ação. */
+const pode = (permissao) => ehGestor() || estado.permissoes.has(permissao);
 const atual = () => estado.atendimentos.get(estado.selecionadoId);
 const mostrar = (id, visivel) => $(id)?.classList.toggle('hidden', !visivel);
 const ROTULO_FUNCAO = { admin: 'Administrador', supervisor: 'Supervisor', atendente: 'Atendente' };
@@ -103,6 +108,15 @@ async function iniciar() {
   }
 
   renderizarPerfil();
+
+  try {
+    const [perm, equipes] = await Promise.all([
+      supabase.rpc('minhas_permissoes'),
+      supabase.from('usuario_departamentos').select('departamento_id').eq('usuario_id', estado.perfil.id),
+    ]);
+    estado.permissoes = new Set(perm.data ?? []);
+    estado.minhasEquipes = new Set((equipes.data ?? []).map((e) => e.departamento_id));
+  } catch { /* sem permissões extras */ }
 
   try {
     await Promise.all([carregarDepartamentos(), carregarCanais(), carregarUsuarios(), atualizarModelos(), carregarCampos()]);
@@ -139,7 +153,8 @@ async function iniciar() {
   definirStatusOnline(true).then(() => atualizarStatusUI(true)).catch(() => {});
   iniciarPresenca();
   // Só quem está na lista privada de fornecedores vê o atalho (o banco confere de novo em cada ação)
-  $('opcao-supervisao')?.classList.toggle('hidden', !ehGestor());
+  $('opcao-supervisao')?.classList.toggle('hidden', !pode('painel_supervisao'));
+  document.querySelector('.rail-btn[data-view="configuracoes"]')?.classList.toggle('hidden', !ehGestor() && !pode('gerenciar_respostas'));
   supabase.rpc('fornecedor_eu').then(({ data }) => $('opcao-fornecedor')?.classList.toggle('hidden', data !== true));
   iniciarAlertaDemora({
     limiteMin: () => estado.perfil.empresa?.alerta_espera_min ?? null,
@@ -150,7 +165,11 @@ async function iniciar() {
   inicializarRespostas({
     obterNomes: () => ({ cliente: atual()?.contato?.nome ?? '', atendente: estado.perfil.codinome || estado.perfil.nome }),
     inserirNoCampo,
-    podeGerenciar: ehGestor,
+    podeGerenciar: () => pode('gerenciar_respostas'),
+    departamentos: () => estado.departamentos,
+    empresaId: () => estado.perfil.empresa_id,
+    minhasEquipes: () => (ehGestor() ? null : estado.minhasEquipes),
+    enviarAnexo: enviarAnexoResposta,
   });
   carregarRespostas();
   setInterval(atualizarCronometro, 1000);
@@ -1151,6 +1170,13 @@ const ctxConfig = {
   perfil: () => estado.perfil,
   aoMudarEmpresa: (dados) => { if (estado.perfil.empresa) Object.assign(estado.perfil.empresa, dados); renderizarPerfil(); },
   departamentos: () => estado.departamentos,
+  canais: () => estado.canais,
+  irPara: (secao) => trocarAbaConfig(secao),
+  aoMudar: async () => {
+    await Promise.all([carregarDepartamentos(), carregarCanais(), carregarMotivos(), carregarCampos(), carregarRespostas()]);
+    secoesCarregadas.clear(); // as outras seções relêem ao abrir
+    secoesCarregadas.add('primeiros');
+  },
 };
 const CARREGAR_CONFIG = {
   respostas: () => carregarRespostas(),
@@ -1165,6 +1191,8 @@ const CARREGAR_CONFIG = {
   horarios: () => carregarHorariosConfig(),
   saudacao: () => carregarSaudacaoConfig(),
   automacoes: () => import('./config/automacoes.js').then((m) => m.carregar(ctxConfig)),
+  primeiros: () => import('./config/primeiros-passos.js').then((m) => m.carregar(ctxConfig)),
+  modelos: () => import('./config/modelos.js').then((m) => m.carregar(ctxConfig)),
   empresa: () => import('./config/empresa.js').then((m) => m.carregar(ctxConfig)),
   feriados: () => import('./config/feriados.js').then((m) => m.carregar(ctxConfig)),
   historico: () => import('./config/historico.js').then((m) => m.carregar(ctxConfig)),
@@ -1175,6 +1203,7 @@ async function carregarSecaoConfig(aba) {
   secoesCarregadas.add(aba);
   try {
     await CARREGAR_CONFIG[aba]?.();
+    atualizarTextos();     // prévias "como o paciente recebe"
     limparAlteracoes(aba); // valores recém-carregados não contam como alteração
   } catch (e) {
     secoesCarregadas.delete(aba);
@@ -1198,6 +1227,11 @@ let limparBuscaConfig = () => {};
 async function abrirConfig(aba) {
   const admin = estado.perfil.funcao === 'admin';
   document.querySelectorAll('[data-so-admin]').forEach((b) => b.classList.toggle('hidden', !admin));
+  // Atendente com "gerenciar respostas" entra nas Configurações só para as respostas rápidas
+  if (!ehGestor()) {
+    document.querySelectorAll('.config-nav .config-item').forEach((b) => b.classList.toggle('hidden', b.dataset.config !== 'respostas'));
+    document.querySelectorAll('.config-nav .config-grupo').forEach((g) => g.classList.add('hidden'));
+  }
   $('form-convite').reset();
   $('convite-resultado').classList.add('hidden');
   $('erro-convite').classList.add('hidden');
@@ -1206,7 +1240,12 @@ async function abrirConfig(aba) {
   limparAlteracoes();
   limparBuscaConfig();
   document.querySelectorAll('.config-nav [data-config]').forEach((b) => b.classList.remove('ativa'));
-  trocarAbaConfig(admin ? (aba ?? 'empresa') : 'respostas');
+  let inicial = admin ? (aba ?? 'empresa') : 'respostas';
+  if (admin && !aba) {
+    const { empresaPronta } = await import('./config/primeiros-passos.js');
+    if (!(await empresaPronta(ctxConfig))) inicial = 'primeiros'; // empresa nova: começa pela lista do que falta
+  }
+  trocarAbaConfig(inicial);
   abrirModal($('modal-convite'));
 }
 
@@ -1539,6 +1578,27 @@ async function apagarEtiqueta(ev) {
   await carregarEtiquetas();
   renderizarEtiquetasConfig();
   renderizarLista();
+}
+
+// ---------------------------------------------------------------------------
+// Resposta rápida com arquivo: copia o arquivo para a pasta da conversa e envia
+// ---------------------------------------------------------------------------
+async function enviarAnexoResposta(r) {
+  const a = atual();
+  if (!a || !r?.midia_caminho) return;
+  if (!podeResponder(a)) return toast('Assuma a conversa para enviar o arquivo da resposta.', 'aviso');
+  if (!janelaAberta(a)) return toast('Janela de 24 h fechada: o arquivo não pode ser enviado agora (regra do WhatsApp).', 'aviso', 5000);
+  if (!confirm(`Enviar também o arquivo "${r.midia_nome ?? 'anexo'}" desta resposta?`)) return;
+  const nome = (r.midia_nome ?? 'arquivo').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w.-]+/g, '_').slice(-80);
+  const destino = `${estado.perfil.empresa_id}/${a.id}/${crypto.randomUUID()}-${nome}`;
+  const { error: e1 } = await supabase.storage.from('midias').copy(r.midia_caminho, destino);
+  if (e1) return toast(`Não foi possível preparar o arquivo: ${e1.message}`, 'erro');
+  const { error } = await supabase.from('mensagens').insert({
+    atendimento_id: a.id, conteudo: '', midia_caminho: destino, midia_mime: r.midia_mime,
+    midia_nome: r.midia_nome, midia_tamanho: r.midia_tamanho,
+  });
+  if (error) return toast(error.message, 'erro');
+  toast('Arquivo enviado.', 'sucesso', 2000);
 }
 
 // ---------------------------------------------------------------------------
@@ -1910,7 +1970,7 @@ function vincularEventos() {
   document.querySelectorAll('.rail-btn[data-view]').forEach((b) => b.addEventListener('click', () => {
     const v = b.dataset.view;
     if (['atendimentos', 'contatos', 'relatorios'].includes(v)) return trocarView(v);
-    if (v === 'configuracoes' && ehGestor()) return abrirConfig();
+    if (v === 'configuracoes' && (ehGestor() || pode('gerenciar_respostas'))) return abrirConfig();
     toast(`O módulo "${b.title}" chega na próxima etapa do projeto.`, 'info');
   }));
   inicializarExtras({
@@ -1942,7 +2002,7 @@ function vincularEventos() {
     abrirAtendimento: abrirAtendimentoPorId,
   });
   inicializarAgendamentos({
-    ehGestor,
+    ehGestor: () => pode('agendar_em_massa'),
     canais: () => estado.canais,
     departamentos: () => estado.departamentos,
     modelos: () => estado.modelos,
@@ -1968,12 +2028,13 @@ function vincularEventos() {
     },
   });
   inicializarRelatorios({
-    ehGestor,
+    ehGestor: () => pode('relatorios_empresa'),
     departamentos: () => estado.departamentos,
     usuarios: () => estado.usuarios.filter((u) => u.ativo !== false),
   });
   inicializarContatos({
     ehGestor,
+    podeGerenciar: () => pode('gerenciar_contatos'),
     ehAdmin: () => estado.perfil.funcao === 'admin',
     etiquetas: () => estado.etiquetas,
     contatoEtiquetas: () => estado.contatoEtiquetas,
@@ -1984,6 +2045,7 @@ function vincularEventos() {
   });
   $('form-convite').addEventListener('submit', enviarConvite);
   document.querySelectorAll('[data-config]').forEach((b) => b.addEventListener('click', () => trocarAbaConfig(b.dataset.config)));
+  inicializarTextos({ perfil: () => estado.perfil });
   inicializarAlteracoes();
   limparBuscaConfig = inicializarBusca(trocarAbaConfig) ?? limparBuscaConfig;
   $('modal-convite').antesDeFechar = () => podeSair();

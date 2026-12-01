@@ -9,18 +9,24 @@
  */
 import { supabase } from './supabase-client.js';
 import { escaparHtml, toast } from './utils.js';
+import { validarArquivo, nomeSeguro, tamanhoLegivel } from './midias.js';
 
 const $ = (id) => document.getElementById(id);
 let respostas = [];
 let ctx = null;
 let sugestoes = [];
 let indice = 0;
+let anexo = null; // { arquivo } novo ou { caminho, mime, nome, tamanho } já salvo (formulário das Configurações)
 
 /**
  * @param {object} opcoes
  * @param {() => {cliente?: string, atendente?: string}} opcoes.obterNomes
  * @param {(texto: string) => void} opcoes.inserirNoCampo
  * @param {() => boolean} opcoes.podeGerenciar
+ * @param {() => Array} opcoes.departamentos
+ * @param {() => string} opcoes.empresaId
+ * @param {() => Set<string>|null} opcoes.minhasEquipes  null = vê as respostas de todas as equipes
+ * @param {(r: object) => void} opcoes.enviarAnexo          envia o arquivo da resposta na conversa aberta
  */
 export function inicializarRespostas(opcoes) {
   ctx = opcoes;
@@ -39,15 +45,52 @@ export function inicializarRespostas(opcoes) {
   $('det-respostas').addEventListener('click', (ev) => {
     const item = ev.target.closest('[data-resposta]');
     const r = respostas.find((x) => x.id === item?.dataset.resposta);
-    if (r) ctx.inserirNoCampo(preencher(r.conteudo));
+    if (r) usar(r);
   });
   $('lista-respostas-config').addEventListener('click', cliqueNaConfig);
   $('form-resposta').addEventListener('submit', salvarResposta);
   $('btn-limpar-resposta').addEventListener('click', limparFormulario);
+  $('resposta-anexar').addEventListener('click', () => $('resposta-arquivo').click());
+  $('resposta-arquivo').addEventListener('change', () => {
+    const arquivo = $('resposta-arquivo').files?.[0];
+    $('resposta-arquivo').value = '';
+    if (!arquivo) return;
+    const problema = validarArquivo(arquivo);
+    if (problema) return toast(problema, 'aviso', 5000);
+    anexo = { arquivo };
+    renderizarAnexo();
+    $('form-resposta').dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  $('resposta-anexo').addEventListener('click', (ev) => {
+    if (ev.target.closest('[data-remover-anexo]')) { anexo = null; renderizarAnexo(); }
+  });
+}
+
+function renderizarAnexo() {
+  const nome = anexo?.arquivo?.name ?? anexo?.nome;
+  const tam = anexo?.arquivo?.size ?? anexo?.tamanho;
+  $('resposta-anexo').innerHTML = anexo ? `<span class="chip-destino">📎 ${escaparHtml(nome ?? 'arquivo')}${tam ? ` · ${tamanhoLegivel(tam)}` : ''}
+    <button type="button" data-remover-anexo title="Remover arquivo">✕</button></span>` : '';
+  $('resposta-anexar').classList.toggle('hidden', Boolean(anexo));
+}
+
+/** Respostas que esta pessoa vê no chat: as gerais e as das equipes dela (gestores veem todas). */
+function visiveis() {
+  const minhas = ctx?.minhasEquipes?.();
+  return minhas ? respostas.filter((r) => !r.departamento_id || minhas.has(r.departamento_id)) : respostas;
+}
+
+const nomeEquipe = (id) => ctx?.departamentos?.().find((d) => d.id === id)?.nome;
+
+/** Põe o texto no campo e, se a resposta tem arquivo, oferece enviá-lo junto. */
+function usar(r, opcoes) {
+  ctx.inserirNoCampo(preencher(r.conteudo), opcoes);
+  if (r.midia_caminho) ctx.enviarAnexo?.(r);
 }
 
 export async function carregarRespostas() {
-  const { data, error } = await supabase.from('respostas_rapidas').select('id, atalho, conteudo, grupo').order('atalho');
+  const { data, error } = await supabase.from('respostas_rapidas')
+    .select('id, atalho, conteudo, grupo, departamento_id, midia_caminho, midia_mime, midia_nome, midia_tamanho').order('atalho');
   if (error) {
     console.warn('Respostas rápidas indisponíveis:', error.message);
     respostas = [];
@@ -88,7 +131,7 @@ function atualizarSugestoes() {
   const m = /^\/([^\s]*)$/.exec(valor);
   if (!m) return fecharSugestoes();
   const termo = m[1].toLowerCase();
-  sugestoes = respostas
+  sugestoes = visiveis()
     .filter((r) => r.atalho.startsWith(termo) || (termo.length >= 2 && `${r.conteudo} ${r.grupo ?? ''}`.toLowerCase().includes(termo)))
     .slice(0, 8);
   indice = 0;
@@ -104,7 +147,7 @@ function renderizarSugestoes() {
   } else {
     el.innerHTML = sugestoes.map((r, i) => `
       <button type="button" class="sugestao ${i === indice ? 'ativa' : ''}" data-indice="${i}" role="option">
-        <span class="sugestao-atalho">/${escaparHtml(r.atalho)}</span>${r.grupo ? ` <span class="sugestao-grupo">${escaparHtml(r.grupo)}</span>` : ''}
+        <span class="sugestao-atalho">/${escaparHtml(r.atalho)}</span>${r.grupo ? ` <span class="sugestao-grupo">${escaparHtml(r.grupo)}</span>` : ''}${r.midia_caminho ? ' <span title="Tem arquivo anexo">📎</span>' : ''}
         <span class="sugestao-texto">${escaparHtml(r.conteudo.slice(0, 120))}</span>
       </button>`).join('');
   }
@@ -136,18 +179,18 @@ function teclaNoCampo(ev) {
 function escolher(i) {
   const r = sugestoes[i];
   fecharSugestoes();
-  if (r) ctx.inserirNoCampo(preencher(r.conteudo), { substituir: true });
+  if (r) usar(r, { substituir: true });
 }
 
 // ---------------------------------------------------------------- painel lateral
 function renderizarPainel() {
   const termo = $('busca-respostas').value.trim().toLowerCase();
-  const lista = respostas.filter((r) => !termo || r.atalho.includes(termo)
+  const lista = visiveis().filter((r) => !termo || r.atalho.includes(termo)
     || `${r.conteudo} ${r.grupo ?? ''}`.toLowerCase().includes(termo));
   const grupos = agrupar(lista);
   const item = (r) => `
         <button type="button" class="item-resposta" data-resposta="${r.id}" title="Inserir no campo de mensagem">
-          <span class="sugestao-atalho">/${escaparHtml(r.atalho)}</span>
+          <span class="sugestao-atalho">/${escaparHtml(r.atalho)}</span>${r.midia_caminho ? ' <span title="Tem arquivo anexo">📎</span>' : ''}
           <span class="sugestao-texto">${escaparHtml(r.conteudo.slice(0, 90))}${r.conteudo.length > 90 ? '…' : ''}</span>
         </button>`;
   $('det-respostas').innerHTML = !lista.length
@@ -165,6 +208,10 @@ function renderizarPainel() {
 function renderizarConfig() {
   const gerencia = ctx?.podeGerenciar();
   $('form-resposta').classList.toggle('hidden', !gerencia);
+  const atual = $('resposta-equipe').value;
+  $('resposta-equipe').innerHTML = `<option value="">Todas as equipes</option>${(ctx?.departamentos?.() ?? [])
+    .map((d) => `<option value="${d.id}">${escaparHtml(d.nome)}</option>`).join('')}`;
+  $('resposta-equipe').value = atual;
   $('grupos-respostas').innerHTML = [...new Set(respostas.map((r) => r.grupo).filter(Boolean))]
     .map((g) => `<option value="${escaparHtml(g)}"></option>`).join('');
   $('lista-respostas-config').innerHTML = respostas.length
@@ -172,6 +219,8 @@ function renderizarConfig() {
         <div class="flex items-start gap-2 p-2 rounded-lg hover:bg-elevado">
           <div class="flex-1 min-w-0 text-sm">
             <span class="sugestao-atalho">/${escaparHtml(r.atalho)}</span>
+            ${r.departamento_id ? `<span class="selo-ag">só ${escaparHtml(nomeEquipe(r.departamento_id) ?? 'equipe')}</span>` : ''}
+            ${r.midia_caminho ? `<span class="selo-ag">📎 ${escaparHtml(r.midia_nome ?? 'arquivo')}</span>` : ''}
             <span class="sugestao-texto whitespace-pre-wrap">${escaparHtml(r.conteudo)}</span>
           </div>
           ${gerencia ? `
@@ -190,6 +239,10 @@ async function cliqueNaConfig(ev) {
     $('resposta-atalho').value = r.atalho;
     $('resposta-conteudo').value = r.conteudo;
     $('resposta-grupo').value = r.grupo ?? '';
+    $('resposta-equipe').value = r.departamento_id ?? '';
+    anexo = r.midia_caminho ? { caminho: r.midia_caminho, mime: r.midia_mime, nome: r.midia_nome, tamanho: r.midia_tamanho } : null;
+    renderizarAnexo();
+    $('resposta-conteudo').dispatchEvent(new Event('input', { bubbles: true }));
     $('resposta-atalho').focus();
   } else if (apagar) {
     const r = respostas.find((x) => x.id === apagar.dataset.apagar);
@@ -204,6 +257,8 @@ function limparFormulario() {
   $('form-resposta').reset();
   $('resposta-id').value = '';
   $('erro-resposta').classList.add('hidden');
+  anexo = null;
+  renderizarAnexo();
 }
 
 async function salvarResposta(ev) {
@@ -213,9 +268,21 @@ async function salvarResposta(ev) {
     atalho: $('resposta-atalho').value.trim().toLowerCase().replace(/^\//, ''),
     conteudo: $('resposta-conteudo').value.trim(),
     grupo: $('resposta-grupo').value.trim() || null,
+    departamento_id: $('resposta-equipe').value || null,
   };
   const erro = $('erro-resposta');
   erro.classList.add('hidden');
+  // Arquivo novo: sobe para <empresa>/respostas/<uuid>/ antes de gravar a resposta
+  if (anexo?.arquivo) {
+    const a = anexo.arquivo;
+    const caminho = `${ctx.empresaId()}/respostas/${crypto.randomUUID()}/${nomeSeguro(a.name)}`;
+    const up = await supabase.storage.from('midias').upload(caminho, a, { contentType: a.type, upsert: false });
+    if (up.error) { erro.textContent = `Não foi possível enviar o arquivo: ${up.error.message}`; erro.classList.remove('hidden'); return; }
+    anexo = { caminho, mime: a.type, nome: a.name, tamanho: a.size };
+  }
+  Object.assign(dados, anexo
+    ? { midia_caminho: anexo.caminho, midia_mime: anexo.mime, midia_nome: anexo.nome, midia_tamanho: anexo.tamanho }
+    : { midia_caminho: null, midia_mime: null, midia_nome: null, midia_tamanho: null });
   const { error } = id
     ? await supabase.from('respostas_rapidas').update(dados).eq('id', id)
     : await supabase.from('respostas_rapidas').insert(dados);

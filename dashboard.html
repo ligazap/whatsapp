@@ -866,6 +866,10 @@
           </div>
           <p id="config-busca-vazia" class="text-xs text-suave px-2 py-3 hidden">Nada encontrado. Tente outra palavra.</p>
           <p class="config-grupo" data-so-admin>Empresa</p>
+          <button type="button" class="config-item" data-config="primeiros" data-so-admin>
+            <span class="config-item-icone" data-icone="check" data-icone-classe="w-5 h-5"></span>
+            <span class="min-w-0"><b>Primeiros passos</b><small>Checklist, pacotes e backup</small></span>
+          </button>
           <button type="button" class="config-item" data-config="empresa" data-so-admin>
             <span class="config-item-icone" data-icone="predio" data-icone-classe="w-5 h-5"></span>
             <span class="min-w-0"><b>Dados da empresa</b><small>Nome e fuso horário</small></span>
@@ -913,6 +917,10 @@
             <span class="config-item-icone" data-icone="whatsapp" data-icone-classe="w-5 h-5"></span>
             <span class="min-w-0"><b>Canais</b><small>Números e token da Meta</small></span>
           </button>
+          <button type="button" class="config-item" data-config="modelos" data-so-admin>
+            <span class="config-item-icone" data-icone="modelo" data-icone-classe="w-5 h-5"></span>
+            <span class="min-w-0"><b>Modelos de mensagem</b><small>Criar e acompanhar na Meta</small></span>
+          </button>
           <button type="button" class="config-item" data-config="saudacao" data-so-admin>
             <span class="config-item-icone" data-icone="enviar" data-icone-classe="w-5 h-5"></span>
             <span class="min-w-0"><b>Mensagens automáticas</b><small>Saudação, fila, NPS</small></span>
@@ -958,9 +966,20 @@
             <input id="resposta-grupo" class="campo campo-sm flex-1" maxlength="40" list="grupos-respostas" placeholder="Ex.: Agendamento, Exames (opcional)" />
             <datalist id="grupos-respostas"></datalist>
           </div>
+          <div class="flex gap-2 items-center">
+            <label class="text-xs text-suave w-14" for="resposta-equipe">Equipe</label>
+            <select id="resposta-equipe" class="campo campo-sm flex-1"></select>
+          </div>
           <label class="rotulo" for="resposta-conteudo">Texto da resposta</label>
           <textarea id="resposta-conteudo" rows="6" maxlength="4096" class="campo campo-sm resize-y" required
             placeholder="Texto da resposta. Use {{cliente}} e {{atendente}} para preencher os nomes."></textarea>
+          <div class="flex flex-wrap items-center gap-2">
+            <button type="button" id="resposta-anexar" class="btn btn-secundario btn-sm"><span data-icone="clipe" data-icone-classe="w-4 h-4"></span>Anexar arquivo</button>
+            <input id="resposta-arquivo" type="file" class="hidden"
+              accept="image/jpeg,image/png,audio/ogg,audio/mpeg,audio/mp4,video/mp4,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" />
+            <span id="resposta-anexo" class="text-xs"></span>
+          </div>
+          <p class="dica mt-0">Com arquivo (ex.: o PDF de preparo do exame), ao usar a resposta o atendente confirma e o arquivo vai junto. Equipe em branco = todas as equipes veem.</p>
           <p id="erro-resposta" class="erro hidden" role="alert"></p>
           <div class="flex justify-end gap-2">
             <button type="button" id="btn-limpar-resposta" class="btn btn-secundario btn-sm">Nova</button>
@@ -1074,6 +1093,19 @@
           <button id="btn-gerar-convite" type="submit" class="btn btn-primario">Gerar link</button>
         </footer>
       </form>
+          </section>
+          <section class="config-bloco ">
+            <div class="config-bloco-topo"><h5>Perfis de permissão</h5><p>Permissões extras para <b>atendentes</b> (administradores e supervisores já têm todas). Crie o perfil aqui e escolha-o na lista de usuários.</p></div>
+            <div id="lista-perfis" class="space-y-2 mb-3"></div>
+            <form id="form-perfil-acesso" class="space-y-2">
+              <input type="hidden" id="perfil-acesso-id" />
+              <input id="perfil-acesso-nome" class="campo campo-sm" maxlength="40" required placeholder="Nome do perfil (ex.: Atendente sênior)" />
+              <div id="perfil-acesso-permissoes" class="grid gap-1.5"></div>
+              <div class="flex justify-end gap-2">
+                <button type="button" id="btn-perfil-cancelar" class="btn btn-secundario btn-sm hidden">Cancelar</button>
+                <button class="btn btn-primario btn-sm" id="btn-perfil-salvar">Criar perfil</button>
+              </div>
+            </form>
           </section>
           <section class="config-bloco ">
             <div class="config-bloco-topo"><h5>Convites pendentes</h5><p>Revogue um convite enviado por engano.</p></div>
@@ -1256,6 +1288,67 @@
           <div class="config-salvar"><button type="button" id="btn-salvar-saudacao" class="btn btn-primario">Salvar mensagens automáticas</button></div>
         </div>
 
+
+        <div data-painel-config="primeiros" class="config-painel hidden">
+          <header class="config-topo">
+            <div><h4>Primeiros passos</h4><p>O que falta para a sua empresa atender pelo LigaZap. Cada item leva direto à seção certa e fica marcado quando estiver pronto.</p></div>
+            <span class="config-quem" title="Quem pode alterar esta seção">Altera: administrador</span>
+          </header>
+          <section class="config-bloco">
+            <div id="pp-progresso" class="mb-3"></div>
+            <ol id="pp-lista" class="pp-lista"></ol>
+          </section>
+          <div class="config-grade">
+          <section class="config-bloco">
+            <div class="config-bloco-topo"><h5>Começar com um pacote pronto</h5><p>Equipes, motivos, pausas, respostas, etiquetas, variáveis, menu de boas-vindas e textos para pacientes, de uma vez. Só acrescenta: o que já existe com o mesmo nome continua igual. Depois, ajuste o que quiser.</p></div>
+            <div id="pp-pacotes" class="grid sm:grid-cols-2 gap-2"></div>
+          </section>
+          <section class="config-bloco">
+            <div class="config-bloco-topo"><h5>Backup das configurações</h5><p>Baixe um arquivo com equipes, motivos, respostas, etiquetas, variáveis, feriados, menu e textos. Ele não leva contatos, conversas, usuários nem o token da Meta. Para restaurar ou copiar para outra empresa, importe o arquivo: só o que falta é acrescentado.</p></div>
+            <div class="flex flex-wrap gap-2">
+              <button type="button" id="btn-pp-exportar" class="btn btn-primario btn-sm">Exportar configurações</button>
+              <button type="button" id="btn-pp-importar" class="btn btn-secundario btn-sm">Importar arquivo…</button>
+              <input id="pp-arquivo" type="file" accept=".json,application/json" class="hidden" />
+            </div>
+          </section>
+          </div>
+        </div>
+
+        <div data-painel-config="modelos" class="config-painel hidden">
+          <header class="config-topo">
+            <div><h4>Modelos de mensagem</h4><p>Textos aprovados pela Meta, os únicos aceitos para falar com quem não escreveu nas últimas 24 h (lembretes, avisos, retomada de contato). Crie aqui e acompanhe a análise, que costuma levar de minutos a 24 h.</p></div>
+            <span class="config-quem" title="Quem pode alterar esta seção">Altera: administrador</span>
+          </header>
+          <div class="config-grade">
+          <section class="config-bloco">
+            <div class="config-bloco-topo flex items-start justify-between gap-2"><div><h5>Modelos do canal</h5><p id="mod-sinc"></p></div>
+              <button type="button" id="btn-mod-sincronizar" class="btn btn-secundario btn-sm whitespace-nowrap">Sincronizar agora</button></div>
+            <select id="mod-canal" class="campo campo-sm mb-2" aria-label="Canal"></select>
+            <div id="mod-lista" class="space-y-1.5 max-h-[52vh] overflow-y-auto"></div>
+          </section>
+          <section class="config-bloco">
+            <div class="config-bloco-topo"><h5>Criar modelo</h5><p>Escreva como o paciente vai ler. Para partes que mudam (nome, data), use <b>{{1}}</b>, <b>{{2}}</b>… e dê um exemplo de cada, como a Meta pede.</p></div>
+            <form id="form-modelo-novo" class="space-y-2">
+              <div><label class="rotulo" for="mod-titulo">Nome do modelo</label>
+                <input id="mod-titulo" class="campo campo-sm" maxlength="80" required placeholder="Ex.: Lembrete de consulta" />
+                <p class="dica">Na Meta fica como <code id="mod-nome"></code></p></div>
+              <div><span class="rotulo">Categoria</span>
+                <div class="grid grid-cols-2 gap-2">
+                  <label class="mod-cat"><input type="radio" name="mod-categoria" value="UTILITY" checked /> <span><b>Utilidade</b><small>Lembretes, confirmações, resultados e avisos do atendimento.</small></span></label>
+                  <label class="mod-cat"><input type="radio" name="mod-categoria" value="MARKETING" /> <span><b>Marketing</b><small>Campanhas e convites. Custa mais e o paciente pode bloquear.</small></span></label>
+                </div></div>
+              <div><div class="flex items-center justify-between"><label class="rotulo" for="mod-corpo">Texto</label>
+                <button type="button" id="btn-mod-variavel" class="txt-chip">+ variável</button></div>
+                <textarea id="mod-corpo" rows="5" maxlength="1024" required class="campo resize-none"
+                  placeholder="Olá {{1}}, lembramos da sua consulta em {{2}}. Responda SIM para confirmar."></textarea></div>
+              <div id="mod-exemplos" class="space-y-1.5"></div>
+              <div class="txt-previa hidden" id="mod-previa"><span>Como o paciente recebe</span><div class="txt-balao" id="mod-previa-texto"></div></div>
+              <p id="erro-modelo" class="erro hidden" role="alert"></p>
+              <div class="flex justify-end"><button class="btn btn-primario btn-sm">Enviar para aprovação</button></div>
+            </form>
+          </section>
+          </div>
+        </div>
 
         <div data-painel-config="empresa" class="config-painel hidden" data-salvavel>
           <header class="config-topo">

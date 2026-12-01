@@ -19,6 +19,8 @@ const CANAL = 'canal-1';
 let db;
 let chamadasMeta;
 let chamadasFora;
+let criarModeloMeta;
+let saudeMeta;
 let respostaMeta;
 let duranteEnvio; // callback executado "no meio" da chamada à Meta (simula corridas)
 let modelosMeta;   // resposta de GET /{waba}/message_templates (por URL)
@@ -34,6 +36,8 @@ beforeEach(() => {
   duranteEnvio = null;
   respostaMeta = () => ({ status: 200, corpo: { messages: [{ id: `wamid.SAIDA${chamadasMeta.length}` }] } });
   modelosMeta = () => ({ status: 200, corpo: { data: [] } });
+  criarModeloMeta = () => ({ status: 200, corpo: { id: 'TPL_123', status: 'PENDING', category: 'UTILITY' } });
+  saudeMeta = () => ({ status: 200, corpo: { display_phone_number: '+55 84 4000-1000', verified_name: 'Clínica Exemplo', quality_rating: 'GREEN', messaging_limit_tier: 'TIER_1K', name_status: 'APPROVED', status: 'CONNECTED' } });
   globalThis.fetch = async (url, opcoes = {}) => {
     if (url.startsWith('https://graph.facebook.com/') && url.includes('/MIDIA_')) {
       const id = url.split('/').pop();
@@ -44,8 +48,17 @@ beforeEach(() => {
     if (url.startsWith('https://lookaside.fbsbx.com/')) {
       return { ok: true, status: 200, arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer };
     }
+    if (url.includes('/message_templates') && opcoes.method === 'POST') {
+      chamadasMeta.push({ url, opcoes, corpo: JSON.parse(opcoes.body) });
+      const r = criarModeloMeta();
+      return { ok: r.status < 300, status: r.status, json: async () => r.corpo };
+    }
     if (url.includes('/message_templates')) {
       const r = modelosMeta(url);
+      return { ok: r.status < 300, status: r.status, json: async () => r.corpo };
+    }
+    if (url.includes('/PNID_A?fields=')) {
+      const r = saudeMeta();
       return { ok: r.status < 300, status: r.status, json: async () => r.corpo };
     }
     chamadasMeta.push({ url, opcoes, corpo: JSON.parse(opcoes.body) });
@@ -373,6 +386,51 @@ test('rota de sincronização exige o segredo do banco e fica no diário', async
   });
   assert.equal(com.status, 200);
   assert.equal(db.tabelas.webhook_registros.at(-1).origem, 'modelos');
+});
+
+const comSegredo = (corpo) => processarRequisicao({ method: 'POST', headers: { 'x-webhook-secret': process.env.SUPABASE_WEBHOOK_SECRET }, rawBody: JSON.stringify(corpo) });
+
+test('testar conexão grava a saúde do número; sem segredo é recusado', async () => {
+  const sem = await processarRequisicao({ method: 'POST', rawBody: JSON.stringify({ tipo: 'verificar_canal', canal_id: CANAL }) });
+  assert.equal(sem.status, 401);
+  const r = await comSegredo({ tipo: 'verificar_canal', canal_id: CANAL });
+  assert.equal(r.status, 200);
+  const canal = db.tabelas.canais[0];
+  assert.equal(canal.meta_qualidade, 'GREEN');
+  assert.equal(canal.meta_limite, 'TIER_1K');
+  assert.equal(canal.meta_nome_verificado, 'Clínica Exemplo');
+  assert.equal(canal.meta_erro, null);
+  assert.ok(canal.meta_verificado_em);
+});
+
+test('testar conexão com erro da Meta guarda a explicação em português', async () => {
+  saudeMeta = () => ({ status: 401, corpo: { error: { code: 190, message: 'Invalid OAuth access token' } } });
+  await comSegredo({ tipo: 'verificar_canal', canal_id: CANAL });
+  assert.match(db.tabelas.canais[0].meta_erro, /190/);
+});
+
+test('modelo pedido pelo painel vai para a Meta com os exemplos e fica como enviado', async () => {
+  db.tabelas.modelos_pedidos = [{ id: 'ped-1', empresa_id: EMPRESA, canal_id: CANAL, nome: 'lembrete_consulta', idioma: 'pt_BR', categoria: 'UTILITY',
+    corpo: 'Olá {{1}}, sua consulta é {{2}}. Responda SIM.', exemplos: ['Maria', '10/12 às 9h'], status: 'pendente' }];
+  const r = await comSegredo({ tipo: 'criar_modelo', pedido_id: 'ped-1' });
+  assert.equal(r.status, 200);
+  const chamada = chamadasMeta.find((c) => c.url.includes('/WABA_A/message_templates'));
+  assert.deepEqual(chamada.corpo, { name: 'lembrete_consulta', language: 'pt_BR', category: 'UTILITY',
+    components: [{ type: 'BODY', text: 'Olá {{1}}, sua consulta é {{2}}. Responda SIM.', example: { body_text: [['Maria', '10/12 às 9h']] } }] });
+  const p = db.tabelas.modelos_pedidos[0];
+  assert.equal(p.status, 'enviado');
+  assert.equal(p.meta_id, 'TPL_123');
+});
+
+test('modelo recusado pela Meta fica com o erro e não é reenviado', async () => {
+  criarModeloMeta = () => ({ status: 400, corpo: { error: { code: 100, message: 'Invalid parameter', error_user_msg: 'O nome já existe' } } });
+  db.tabelas.modelos_pedidos = [{ id: 'ped-2', empresa_id: EMPRESA, canal_id: CANAL, nome: 'dup', idioma: 'pt_BR', categoria: 'UTILITY', corpo: 'Oi.', exemplos: [], status: 'pendente' }];
+  await comSegredo({ tipo: 'criar_modelo', pedido_id: 'ped-2' });
+  assert.equal(db.tabelas.modelos_pedidos[0].status, 'erro');
+  assert.match(db.tabelas.modelos_pedidos[0].erro, /O nome já existe/);
+  const antes = chamadasMeta.length;
+  await comSegredo({ tipo: 'criar_modelo', pedido_id: 'ped-2' });
+  assert.equal(chamadasMeta.length, antes);
 });
 
 test('erros da Meta traduzidos e avisos da conta guardados no diário', async () => {

@@ -694,6 +694,67 @@ create index if not exists empresas_plano_idx on public.empresas (plano_id);
 alter table public.empresas add column if not exists licencas int check (licencas is null or licencas between 1 and 10000);
 alter table public.empresas add column if not exists licenca_ate date;
 
+-- Perfis de permissão: permissões EXTRAS para atendentes (administradores e supervisores já têm todas).
+create table if not exists public.perfis_acesso (
+  id          uuid primary key default gen_random_uuid(),
+  empresa_id  uuid not null references public.empresas (id) on delete cascade,
+  nome        text not null check (char_length(nome) between 1 and 40),
+  permissoes  text[] not null default '{}' check (permissoes <@ array['ver_todas_filas', 'relatorios_empresa', 'agendar_em_massa',
+                'gerenciar_contatos', 'gerenciar_respostas', 'painel_supervisao']::text[]),
+  criado_em   timestamptz not null default now(),
+  unique (empresa_id, nome),
+  unique (id, empresa_id)
+);
+alter table public.usuarios add column if not exists perfil_acesso_id uuid;
+do $$ begin
+  alter table public.usuarios add constraint usuarios_perfil_acesso_fk
+    foreign key (perfil_acesso_id, empresa_id) references public.perfis_acesso (id, empresa_id) on delete set null (perfil_acesso_id);
+exception when duplicate_object then null; end $$;
+create index if not exists usuarios_perfil_acesso_idx on public.usuarios (perfil_acesso_id, empresa_id);
+
+-- Respostas rápidas por equipe (nula = todas) e com arquivo anexo em <empresa>/respostas/<uuid>/<arquivo>
+alter table public.respostas_rapidas add column if not exists departamento_id uuid;
+do $$ begin
+  alter table public.respostas_rapidas add constraint respostas_departamento_fk
+    foreign key (departamento_id, empresa_id) references public.departamentos (id, empresa_id) on delete set null (departamento_id);
+exception when duplicate_object then null; end $$;
+create index if not exists respostas_departamento_idx on public.respostas_rapidas (departamento_id, empresa_id);
+alter table public.respostas_rapidas add column if not exists midia_caminho text;
+alter table public.respostas_rapidas add column if not exists midia_mime text;
+alter table public.respostas_rapidas add column if not exists midia_nome text check (midia_nome is null or char_length(midia_nome) <= 200);
+alter table public.respostas_rapidas add column if not exists midia_tamanho bigint;
+
+-- Saúde do número na Meta (gravada pelo backend: botão "Testar conexão" e a cada hora)
+alter table public.canais add column if not exists meta_qualidade text;        -- GREEN, YELLOW, RED, UNKNOWN
+alter table public.canais add column if not exists meta_limite text;           -- TIER_250, TIER_1K, TIER_10K…
+alter table public.canais add column if not exists meta_nome_verificado text;
+alter table public.canais add column if not exists meta_nome_status text;      -- APPROVED, PENDING_REVIEW…
+alter table public.canais add column if not exists meta_status text;           -- CONNECTED, FLAGGED, RESTRICTED…
+alter table public.canais add column if not exists meta_verificado_em timestamptz;
+alter table public.canais add column if not exists meta_erro text;
+
+-- Pedidos de modelo de mensagem feitos pelo painel e enviados à Meta pelo backend
+create table if not exists public.modelos_pedidos (
+  id          uuid primary key default gen_random_uuid(),
+  empresa_id  uuid not null references public.empresas (id) on delete cascade,
+  canal_id    uuid not null,
+  nome        text not null check (nome ~ '^[a-z0-9_]+$' and char_length(nome) <= 512),
+  idioma      text not null default 'pt_BR' check (idioma in ('pt_BR', 'en_US', 'es')),
+  categoria   text not null check (categoria in ('UTILITY', 'MARKETING')),
+  corpo       text not null check (char_length(corpo) between 1 and 1024),
+  exemplos    text[] not null default '{}',
+  status      text not null default 'pendente' check (status in ('pendente', 'enviado', 'erro')),
+  erro        text,
+  meta_id     text,
+  criado_por  uuid references public.usuarios (id) on delete set null,
+  criado_em   timestamptz not null default now(),
+  enviado_em  timestamptz,
+  foreign key (canal_id, empresa_id) references public.canais (id, empresa_id) on delete cascade
+);
+create index if not exists modelos_pedidos_canal_idx on public.modelos_pedidos (canal_id, empresa_id);
+create index if not exists modelos_pedidos_empresa_idx on public.modelos_pedidos (empresa_id, criado_em desc);
+create index if not exists modelos_pedidos_criado_por_idx on public.modelos_pedidos (criado_por);
+
 -- Opt-out: o paciente pede para não receber mensagens programadas (agendamentos, lembretes, pesquisa).
 -- Conversas iniciadas por ele continuam sendo atendidas normalmente.
 alter table public.contatos add column if not exists opt_out_em timestamptz;
@@ -860,6 +921,14 @@ returns setof uuid language sql stable security definer set search_path = '' as 
   where ud.usuario_id = privado.fn_usuario_atual_id() and ud.recebendo
 $$;
 
+-- 4.4j Permissões: gestor tem todas; atendente tem as do seu perfil de acesso
+create or replace function privado.fn_tem_permissao(p_permissao text)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select privado.fn_is_gestor() or exists (
+    select 1 from public.usuarios u join public.perfis_acesso pa on pa.id = u.perfil_acesso_id
+    where u.id = privado.fn_usuario_atual_id() and p_permissao = any (pa.permissoes))
+$$;
+
 -- Regra central de visibilidade de um atendimento (sempre dentro da empresa):
 --   • admin/supervisor veem tudo da empresa;
 --   • atendente vê os atendimentos atribuídos a ele (inclusive encerrados);
@@ -875,7 +944,8 @@ returns boolean language sql stable security definer set search_path = '' as $$
         or a.usuario_id = privado.fn_usuario_atual_id()
         or (a.status = 'pendente'
             and (a.departamento_id is null
-                 or a.departamento_id in (select privado.fn_meus_departamentos())))
+                 or a.departamento_id in (select privado.fn_meus_departamentos())
+                 or privado.fn_tem_permissao('ver_todas_filas')))
       )
   )
 $$;
@@ -981,7 +1051,7 @@ begin
   foreach t in array array['departamentos', 'usuario_departamentos', 'canais', 'contatos', 'respostas_rapidas',
                            'etiquetas', 'contato_etiquetas', 'motivos', 'campos_personalizados',
                            'grupos_contatos', 'grupo_contato_membros', 'contato_vinculos', 'mensagens_favoritas',
-                           'pausas_escala', 'feriados'] loop
+                           'pausas_escala', 'feriados', 'perfis_acesso'] loop
     execute format('drop trigger if exists trg_%s_empresa on public.%I', t, t);
     execute format('create trigger trg_%s_empresa before insert on public.%I
                     for each row execute function privado.fn_forcar_empresa()', t, t);
@@ -1048,8 +1118,8 @@ declare
 begin
   for r in select * from (values
       ('empresas', '*'), ('departamentos', '*'), ('usuario_departamentos', '*'), ('canais', '*'),
-      ('usuarios', 'nome,funcao,ativo,codinome,ramal'), ('respostas_rapidas', '*'), ('etiquetas', '*'),
-      ('motivos', '*'), ('campos_personalizados', '*'), ('feriados', '*'), ('pausas_escala', '*'), ('menu_opcoes', '*'),
+      ('usuarios', 'nome,funcao,ativo,codinome,ramal,perfil_acesso_id'), ('respostas_rapidas', '*'), ('etiquetas', '*'),
+      ('motivos', '*'), ('campos_personalizados', '*'), ('feriados', '*'), ('pausas_escala', '*'), ('menu_opcoes', '*'), ('perfis_acesso', '*'),
       ('convites', 'email,funcao')) as t(tabela, campos)
   loop
     execute format('drop trigger if exists trg_%s_registrar_config on public.%I', r.tabela, r.tabela);
@@ -1507,7 +1577,7 @@ declare
   v_emp  public.empresas;
   v_ini  timestamptz;
 begin
-  if not privado.fn_is_gestor() then
+  if not privado.fn_tem_permissao('painel_supervisao') then
     raise exception 'Apenas administradores e supervisores veem o painel de supervisão.' using errcode = '42501';
   end if;
   select * into v_emp from public.empresas where id = v_eu.empresa_id;
@@ -1549,6 +1619,207 @@ begin
         order by (case when p.visto_em is null or p.visto_em < now() - interval '3 minutes' then 2 when not u.status_online then 1 else 0 end), u.nome)
       from public.usuarios u left join public.presencas p on p.usuario_id = u.id
       where u.empresa_id = v_emp.id and u.ativo), '[]'::jsonb));
+end $$;
+
+create or replace function public.minhas_permissoes()
+returns text[] language sql stable security definer set search_path = '' as $$
+  select case when privado.fn_is_gestor()
+    then array['ver_todas_filas', 'relatorios_empresa', 'agendar_em_massa', 'gerenciar_contatos', 'gerenciar_respostas', 'painel_supervisao']
+    else coalesce((select pa.permissoes from public.usuarios u join public.perfis_acesso pa on pa.id = u.perfil_acesso_id
+                   where u.id = privado.fn_usuario_atual_id()), '{}') end
+$$;
+
+create or replace function public.definir_perfil_acesso(p_usuario_id uuid, p_perfil_id uuid)
+returns void language plpgsql security definer set search_path = '' as $$
+declare v_eu public.usuarios := privado.fn_exigir_usuario();
+begin
+  if v_eu.funcao <> 'admin' then raise exception 'Apenas administradores definem perfis de acesso.' using errcode = '42501'; end if;
+  if p_perfil_id is not null and not exists (select 1 from public.perfis_acesso where id = p_perfil_id and empresa_id = v_eu.empresa_id) then
+    raise exception 'Perfil inválido.' using errcode = '22023';
+  end if;
+  update public.usuarios set perfil_acesso_id = p_perfil_id where id = p_usuario_id and empresa_id = v_eu.empresa_id;
+  if not found then raise exception 'Usuário não encontrado.' using errcode = '22023'; end if;
+end $$;
+
+-- Resposta rápida: arquivo só na pasta de respostas da própria empresa
+create or replace function privado.fn_resposta_antes_gravar()
+returns trigger language plpgsql set search_path = '' as $$
+begin
+  if new.midia_caminho is not null and (
+       split_part(new.midia_caminho, '/', 1) <> new.empresa_id::text
+       or split_part(new.midia_caminho, '/', 2) <> 'respostas'
+       or privado.fn_uuid_ou_nulo(split_part(new.midia_caminho, '/', 3)) is null
+       or split_part(new.midia_caminho, '/', 4) = '' or split_part(new.midia_caminho, '/', 5) <> ''
+       or coalesce(new.midia_mime, '') = '') then
+    raise exception 'Arquivo inválido para a resposta rápida.' using errcode = '22023';
+  end if;
+  if new.midia_caminho is null then
+    new.midia_mime := null; new.midia_nome := null; new.midia_tamanho := null;
+  end if;
+  return new;
+end $$;
+drop trigger if exists trg_respostas_antes_gravar on public.respostas_rapidas;
+create trigger trg_respostas_antes_gravar before insert or update on public.respostas_rapidas
+  for each row execute function privado.fn_resposta_antes_gravar();
+
+-- Arquivo de resposta trocado ou apagado: sai do Storage (as mensagens já enviadas têm cópia própria)
+create or replace function privado.fn_resposta_midia_remover()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if old.midia_caminho is not null and (tg_op = 'DELETE' or new.midia_caminho is distinct from old.midia_caminho) then
+    insert into public.midias_remover (caminho, empresa_id) values (old.midia_caminho, old.empresa_id) on conflict (caminho) do nothing;
+  end if;
+  return null;
+end $$;
+drop trigger if exists trg_respostas_midia_remover on public.respostas_rapidas;
+create trigger trg_respostas_midia_remover after update of midia_caminho or delete on public.respostas_rapidas
+  for each row execute function privado.fn_resposta_midia_remover();
+
+-- 4.4k Exportar / importar configurações (admin). Importar só ACRESCENTA: nunca apaga nem
+--      sobrescreve o que já existe com o mesmo nome; os textos da empresa só mudam se vierem no arquivo.
+create or replace function public.exportar_configuracao()
+returns jsonb language plpgsql stable security definer set search_path = '' as $$
+declare v_eu public.usuarios := privado.fn_exigir_usuario(); v_e public.empresas;
+begin
+  if v_eu.funcao <> 'admin' then raise exception 'Apenas administradores exportam as configurações.' using errcode = '42501'; end if;
+  select * into v_e from public.empresas where id = v_eu.empresa_id;
+  return jsonb_build_object(
+    'formato', 'ligazap-configuracao', 'versao', 1, 'gerado_em', now(),
+    'empresa', jsonb_strip_nulls(jsonb_build_object(
+      'saudacao_automatica', v_e.saudacao_automatica, 'fila_mensagem', v_e.fila_mensagem, 'fila_intervalo_min', v_e.fila_intervalo_min,
+      'horario_inicio', v_e.horario_inicio, 'horario_fim', v_e.horario_fim, 'dias_semana', v_e.dias_semana,
+      'mensagem_fora_expediente', v_e.mensagem_fora_expediente, 'mensagem_feriado', v_e.mensagem_feriado,
+      'nps_ativo', v_e.nps_ativo, 'nps_pergunta', v_e.nps_pergunta, 'nps_agradecimento', v_e.nps_agradecimento,
+      'inatividade_min', v_e.inatividade_min, 'inatividade_mensagem', v_e.inatividade_mensagem,
+      'menu_ativo', v_e.menu_ativo, 'menu_mensagem', v_e.menu_mensagem, 'alerta_espera_min', v_e.alerta_espera_min,
+      'optout_mensagem', v_e.optout_mensagem, 'optin_mensagem', v_e.optin_mensagem,
+      'confirmar_leitura', v_e.confirmar_leitura, 'assinar_mensagens', v_e.assinar_mensagens)),
+    'equipes', coalesce((select jsonb_agg(jsonb_strip_nulls(jsonb_build_object('nome', d.nome, 'cor', d.cor_identificacao,
+        'horario_inicio', d.horario_inicio, 'horario_fim', d.horario_fim)) order by d.nome)
+      from public.departamentos d where d.empresa_id = v_e.id), '[]'),
+    'motivos', coalesce((select jsonb_agg(jsonb_strip_nulls(jsonb_build_object('tipo', m.tipo, 'nome', m.nome, 'pesquisa_nps', m.pesquisa_nps,
+        'duracao_max_min', m.duracao_max_min)) order by m.tipo, m.ordem, m.nome)
+      from public.motivos m where m.empresa_id = v_e.id and m.ativo), '[]'),
+    'respostas', coalesce((select jsonb_agg(jsonb_strip_nulls(jsonb_build_object('atalho', r.atalho, 'conteudo', r.conteudo, 'grupo', r.grupo,
+        'equipe', d.nome)) order by r.atalho)
+      from public.respostas_rapidas r left join public.departamentos d on d.id = r.departamento_id where r.empresa_id = v_e.id), '[]'),
+    'etiquetas', coalesce((select jsonb_agg(jsonb_build_object('nome', t.nome, 'cor', t.cor_identificacao) order by t.nome)
+      from public.etiquetas t where t.empresa_id = v_e.id), '[]'),
+    'variaveis', coalesce((select jsonb_agg(jsonb_build_object('rotulo', c.rotulo, 'ordem', c.ordem) order by c.ordem)
+      from public.campos_personalizados c where c.empresa_id = v_e.id and c.ativo), '[]'),
+    'feriados', coalesce((select jsonb_agg(jsonb_build_object('data', f.data, 'nome', f.nome, 'anual', f.anual) order by f.data)
+      from public.feriados f where f.empresa_id = v_e.id), '[]'),
+    'menu', coalesce((select jsonb_agg(jsonb_strip_nulls(jsonb_build_object('rotulo', o.rotulo, 'equipe', d.nome, 'resposta', o.resposta)) order by o.numero)
+      from public.menu_opcoes o join public.departamentos d on d.id = o.departamento_id where o.empresa_id = v_e.id), '[]'));
+end $$;
+
+create or replace function public.importar_configuracao(p_config jsonb)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_eu  public.usuarios := privado.fn_exigir_usuario();
+  v_emp uuid;
+  e     jsonb := coalesce(p_config -> 'empresa', '{}');
+  v_n   jsonb := '{}';
+  c     int;
+begin
+  if v_eu.funcao <> 'admin' then raise exception 'Apenas administradores importam configurações.' using errcode = '42501'; end if;
+  if coalesce(p_config ->> 'formato', '') <> 'ligazap-configuracao' then
+    raise exception 'Arquivo não reconhecido: use um arquivo exportado pelo LigaZap ou um pacote pronto.' using errcode = '22023';
+  end if;
+  v_emp := v_eu.empresa_id;
+
+  -- Textos e opções da empresa: só os campos que vieram no arquivo
+  update public.empresas set
+    saudacao_automatica = case when e ? 'saudacao_automatica' then e ->> 'saudacao_automatica' else saudacao_automatica end,
+    fila_mensagem = case when e ? 'fila_mensagem' then e ->> 'fila_mensagem' else fila_mensagem end,
+    fila_intervalo_min = case when e ? 'fila_intervalo_min' then (e ->> 'fila_intervalo_min')::int else fila_intervalo_min end,
+    horario_inicio = case when e ? 'horario_inicio' then (e ->> 'horario_inicio')::time else horario_inicio end,
+    horario_fim = case when e ? 'horario_fim' then (e ->> 'horario_fim')::time else horario_fim end,
+    dias_semana = case when e ? 'dias_semana' then array(select jsonb_array_elements_text(e -> 'dias_semana')::smallint) else dias_semana end,
+    mensagem_fora_expediente = case when e ? 'mensagem_fora_expediente' then e ->> 'mensagem_fora_expediente' else mensagem_fora_expediente end,
+    mensagem_feriado = case when e ? 'mensagem_feriado' then e ->> 'mensagem_feriado' else mensagem_feriado end,
+    nps_ativo = case when e ? 'nps_ativo' then (e ->> 'nps_ativo')::boolean else nps_ativo end,
+    nps_pergunta = case when e ? 'nps_pergunta' then e ->> 'nps_pergunta' else nps_pergunta end,
+    nps_agradecimento = case when e ? 'nps_agradecimento' then e ->> 'nps_agradecimento' else nps_agradecimento end,
+    inatividade_min = case when e ? 'inatividade_min' then (e ->> 'inatividade_min')::int else inatividade_min end,
+    inatividade_mensagem = case when e ? 'inatividade_mensagem' then e ->> 'inatividade_mensagem' else inatividade_mensagem end,
+    menu_mensagem = case when e ? 'menu_mensagem' then e ->> 'menu_mensagem' else menu_mensagem end,
+    alerta_espera_min = case when e ? 'alerta_espera_min' then (e ->> 'alerta_espera_min')::int else alerta_espera_min end,
+    optout_mensagem = case when e ? 'optout_mensagem' then e ->> 'optout_mensagem' else optout_mensagem end,
+    optin_mensagem = case when e ? 'optin_mensagem' then e ->> 'optin_mensagem' else optin_mensagem end,
+    confirmar_leitura = case when e ? 'confirmar_leitura' then (e ->> 'confirmar_leitura')::boolean else confirmar_leitura end,
+    assinar_mensagens = case when e ? 'assinar_mensagens' then (e ->> 'assinar_mensagens')::boolean else assinar_mensagens end
+  where id = v_emp;
+
+  with ins as (
+    insert into public.departamentos (empresa_id, nome, cor_identificacao, horario_inicio, horario_fim)
+    select v_emp, btrim(x ->> 'nome'), coalesce(x ->> 'cor', '#00a884'), (x ->> 'horario_inicio')::time, (x ->> 'horario_fim')::time
+    from jsonb_array_elements(coalesce(p_config -> 'equipes', '[]')) x
+    where coalesce(btrim(x ->> 'nome'), '') <> ''
+    on conflict (empresa_id, nome) do nothing returning 1)
+  select count(*) into c from ins;
+  v_n := v_n || jsonb_build_object('equipes', c);
+
+  with ins as (
+    insert into public.motivos (empresa_id, tipo, nome, pesquisa_nps, duracao_max_min)
+    select v_emp, x ->> 'tipo', btrim(x ->> 'nome'), coalesce((x ->> 'pesquisa_nps')::boolean, true), (x ->> 'duracao_max_min')::int
+    from jsonb_array_elements(coalesce(p_config -> 'motivos', '[]')) x
+    where x ->> 'tipo' in ('encerramento', 'pausa') and coalesce(btrim(x ->> 'nome'), '') <> ''
+    on conflict (empresa_id, tipo, nome) do nothing returning 1)
+  select count(*) into c from ins;
+  v_n := v_n || jsonb_build_object('motivos', c);
+
+  with ins as (
+    insert into public.respostas_rapidas (empresa_id, atalho, conteudo, grupo, departamento_id)
+    select v_emp, lower(btrim(x ->> 'atalho')), x ->> 'conteudo', nullif(btrim(x ->> 'grupo'), ''),
+           (select d.id from public.departamentos d where d.empresa_id = v_emp and d.nome = x ->> 'equipe')
+    from jsonb_array_elements(coalesce(p_config -> 'respostas', '[]')) x
+    where coalesce(x ->> 'atalho', '') ~ '^[a-zA-Z0-9_-]{1,30}$' and coalesce(btrim(x ->> 'conteudo'), '') <> ''
+    on conflict (empresa_id, atalho) do nothing returning 1)
+  select count(*) into c from ins;
+  v_n := v_n || jsonb_build_object('respostas', c);
+
+  with ins as (
+    insert into public.etiquetas (empresa_id, nome, cor_identificacao)
+    select v_emp, btrim(x ->> 'nome'), coalesce(x ->> 'cor', '#00a884')
+    from jsonb_array_elements(coalesce(p_config -> 'etiquetas', '[]')) x
+    where coalesce(btrim(x ->> 'nome'), '') <> ''
+    on conflict (empresa_id, nome) do nothing returning 1)
+  select count(*) into c from ins;
+  v_n := v_n || jsonb_build_object('etiquetas', c);
+
+  with ins as (
+    insert into public.campos_personalizados (empresa_id, rotulo, ordem)
+    select v_emp, btrim(x ->> 'rotulo'), coalesce((x ->> 'ordem')::int, 0)
+    from jsonb_array_elements(coalesce(p_config -> 'variaveis', '[]')) x
+    where coalesce(btrim(x ->> 'rotulo'), '') <> ''
+    on conflict (empresa_id, rotulo) do nothing returning 1)
+  select count(*) into c from ins;
+  v_n := v_n || jsonb_build_object('variaveis', c);
+
+  with ins as (
+    insert into public.feriados (empresa_id, data, nome, anual)
+    select v_emp, (x ->> 'data')::date, btrim(x ->> 'nome'), coalesce((x ->> 'anual')::boolean, false)
+    from jsonb_array_elements(coalesce(p_config -> 'feriados', '[]')) x
+    where x ->> 'data' is not null and coalesce(btrim(x ->> 'nome'), '') <> ''
+    on conflict (empresa_id, data) do nothing returning 1)
+  select count(*) into c from ins;
+  v_n := v_n || jsonb_build_object('feriados', c);
+
+  -- Menu: só se a empresa ainda não tem opções (não mistura dois menus)
+  c := 0;
+  if not exists (select 1 from public.menu_opcoes where empresa_id = v_emp) then
+    with ins as (
+      insert into public.menu_opcoes (empresa_id, numero, rotulo, departamento_id, resposta)
+      select v_emp, row_number() over (order by o)::smallint, btrim(x ->> 'rotulo'), d.id, nullif(btrim(x ->> 'resposta'), '')
+      from jsonb_array_elements(coalesce(p_config -> 'menu', '[]')) with ordinality as t(x, o)
+      join public.departamentos d on d.empresa_id = v_emp and d.nome = x ->> 'equipe'
+      where coalesce(btrim(x ->> 'rotulo'), '') <> ''
+      limit 9 returning 1)
+    select count(*) into c from ins;
+  end if;
+  v_n := v_n || jsonb_build_object('menu', c);
+  return v_n;
 end $$;
 
 -- 4.5 Ao inserir mensagem: atualiza prévia, horário e contador de não lidas do ticket
@@ -2764,7 +3035,7 @@ declare
 begin
   if v_n = 0 then raise exception 'Escolha pelo menos um contato.' using errcode = '22023'; end if;
   if v_n > 500 then raise exception 'Agende para no máximo 500 contatos por vez.' using errcode = '22023'; end if;
-  if v_n > 1 and not privado.fn_is_gestor() then
+  if v_n > 1 and not privado.fn_tem_permissao('agendar_em_massa') then
     raise exception 'Apenas administradores e supervisores agendam para vários contatos.' using errcode = '42501';
   end if;
   if p_enviar_em is null or p_enviar_em < now() - interval '1 minute' then
@@ -3107,7 +3378,7 @@ begin
   if p_fim - p_inicio > 366 then
     raise exception 'Escolha um período de até 1 ano.' using errcode = '22023';
   end if;
-  if not privado.fn_is_gestor() then
+  if not privado.fn_tem_permissao('relatorios_empresa') then
     p_usuario_id := v_eu.id; -- atendente: só os próprios números
   end if;
   select fuso into v_fuso from public.empresas where id = v_eu.empresa_id;
@@ -3279,7 +3550,11 @@ grant select, delete                on public.convites to authenticated;
 grant select                        on public.atendimentos_sinais to authenticated;
 
 grant select, delete                on public.respostas_rapidas to authenticated;
-grant insert (atalho, conteudo, grupo), update (atalho, conteudo, grupo) on public.respostas_rapidas to authenticated;
+grant insert (atalho, conteudo, grupo, departamento_id, midia_caminho, midia_mime, midia_nome, midia_tamanho),
+      update (atalho, conteudo, grupo, departamento_id, midia_caminho, midia_mime, midia_nome, midia_tamanho) on public.respostas_rapidas to authenticated;
+grant select, delete                on public.perfis_acesso to authenticated;
+grant select                        on public.modelos_pedidos to authenticated;
+grant insert (nome, permissoes), update (nome, permissoes) on public.perfis_acesso to authenticated;
 
 grant select, delete                on public.anotacoes to authenticated;
 
@@ -3316,7 +3591,7 @@ grant execute on function
   privado.fn_usuario_atual_id(), privado.fn_empresa_atual(), privado.fn_is_admin(),
   privado.fn_is_gestor(), privado.fn_meus_departamentos(),
   privado.fn_pode_ver_atendimento(uuid), privado.fn_pode_responder(uuid), privado.fn_uuid_ou_nulo(text),
-  privado.fn_pode_ver_midia_agendada(text)
+  privado.fn_pode_ver_midia_agendada(text), privado.fn_tem_permissao(text)
 to authenticated;
 
 -- RPCs públicas da aplicação
@@ -3342,6 +3617,7 @@ grant execute on function
   public.reagir_mensagem(uuid, text),
   public.criar_agendamento(timestamptz, uuid, uuid, uuid[], text, uuid, text[], text, date, int, text, text, text, bigint),
   public.salvar_menu_opcoes(jsonb), public.definir_opt_out(uuid, boolean), public.painel_supervisao(),
+  public.minhas_permissoes(), public.definir_perfil_acesso(uuid, uuid), public.exportar_configuracao(), public.importar_configuracao(jsonb),
   public.fornecedor_eu(), public.fornecedor_empresas(), public.fornecedor_criar_empresa(text, text, uuid, int),
   public.fornecedor_atualizar_empresa(uuid, text, uuid, int, date, boolean), public.fornecedor_convite_admin(uuid, text),
   public.fornecedor_planos(), public.fornecedor_salvar_plano(uuid, text, numeric, numeric, boolean), public.minha_licenca(),
@@ -3404,6 +3680,8 @@ alter table public.grupo_contato_membros enable row level security;
 alter table public.contato_vinculos      enable row level security;
 alter table public.feriados              enable row level security;
 alter table public.menu_opcoes           enable row level security;
+alter table public.perfis_acesso         enable row level security;
+alter table public.modelos_pedidos       enable row level security;
 alter table public.planos                enable row level security;  -- sem políticas: só pelas RPCs do fornecedor
 alter table public.config_registros      enable row level security;
 
@@ -3420,7 +3698,7 @@ begin
                                'campos_personalizados','grupos_contatos','grupo_contato_membros',
                                'contato_vinculos','registros_lgpd','mensagens_favoritas','agendamentos',
                                'agendamento_destinos','pausas_registro','pausas_escala','presencas',
-                               'feriados','config_registros','menu_opcoes')
+                               'feriados','config_registros','menu_opcoes','perfis_acesso','modelos_pedidos')
   loop
     execute format('drop policy if exists %I on public.%I', p.policyname, p.tablename);
   end loop;
@@ -3486,7 +3764,7 @@ create policy contatos_update on public.contatos for update to authenticated
   using (empresa_id = (select privado.fn_empresa_atual()))
   with check (empresa_id = (select privado.fn_empresa_atual()));
 create policy contatos_delete on public.contatos for delete to authenticated
-  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_gestor()));
+  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_tem_permissao('gerenciar_contatos')));
 
 -- ATENDIMENTOS: leitura conforme a regra de visibilidade; alterações só via RPC
 create policy atendimentos_select on public.atendimentos for select to authenticated
@@ -3497,7 +3775,8 @@ create policy atendimentos_select on public.atendimentos for select to authentic
       or usuario_id = (select privado.fn_usuario_atual_id())
       or (status = 'pendente'
           and (departamento_id is null
-               or departamento_id in (select privado.fn_meus_departamentos())))
+               or departamento_id in (select privado.fn_meus_departamentos())
+               or (select privado.fn_tem_permissao('ver_todas_filas'))))
     )
   );
 create policy atendimentos_delete on public.atendimentos for delete to authenticated
@@ -3525,12 +3804,12 @@ create policy modelos_select on public.modelos_mensagem for select to authentica
 create policy respostas_select on public.respostas_rapidas for select to authenticated
   using (empresa_id = (select privado.fn_empresa_atual()));
 create policy respostas_insert on public.respostas_rapidas for insert to authenticated
-  with check (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_gestor()));
+  with check (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_tem_permissao('gerenciar_respostas')));
 create policy respostas_update on public.respostas_rapidas for update to authenticated
-  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_gestor()))
+  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_tem_permissao('gerenciar_respostas')))
   with check (empresa_id = (select privado.fn_empresa_atual()));
 create policy respostas_delete on public.respostas_rapidas for delete to authenticated
-  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_gestor()));
+  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_tem_permissao('gerenciar_respostas')));
 
 -- ANOTAÇÕES: são do contato; a equipe da empresa lê as de qualquer contato (continuidade entre
 -- atendimentos); escreve quem vê o ticket; edita e apaga o autor ou um gestor
@@ -3589,12 +3868,12 @@ create policy contato_etiquetas_delete on public.contato_etiquetas for delete to
 create policy grupos_contatos_select on public.grupos_contatos for select to authenticated
   using (empresa_id = (select privado.fn_empresa_atual()));
 create policy grupos_contatos_insert on public.grupos_contatos for insert to authenticated
-  with check (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_gestor()));
+  with check (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_tem_permissao('gerenciar_contatos')));
 create policy grupos_contatos_update on public.grupos_contatos for update to authenticated
-  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_gestor()))
+  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_tem_permissao('gerenciar_contatos')))
   with check (empresa_id = (select privado.fn_empresa_atual()));
 create policy grupos_contatos_delete on public.grupos_contatos for delete to authenticated
-  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_gestor()));
+  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_tem_permissao('gerenciar_contatos')));
 create policy grupo_contato_membros_select on public.grupo_contato_membros for select to authenticated
   using (empresa_id = (select privado.fn_empresa_atual()));
 create policy grupo_contato_membros_insert on public.grupo_contato_membros for insert to authenticated
@@ -3626,6 +3905,21 @@ create policy feriados_update on public.feriados for update to authenticated
   using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_admin()))
   with check (empresa_id = (select privado.fn_empresa_atual()));
 create policy feriados_delete on public.feriados for delete to authenticated
+  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_admin()));
+
+-- PEDIDOS DE MODELO: só administradores leem; criação só pela RPC pedir_modelo
+create policy modelos_pedidos_select on public.modelos_pedidos for select to authenticated
+  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_admin()));
+
+-- PERFIS DE ACESSO: a empresa lê (o painel mostra as permissões); só administradores criam e alteram
+create policy perfis_acesso_select on public.perfis_acesso for select to authenticated
+  using (empresa_id = (select privado.fn_empresa_atual()));
+create policy perfis_acesso_insert on public.perfis_acesso for insert to authenticated
+  with check (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_admin()));
+create policy perfis_acesso_update on public.perfis_acesso for update to authenticated
+  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_admin()))
+  with check (empresa_id = (select privado.fn_empresa_atual()));
+create policy perfis_acesso_delete on public.perfis_acesso for delete to authenticated
   using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_admin()));
 
 -- MENU DE BOAS-VINDAS: a empresa lê; gravação só pela RPC salvar_menu_opcoes (admin)

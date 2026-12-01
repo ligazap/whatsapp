@@ -920,6 +920,46 @@ body.modo-relatorios #painel-lista, body.modo-relatorios #painel-chat, body.modo
 .optout-caixa.saiu { background: rgb(var(--cor-perigo) / .08); }
 .chip-optout { opacity: .75; text-decoration: line-through; text-decoration-color: rgb(var(--cor-perigo) / .6); }
 
+/* Primeiros passos, modelos e perfis */
+.pp-barra { height: 8px; border-radius: 999px; background: rgb(var(--cor-elevado)); margin-top: .5rem; overflow: hidden; }
+.pp-barra span { display: block; height: 100%; border-radius: 999px; background: rgb(var(--cor-destaque)); transition: width .4s; }
+.pp-lista { display: grid; gap: .45rem; }
+.pp-item { display: flex; align-items: center; gap: .75rem; padding: .6rem .75rem; border-radius: 10px; border: 1px solid rgb(var(--cor-borda)); }
+.pp-item b { display: block; font-size: .88rem; }
+.pp-item small { display: block; font-size: .74rem; color: rgb(var(--cor-suave)); }
+.pp-item.feito b { color: rgb(var(--cor-suave)); text-decoration: line-through; text-decoration-color: rgb(var(--cor-suave) / .5); }
+.pp-marca { width: 24px; height: 24px; border-radius: 999px; display: grid; place-items: center; flex-shrink: 0; font-size: .8rem; font-weight: 800;
+  border: 2px solid rgb(var(--cor-borda)); color: rgb(var(--texto-no-destaque)); }
+.pp-item.feito .pp-marca { background: rgb(var(--cor-destaque)); border-color: rgb(var(--cor-destaque)); }
+.pp-pacote { padding: .75rem; border-radius: 10px; border: 1px solid rgb(var(--cor-borda)); }
+.pp-pacote b { display: block; }
+.pp-pacote small { display: block; font-size: .74rem; color: rgb(var(--cor-suave)); line-height: 1.4; margin-top: .15rem; }
+.mod-cat { display: flex; gap: .5rem; align-items: flex-start; padding: .55rem .65rem; border-radius: 10px; border: 1px solid rgb(var(--cor-borda)); cursor: pointer; font-size: .82rem; }
+.mod-cat small { display: block; font-size: .72rem; color: rgb(var(--cor-suave)); line-height: 1.35; }
+.mod-cat:has(input:checked) { border-color: rgb(var(--cor-destaque)); background: rgb(var(--cor-destaque) / .06); }
+.mod-item { padding: .55rem .7rem; border-radius: 10px; border: 1px solid rgb(var(--cor-borda)); font-size: .82rem; }
+.mod-status { font-size: .68rem; font-weight: 700; padding: .08rem .45rem; border-radius: 999px; white-space: nowrap; }
+.mod-status.ok { background: rgb(var(--cor-destaque) / .14); color: rgb(var(--cor-destaque-forte)); }
+.mod-status.espera { background: rgb(var(--cor-aviso) / .14); color: rgb(var(--cor-aviso)); }
+.mod-status.ruim { background: rgb(var(--cor-perigo) / .12); color: rgb(var(--cor-perigo)); }
+.canal-saude { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .5rem; margin-top: .6rem; padding: .6rem .7rem; border-radius: 10px; background: rgb(var(--cor-elevado) / .6); }
+.canal-saude small { display: block; font-size: .68rem; color: rgb(var(--cor-suave)); }
+.canal-saude b { font-size: .8rem; }
+.perfil-perm { display: flex; gap: .5rem; align-items: flex-start; font-size: .8rem; cursor: pointer; }
+.perfil-perm small { display: block; font-size: .7rem; color: rgb(var(--cor-suave)); }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* Textos das Configurações: inserir variável, aviso e prévia "como o paciente recebe" */
+.txt-ferramentas { display: grid; gap: .4rem; margin-top: .4rem; }
+.txt-chip { font-size: .7rem; font-weight: 600; font-family: ui-monospace, monospace; padding: .12rem .45rem; border-radius: 6px;
+  background: rgb(var(--cor-destaque) / .1); color: rgb(var(--cor-destaque-forte)); }
+.txt-chip:hover { background: rgb(var(--cor-destaque) / .2); }
+.txt-aviso { font-size: .74rem; font-weight: 600; color: rgb(var(--cor-aviso)); }
+.txt-previa { padding: .6rem .7rem; border-radius: 10px; background: rgb(var(--cor-chat)); }
+.txt-previa > span { display: block; font-size: .66rem; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: rgb(var(--cor-suave)); margin-bottom: .35rem; }
+.txt-balao { display: inline-block; max-width: 90%; font-size: .82rem; line-height: 1.45; padding: .45rem .65rem; border-radius: 10px;
+  border-top-left-radius: 3px; background: rgb(var(--cor-bolha-entrada)); box-shadow: 0 1px 1px rgb(0 0 0 / .08); white-space: normal; overflow-wrap: anywhere; }
+
 /* Painel de supervisão (TV): sempre escuro, letras grandes, estado com ícone + texto */
 .sup-corpo { min-height: 100vh; background: radial-gradient(80% 60% at 0% 0%, rgb(0 168 132 / .12), transparent 60%), #070b0c; color: #e9edef; font-family: 'Inter', system-ui, sans-serif; }
 .sup-suave { color: rgb(233 237 239 / .55); }

@@ -81,6 +81,67 @@ end $$;
 revoke all on function public.sincronizar_modelos() from public, anon;
 grant execute on function public.sincronizar_modelos() to authenticated;
 
+-- "Testar conexão" do canal (admin): o backend consulta a Meta e grava a saúde do número em canais.meta_*
+create or replace function public.verificar_canal(p_canal_id uuid)
+returns void language plpgsql security definer set search_path = '' as $$
+declare v_eu public.usuarios := privado.fn_exigir_usuario();
+begin
+  if v_eu.funcao <> 'admin' then
+    raise exception 'Apenas administradores podem testar canais.' using errcode = '42501';
+  end if;
+  if not exists (select 1 from public.canais where id = p_canal_id and empresa_id = v_eu.empresa_id) then
+    raise exception 'Canal inválido.' using errcode = '22023';
+  end if;
+  perform privado.fn_avisar_backend(jsonb_build_object('tipo', 'verificar_canal', 'canal_id', p_canal_id));
+end $$;
+
+-- Novo modelo de mensagem (admin): valida aqui, o backend envia à Meta para aprovação
+create or replace function public.pedir_modelo(p_canal_id uuid, p_nome text, p_categoria text, p_corpo text,
+                                               p_exemplos text[] default '{}', p_idioma text default 'pt_BR')
+returns uuid language plpgsql security definer set search_path = '' as $$
+declare
+  v_eu    public.usuarios := privado.fn_exigir_usuario();
+  v_nome  text := lower(btrim(coalesce(p_nome, '')));
+  v_corpo text := btrim(coalesce(p_corpo, ''));
+  v_nums  int[];
+  v_qtd   int;
+  v_id    uuid;
+begin
+  if v_eu.funcao <> 'admin' then raise exception 'Apenas administradores criam modelos.' using errcode = '42501'; end if;
+  if not exists (select 1 from public.canais where id = p_canal_id and empresa_id = v_eu.empresa_id and coalesce(waba_id_meta, '') <> '') then
+    raise exception 'Canal inválido ou sem o ID da conta do WhatsApp (WABA).' using errcode = '22023';
+  end if;
+  if v_nome !~ '^[a-z0-9_]+$' or char_length(v_nome) > 512 then
+    raise exception 'Nome do modelo: só letras minúsculas sem acento, números e _ (ex.: lembrete_consulta).' using errcode = '22023';
+  end if;
+  if coalesce(p_categoria, '') not in ('UTILITY', 'MARKETING') then raise exception 'Categoria inválida.' using errcode = '22023'; end if;
+  if char_length(v_corpo) not between 1 and 1024 then raise exception 'O texto deve ter de 1 a 1024 caracteres.' using errcode = '22023'; end if;
+  if exists (select 1 from public.modelos_mensagem where canal_id = p_canal_id and nome = v_nome and idioma = coalesce(p_idioma, 'pt_BR'))
+     or exists (select 1 from public.modelos_pedidos where canal_id = p_canal_id and nome = v_nome and status <> 'erro') then
+    raise exception 'Já existe um modelo com esse nome neste canal.' using errcode = '23505';
+  end if;
+  -- Variáveis {{1}}, {{2}}… em sequência, uma amostra para cada (a Meta exige), e o texto não começa nem termina nelas
+  select coalesce(array_agg(distinct (m[1])::int order by (m[1])::int), '{}') into v_nums from regexp_matches(v_corpo, '[{][{]([0-9]+)[}][}]', 'g') m;
+  v_qtd := coalesce(array_length(v_nums, 1), 0);
+  if v_qtd > 0 and v_nums <> (select array_agg(g order by g) from generate_series(1, v_qtd) g) then
+    raise exception 'Numere as variáveis em sequência: {{1}}, {{2}}, {{3}}…' using errcode = '22023';
+  end if;
+  if v_qtd > 0 and (v_corpo ~ '^[{][{][0-9]+[}][}]' or v_corpo ~ '[{][{][0-9]+[}][}][.!?]?$') then
+    raise exception 'A Meta não aceita texto que começa ou termina com uma variável. Escreva algo antes e depois.' using errcode = '22023';
+  end if;
+  if coalesce(array_length(p_exemplos, 1), 0) <> v_qtd or exists (select 1 from unnest(coalesce(p_exemplos, '{}')) x where btrim(x) = '') then
+    raise exception 'Preencha um exemplo para cada variável ({{1}}, {{2}}…).' using errcode = '22023';
+  end if;
+  insert into public.modelos_pedidos (empresa_id, canal_id, nome, idioma, categoria, corpo, exemplos, criado_por)
+  values (v_eu.empresa_id, p_canal_id, v_nome, coalesce(p_idioma, 'pt_BR'), p_categoria, v_corpo, coalesce(p_exemplos, '{}'), v_eu.id)
+  returning id into v_id;
+  perform privado.fn_avisar_backend(jsonb_build_object('tipo', 'criar_modelo', 'pedido_id', v_id));
+  return v_id;
+end $$;
+
+revoke all on function public.verificar_canal(uuid), public.pedir_modelo(uuid, text, text, text, text[], text) from public, anon;
+grant execute on function public.verificar_canal(uuid), public.pedir_modelo(uuid, text, text, text, text[], text) to authenticated;
+
 -- Sincronização automática dos modelos de todas as empresas, de hora em hora
 select cron.schedule(
   'ligazap-sincronizar-modelos',
@@ -132,6 +193,21 @@ create policy ligazap_midias_agendamento_ler on storage.objects for select to au
          and (storage.foldername(name))[1] = (select privado.fn_empresa_atual())::text
          and (storage.foldername(name))[2] = 'agendamentos'
          and privado.fn_pode_ver_midia_agendada(name));
+
+-- Arquivos das respostas rápidas: <empresa>/respostas/<uuid>/<arquivo>. A empresa toda lê (para enviar);
+-- envia quem pode gerenciar respostas.
+drop policy if exists ligazap_midias_respostas_enviar on storage.objects;
+create policy ligazap_midias_respostas_enviar on storage.objects for insert to authenticated
+  with check (bucket_id = 'midias'
+              and (storage.foldername(name))[1] = (select privado.fn_empresa_atual())::text
+              and (storage.foldername(name))[2] = 'respostas'
+              and privado.fn_uuid_ou_nulo((storage.foldername(name))[3]) is not null
+              and privado.fn_tem_permissao('gerenciar_respostas'));
+drop policy if exists ligazap_midias_respostas_ler on storage.objects;
+create policy ligazap_midias_respostas_ler on storage.objects for select to authenticated
+  using (bucket_id = 'midias'
+         and (storage.foldername(name))[1] = (select privado.fn_empresa_atual())::text
+         and (storage.foldername(name))[2] = 'respostas');
 
 -- Varredura a cada minuto (cron.schedule com o mesmo nome substitui o agendamento)
 select cron.schedule(

@@ -107,8 +107,8 @@ avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy co
 
 ### Testes (rode antes de todo commit que mexa no código)
 ```bash
-tests/sql/run.sh                 # banco: 278 de segurança + 112 de integração (Postgres local do hook)
-cd backend && npm test           # webhook: 48 testes, com Supabase falso e Meta simulada
+tests/sql/run.sh                 # banco: 304 de segurança + 125 de integração (Postgres local do hook)
+cd backend && npm test           # webhook: 52 testes, com Supabase falso e Meta simulada
 ```
 O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem.
 **Mudou classes do Tailwind no HTML/JS?** Rode `npm run css` e versione `css/tailwind.css`: o CI confere
@@ -355,3 +355,22 @@ select jobname, schedule, active from cron.job;
 - ✅ Painel de supervisão para TV (`supervisao.html` + `js/supervisao.js`, menu do atendente só para gestores): RPC
   `painel_supervisao()` (gestor) com fila por equipe (quantidade, maior espera, protocolos), em atendimento, esperando
   resposta, números de hoje no fuso da empresa e situação de cada atendente; nunca nome ou texto de paciente. Atualiza a cada 15 s.
+- ✅ Configurações, lote de melhorias (dez/2026):
+  1. **Primeiros passos** (`js/config/primeiros-passos.js`): checklist de 10 itens com atalho para cada seção; as Configurações
+     do admin abrem nele enquanto a empresa não estiver pronta.
+  2. **Pacotes prontos e backup** (`js/config/pacotes.js`, RPCs `exportar_configuracao`/`importar_configuracao`, só admin):
+     importar só ACRESCENTA (on conflict do nothing por nome; menu só se não houver); textos da empresa só mudam se vierem.
+     Exportação sem contatos, conversas, usuários, arquivos ou token.
+  3/4. **Prévia e variáveis** (`js/config/textos.js`): chips "inserir {{x}}", aviso de variável desconhecida/obrigatória e
+     balão "como o paciente recebe" nos textos automáticos e nas respostas rápidas.
+  7. **Respostas por equipe e com anexo**: `respostas_rapidas.departamento_id` (nula = todas) e `midia_*` em
+     `<empresa>/respostas/<uuid>/` (trigger `fn_resposta_antes_gravar`; Storage: lê a empresa, envia quem gerencia respostas).
+     No chat, o arquivo é copiado para a pasta da conversa e enviado após confirmação.
+  8. **Saúde do número**: RPC `verificar_canal` → backend `verificarCanal` grava `canais.meta_*` (qualidade, limite, nome,
+     situação, erro); também roda na sincronização de hora em hora.
+  9. **Criar modelos** (Configurações → Modelos de mensagem): RPC `pedir_modelo` valida (nome técnico, {{n}} em sequência,
+     exemplo por variável, não começa/termina em variável) e grava `modelos_pedidos`; o backend (`criarModeloNaMeta`) envia à
+     Meta e sincroniza. Erro da Meta usa `error_user_msg`. RPCs de backend ficam no `integracao.sql`.
+  11. **Perfis de permissão** (`perfis_acesso`, `usuarios.perfil_acesso_id`, RPCs `definir_perfil_acesso`/`minhas_permissoes`):
+     permissões extras para atendentes (`ver_todas_filas`, `relatorios_empresa`, `agendar_em_massa`, `gerenciar_contatos`,
+     `gerenciar_respostas`, `painel_supervisao`), conferidas no banco por `privado.fn_tem_permissao` (gestor tem todas).

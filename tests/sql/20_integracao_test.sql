@@ -503,6 +503,41 @@ select teste.ok('painel de outra empresa não mostra a fila de A',
 select teste.falha('outra empresa não marca opt-out em contato de A', format($$select public.definir_opt_out(%L, false)$$, :'c_opt'), 'não encontrado');
 reset role;
 
+-- Criar modelo pelo painel e testar a conexão do canal
+update public.canais set waba_id_meta = coalesce(waba_id_meta, 'WABA_TESTE') where id = :'canal';
+select coalesce(max(id), 0) as n_mod from net.chamadas \gset
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select teste.falha('nome de modelo com maiúscula/espaço é recusado', format($$select public.pedir_modelo(%L, 'Lembrete Consulta', 'UTILITY', 'Olá')$$, :'canal'), 'minúsculas');
+select teste.falha('variáveis fora de sequência são recusadas', format($$select public.pedir_modelo(%L, 'lembrete_x', 'UTILITY', 'Olá {{1}}, sua consulta é {{3}}, ok?', array['Ana','amanhã'])$$, :'canal'), 'sequência');
+select teste.falha('texto terminando em variável é recusado', format($$select public.pedir_modelo(%L, 'lembrete_y', 'UTILITY', 'Sua consulta é {{1}}', array['amanhã'])$$, :'canal'), 'começa ou termina');
+select teste.falha('falta exemplo para a variável', format($$select public.pedir_modelo(%L, 'lembrete_z', 'UTILITY', 'Olá {{1}}, tudo bem?')$$, :'canal'), 'exemplo');
+select public.pedir_modelo(:'canal', 'lembrete_consulta', 'UTILITY', 'Olá {{1}}, lembramos da sua consulta em {{2}}. Responda SIM para confirmar.', array['Maria', '10/12 às 9h']) as pedido \gset
+reset role;
+select teste.ok('pedido de modelo gravado e o backend avisado',
+  exists (select 1 from public.modelos_pedidos where id = :'pedido' and status = 'pendente' and exemplos = array['Maria', '10/12 às 9h'])
+  and exists (select 1 from net.chamadas where id > :n_mod and body ->> 'tipo' = 'criar_modelo' and body ->> 'pedido_id' = :'pedido'));
+set role authenticated;
+select teste.falha('nome repetido no mesmo canal é recusado', format($$select public.pedir_modelo(%L, 'lembrete_consulta', 'UTILITY', 'Outro texto aqui.')$$, :'canal'), 'Já existe');
+select teste.passa('admin testa a conexão do canal', format($$select public.verificar_canal(%L)$$, :'canal'));
+reset role;
+select teste.ok('teste de conexão chega ao backend', exists (select 1 from net.chamadas where id > :n_mod and body ->> 'tipo' = 'verificar_canal'));
+set role authenticated;
+select teste.falha('ninguém cria pedido direto na tabela', format($$insert into public.modelos_pedidos (canal_id, nome, categoria, corpo) values (%L, 'x', 'UTILITY', 'x')$$, :'canal'), 'permission denied');
+reset role;
+update public.usuarios set funcao = 'atendente' where email = 'sergio@loja-a.com';
+select set_config('request.jwt.claim.sub', teste.uid('sergio@loja-a.com'), false);
+set role authenticated;
+select teste.falha('atendente não cria modelo', format($$select public.pedir_modelo(%L, 'qualquer', 'UTILITY', 'Olá.')$$, :'canal'), 'Apenas administradores');
+select teste.falha('atendente não testa canal', format($$select public.verificar_canal(%L)$$, :'canal'), 'Apenas administradores');
+select teste.ok('atendente não vê os pedidos de modelo', (select count(*) = 0 from public.modelos_pedidos));
+reset role;
+update public.usuarios set funcao = 'admin' where email = 'sergio@loja-a.com';
+select set_config('request.jwt.claim.sub', teste.uid('bruno@loja-b.com'), false);
+set role authenticated;
+select teste.falha('outra empresa não usa o canal de A', format($$select public.verificar_canal(%L)$$, :'canal'), 'Canal inválido');
+reset role;
+
 -- Favoritas, encaminhada e horários de entrega
 select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
 set role authenticated;

@@ -166,6 +166,20 @@ async function tratarRequisicao({ method, query = {}, headers = {}, rawBody = ''
     }
   }
 
+  // --- Testar conexão do canal e criar modelo (pedidos do painel) ---------------
+  if (corpo.tipo === 'verificar_canal' || corpo.tipo === 'criar_modelo') {
+    if (!segredoIgual(headers['x-webhook-secret'], process.env.SUPABASE_WEBHOOK_SECRET)) {
+      return { status: 401, body: 'Segredo inválido', registro: { origem: 'modelos', detalhe: 'segredo diferente do SUPABASE_WEBHOOK_SECRET' } };
+    }
+    try {
+      const r = corpo.tipo === 'verificar_canal' ? await verificarCanal(corpo.canal_id) : await criarModeloNaMeta(corpo.pedido_id);
+      return { status: 200, body: r, registro: { origem: 'modelos', detalhe: `${corpo.tipo}: ${JSON.stringify(r)}` } };
+    } catch (e) {
+      console.error(`[${corpo.tipo}] erro:`, e);
+      return { status: 500, body: { ok: false, erro: e.message }, registro: { origem: 'modelos', detalhe: `${corpo.tipo}: erro: ${e.message}` } };
+    }
+  }
+
   return { status: 400, body: 'Evento não reconhecido', registro: { origem: 'desconhecida', detalhe: rawBody.slice(0, 200) } };
 }
 
@@ -923,8 +937,80 @@ export async function sincronizarModelos({ empresaId } = {}) {
     resultado.canais += 1;
     resultado.modelos += linhas.length;
     resultado.removidos += sobras.length;
+    // Aproveita a rodada de hora em hora para atualizar a saúde do número
+    await verificarCanal(canal.id).catch((e) => resultado.erros.push(`${canal.nome}: saúde do número: ${e.message}`));
   }
   return resultado;
+}
+
+/**
+ * Saúde do número na Meta (qualidade, limite de envio, nome verificado, situação). Grava em canais.meta_*;
+ * em caso de erro grava a explicação em canais.meta_erro (o painel mostra) e não lança.
+ */
+export async function verificarCanal(canalId) {
+  const { data: canal, error } = await db().from('canais').select('id, nome, phone_number_id_meta').eq('id', canalId).maybeSingle();
+  if (error) throw error;
+  if (!canal) return { ok: false, erro: 'canal não encontrado' };
+  const gravar = (dados) => db().from('canais').update({ ...dados, meta_verificado_em: new Date().toISOString() }).eq('id', canal.id);
+  const token = await tokenDoCanal(canal.id);
+  if (!token || !canal.phone_number_id_meta) {
+    const erro = !token ? 'Sem token: configure o token do canal.' : 'Sem o Phone number ID da Meta.';
+    await gravar({ meta_erro: erro });
+    return { ok: false, erro };
+  }
+  const campos = 'display_phone_number,verified_name,quality_rating,messaging_limit_tier,name_status,status';
+  const resposta = await fetch(`https://graph.facebook.com/${GRAPH_API_VERSION}/${encodeURIComponent(canal.phone_number_id_meta)}?fields=${campos}`,
+    { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15000) });
+  const json = await resposta.json().catch(() => ({}));
+  if (!resposta.ok) {
+    const erro = traduzirErroMeta(json.error?.code ?? resposta.status, json.error?.message);
+    await gravar({ meta_erro: erro });
+    return { ok: false, erro };
+  }
+  const dados = {
+    meta_qualidade: json.quality_rating ?? null, meta_limite: json.messaging_limit_tier ?? null,
+    meta_nome_verificado: json.verified_name ?? null, meta_nome_status: json.name_status ?? null,
+    meta_status: json.status ?? null, meta_erro: null,
+  };
+  const { error: e2 } = await gravar(dados);
+  if (e2) throw e2;
+  return { ok: true, ...dados };
+}
+
+/** Envia à Meta um modelo pedido pelo painel (modelos_pedidos) e depois sincroniza a lista. */
+export async function criarModeloNaMeta(pedidoId) {
+  const { data: pedido, error } = await db().from('modelos_pedidos')
+    .select('id, empresa_id, canal_id, nome, idioma, categoria, corpo, exemplos, status').eq('id', pedidoId).maybeSingle();
+  if (error) throw error;
+  if (!pedido || pedido.status !== 'pendente') return { ok: false, erro: 'pedido não encontrado ou já enviado' };
+  const { data: canal } = await db().from('canais').select('id, waba_id_meta').eq('id', pedido.canal_id).maybeSingle();
+  const marcarErro = async (erro) => {
+    await db().from('modelos_pedidos').update({ status: 'erro', erro }).eq('id', pedido.id);
+    return { ok: false, erro };
+  };
+  const token = await tokenDoCanal(pedido.canal_id);
+  if (!token || !canal?.waba_id_meta) return marcarErro(!token ? 'Sem token: configure o token do canal.' : 'Canal sem o ID da conta do WhatsApp (WABA).');
+  const corpo = { type: 'BODY', text: pedido.corpo };
+  if (pedido.exemplos?.length) corpo.example = { body_text: [pedido.exemplos] };
+  const resposta = await fetch(`https://graph.facebook.com/${GRAPH_API_VERSION}/${encodeURIComponent(canal.waba_id_meta)}/message_templates`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: pedido.nome, language: pedido.idioma, category: pedido.categoria, components: [corpo] }),
+    signal: AbortSignal.timeout(20000),
+  });
+  const json = await resposta.json().catch(() => ({}));
+  if (!resposta.ok) {
+    // Para modelos, a Meta explica o motivo em error_user_msg (ex.: nome repetido, texto proibido); a tradução genérica
+    // do código 100 ("confira o número do cliente") enganaria.
+    const e = json.error ?? {};
+    const explicacao = e.error_user_msg ? `${e.error_user_title ? `${e.error_user_title}: ` : ''}${e.error_user_msg} (código ${e.code ?? resposta.status})`
+      : traduzirErroMeta(e.code ?? resposta.status, e.message);
+    return marcarErro(explicacao);
+  }
+  await db().from('modelos_pedidos').update({ status: 'enviado', meta_id: json.id ?? null, erro: null, enviado_em: new Date().toISOString() }).eq('id', pedido.id);
+  // Traz o modelo novo (em análise) para a lista
+  await sincronizarModelos({ empresaId: pedido.empresa_id }).catch((e) => console.warn('[criar_modelo] sincronização:', e.message));
+  return { ok: true, meta_id: json.id ?? null, status: json.status ?? null };
 }
 
 // ===========================================================================

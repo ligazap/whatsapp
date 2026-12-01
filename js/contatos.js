@@ -96,16 +96,16 @@ async function carregarGrupos() {
     membros.get(r.contato_id).add(r.grupo_id);
     total.set(r.grupo_id, (total.get(r.grupo_id) ?? 0) + 1);
   }
-  $('btn-novo-grupo').classList.toggle('hidden', !ctx.ehGestor());
+  $('btn-novo-grupo').classList.toggle('hidden', !ctx.podeGerenciar());
   $('lista-grupos-contatos').innerHTML = grupos.length
     ? grupos.map((x) => `
       <div class="filtro-contatos ${filtro === 'grupo' && grupoAtivo === x.id ? 'ativo' : ''}" data-grupo="${x.id}" role="button" tabindex="0">
         <span class="grupo-cor" style="background:${escaparHtml(x.cor_identificacao)}"></span>
         <span class="flex-1 truncate">${escaparHtml(x.nome)}</span>
         <span class="text-xs text-suave">${total.get(x.id) ?? 0}</span>
-        ${ctx.ehGestor() ? `<button type="button" class="link text-xs" data-editar-grupo="${x.id}" title="Editar grupo">✎</button>` : ''}
+        ${ctx.podeGerenciar() ? `<button type="button" class="link text-xs" data-editar-grupo="${x.id}" title="Editar grupo">✎</button>` : ''}
       </div>`).join('')
-    : `<p class="text-xs text-suave px-3">Nenhum grupo.${ctx.ehGestor() ? ' Crie no "+".' : ''}</p>`;
+    : `<p class="text-xs text-suave px-3">Nenhum grupo.${ctx.podeGerenciar() ? ' Crie no "+".' : ''}</p>`;
 }
 
 const SELECAO_ATENDIMENTO = 'id, codigo_ticket, status, criado_em, atualizado_em, contato_id';
@@ -268,7 +268,7 @@ export async function abrirFicha(contato) {
   $('ficha-nome').value = contato.nome;
   $('ficha-email').value = contato.email ?? '';
   $('ficha-observacoes').value = contato.observacoes ?? '';
-  $('btn-ficha-excluir').classList.toggle('hidden', !ctx.ehGestor());
+  $('btn-ficha-excluir').classList.toggle('hidden', !ctx.podeGerenciar());
   $('btn-ficha-exportar').classList.toggle('hidden', !ctx.ehAdmin());
   $('btn-ficha-anonimizar').classList.toggle('hidden', !ctx.ehAdmin() || contato.nome === 'Titular anonimizado');
   carregarOptout(contato.id);
@@ -479,7 +479,7 @@ async function criarContato(ev) {
 let grupoEditando = null;
 
 function abrirGrupo(grupo) {
-  if (!ctx.ehGestor()) return;
+  if (!ctx.podeGerenciar()) return;
   grupoEditando = grupo;
   $('titulo-modal-grupo').textContent = grupo ? 'Editar grupo' : 'Novo grupo de contatos';
   $('grupo-nome').value = grupo?.nome ?? '';

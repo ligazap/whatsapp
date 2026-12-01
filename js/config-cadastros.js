@@ -33,6 +33,9 @@ export function inicializarCadastros(opcoes) {
   $('lista-canais-config').addEventListener('click', cliqueCanais);
   $('lista-canais-config').addEventListener('change', mudarCanal);
   $('btn-salvar-retencao').addEventListener('click', salvarRetencao);
+  $('form-perfil-acesso').addEventListener('submit', salvarPerfil);
+  $('btn-perfil-cancelar').addEventListener('click', limparPerfil);
+  $('lista-perfis').addEventListener('click', cliquePerfis);
 }
 
 const admin = () => ctx.perfil().funcao === 'admin';
@@ -40,10 +43,10 @@ const admin = () => ctx.perfil().funcao === 'admin';
 /** Carrega e desenha as três abas (chamado ao abrir as Configurações). */
 export async function carregarCadastros() {
   const [u, d, m, c] = await Promise.all([
-    supabase.from('usuarios').select('id, nome, email, funcao, ativo, status_online').order('nome'),
+    supabase.from('usuarios').select('id, nome, email, funcao, ativo, status_online, perfil_acesso_id').order('nome'),
     supabase.from('departamentos').select('id, nome, cor_identificacao').order('nome'),
     supabase.from('usuario_departamentos').select('usuario_id, departamento_id'),
-    supabase.from('canais').select('id, nome, numero_whatsapp, phone_number_id_meta, waba_id_meta, status').order('nome'),
+    supabase.from('canais').select('id, nome, numero_whatsapp, phone_number_id_meta, waba_id_meta, status, meta_qualidade, meta_limite, meta_nome_verificado, meta_nome_status, meta_status, meta_verificado_em, meta_erro').order('nome'),
   ]);
   usuarios = u.data ?? [];
   departamentos = d.data ?? [];
@@ -51,6 +54,7 @@ export async function carregarCadastros() {
   canais = c.data ?? [];
   renderizarEquipes();
   if (admin()) {
+    await carregarPerfis();
     renderizarUsuarios();
     await Promise.all([carregarConvites(), renderizarCanais(), carregarPrivacidade()]);
   }
@@ -80,6 +84,76 @@ export async function carregarLicenca() {
     ${cheio ? '<p class="licenca-aviso">Todas as licenças estão em uso. Para convidar mais alguém, desative um usuário, revogue um convite ou contrate mais licenças com o fornecedor.</p>' : ''}`;
 }
 
+// ---------------------------------------------------------------- perfis de permissão
+export const PERMISSOES = {
+  ver_todas_filas: ['Ver a fila de todas as equipes', 'Além das equipes de que é membro.'],
+  relatorios_empresa: ['Relatórios da empresa toda', 'Sem isso, vê só os próprios números.'],
+  agendar_em_massa: ['Agendar para vários contatos', 'Grupos, planilha e até 500 contatos.'],
+  gerenciar_contatos: ['Gerenciar contatos', 'Excluir contatos e criar/editar grupos.'],
+  gerenciar_respostas: ['Gerenciar respostas rápidas', 'Criar, editar e apagar, com anexos.'],
+  painel_supervisao: ['Painel de supervisão (TV)', 'Fila, equipe e números do dia.'],
+};
+let perfis = [];
+
+async function carregarPerfis() {
+  const { data } = await supabase.from('perfis_acesso').select('id, nome, permissoes').order('nome');
+  perfis = data ?? [];
+  const usam = (id) => usuarios.filter((u) => u.perfil_acesso_id === id).length;
+  $('lista-perfis').innerHTML = perfis.length ? perfis.map((p) => `
+    <div class="cad-linha items-start">
+      <span class="min-w-0 flex-1"><b class="block text-sm">${escaparHtml(p.nome)}</b>
+        <small class="text-suave">${p.permissoes.length ? p.permissoes.map((k) => escaparHtml(PERMISSOES[k]?.[0] ?? k)).join(' · ') : 'Nenhuma permissão extra'} · ${usam(p.id)} pessoa(s)</small></span>
+      <button type="button" class="link text-xs" data-editar-perfil="${p.id}">Editar</button>
+      <button type="button" class="text-xs text-red-500" data-apagar-perfil="${p.id}">Apagar</button>
+    </div>`).join('') : '<p class="text-xs text-suave">Nenhum perfil ainda.</p>';
+  if (!$('perfil-acesso-permissoes').children.length) {
+    $('perfil-acesso-permissoes').innerHTML = Object.entries(PERMISSOES).map(([k, [t, d]]) => `
+      <label class="perfil-perm"><input type="checkbox" value="${k}" class="w-4 h-4 mt-0.5" /><span><b>${t}</b><small>${d}</small></span></label>`).join('');
+  }
+}
+
+function limparPerfil() {
+  $('form-perfil-acesso').reset();
+  $('perfil-acesso-id').value = '';
+  $('btn-perfil-salvar').textContent = 'Criar perfil';
+  $('btn-perfil-cancelar').classList.add('hidden');
+}
+
+async function salvarPerfil(ev) {
+  ev.preventDefault();
+  const id = $('perfil-acesso-id').value;
+  const dados = {
+    nome: $('perfil-acesso-nome').value.trim(),
+    permissoes: [...document.querySelectorAll('#perfil-acesso-permissoes input:checked')].map((el) => el.value),
+  };
+  const { error } = id ? await supabase.from('perfis_acesso').update(dados).eq('id', id) : await supabase.from('perfis_acesso').insert(dados);
+  if (error) return toast(error.code === '23505' ? 'Já existe um perfil com esse nome.' : error.message, 'erro');
+  toast(id ? 'Perfil atualizado. Vale no próximo acesso de quem o usa.' : 'Perfil criado. Escolha-o na lista de usuários.', 'sucesso', 3500);
+  limparPerfil();
+  await carregarPerfis();
+  renderizarUsuarios();
+}
+
+async function cliquePerfis(ev) {
+  const ed = ev.target.closest('[data-editar-perfil]');
+  const ap = ev.target.closest('[data-apagar-perfil]');
+  const p = perfis.find((x) => x.id === (ed ?? ap)?.dataset[ed ? 'editarPerfil' : 'apagarPerfil']);
+  if (!p) return;
+  if (ed) {
+    $('perfil-acesso-id').value = p.id;
+    $('perfil-acesso-nome').value = p.nome;
+    document.querySelectorAll('#perfil-acesso-permissoes input').forEach((el) => { el.checked = p.permissoes.includes(el.value); });
+    $('btn-perfil-salvar').textContent = 'Salvar perfil';
+    $('btn-perfil-cancelar').classList.remove('hidden');
+    $('perfil-acesso-nome').focus();
+    return;
+  }
+  if (!confirm(`Apagar o perfil "${p.nome}"? Quem o usa fica só com as permissões de atendente.`)) return;
+  const { error } = await supabase.from('perfis_acesso').delete().eq('id', p.id);
+  if (error) return toast(error.message, 'erro');
+  await carregarCadastros();
+}
+
 // ---------------------------------------------------------------- usuários
 function renderizarUsuarios() {
   const eu = ctx.perfil().id;
@@ -92,6 +166,9 @@ function renderizarUsuarios() {
       <select class="campo campo-sm w-auto" data-funcao="${u.id}" ${u.id === eu ? 'disabled title="Você não pode mudar a sua própria função"' : ''}>
         ${Object.entries(FUNCOES).map(([v, r]) => `<option value="${v}" ${u.funcao === v ? 'selected' : ''}>${r}</option>`).join('')}
       </select>
+      ${u.funcao === 'atendente' && perfis.length ? `<select class="campo campo-sm w-auto" data-perfil-usuario="${u.id}" aria-label="Perfil de permissão de ${escaparHtml(u.nome)}" title="Permissões extras">
+        <option value="">Sem perfil extra</option>${perfis.map((p) => `<option value="${p.id}" ${u.perfil_acesso_id === p.id ? 'selected' : ''}>${escaparHtml(p.nome)}</option>`).join('')}
+      </select>` : ''}
       <label class="flex items-center gap-1.5 text-xs shrink-0 ${u.id === eu ? 'invisible' : ''}" title="Desativado não entra mais no sistema">
         <input type="checkbox" data-ativo="${u.id}" ${u.ativo ? 'checked' : ''} ${u.id === eu ? 'disabled' : ''} /> Acesso
       </label>
@@ -99,6 +176,14 @@ function renderizarUsuarios() {
 }
 
 async function mudarUsuario(ev) {
+  const perfilSel = ev.target.closest('[data-perfil-usuario]');
+  if (perfilSel) {
+    const { error } = await supabase.rpc('definir_perfil_acesso', { p_usuario_id: perfilSel.dataset.perfilUsuario, p_perfil_id: perfilSel.value || null });
+    if (error) { toast(error.message, 'erro'); return carregarCadastros(); }
+    const u = usuarios.find((x) => x.id === perfilSel.dataset.perfilUsuario);
+    if (u) u.perfil_acesso_id = perfilSel.value || null;
+    return toast('Perfil de permissão atualizado. Vale no próximo acesso da pessoa.', 'sucesso', 3000);
+  }
   const sel = ev.target.closest('[data-funcao]');
   const chk = ev.target.closest('[data-ativo]');
   const id = sel?.dataset.funcao ?? chk?.dataset.ativo;
@@ -224,6 +309,40 @@ async function mudarEquipe(ev) {
 }
 
 // ---------------------------------------------------------------- canais
+const QUALIDADE = { GREEN: '✓ Alta', YELLOW: '● Média', RED: '⚠ Baixa', UNKNOWN: 'Sem avaliação ainda' };
+const LIMITE = { TIER_50: 'até 50', TIER_250: 'até 250', TIER_1K: 'até 1.000', TIER_10K: 'até 10.000', TIER_100K: 'até 100.000', TIER_UNLIMITED: 'sem limite' };
+const SITUACAO_NUMERO = { CONNECTED: '✓ Conectado', PENDING: 'Pendente', FLAGGED: '⚠ Sinalizado', RESTRICTED: '⚠ Restrito', DISCONNECTED: '⚠ Desconectado', BANNED: '⚠ Banido' };
+
+/** Saúde do número na Meta (gravada pelo backend no "Testar conexão" e a cada hora). */
+function saudeHtml(c) {
+  if (!c.meta_verificado_em) return '<p class="text-xs text-suave mt-2">Clique em <b>Testar conexão</b> para ver a qualidade e o limite do número na Meta.</p>';
+  if (c.meta_erro) return `<p class="text-xs text-red-500 mt-2">⚠ ${escaparHtml(c.meta_erro)} <span class="text-suave">(${formatarDataHora(c.meta_verificado_em)})</span></p>`;
+  return `
+    <div class="canal-saude">
+      <div><small>Qualidade na Meta</small><b>${escaparHtml(QUALIDADE[c.meta_qualidade] ?? c.meta_qualidade ?? '—')}</b></div>
+      <div><small>Conversas iniciadas por dia</small><b>${escaparHtml(LIMITE[c.meta_limite] ?? c.meta_limite ?? '—')}</b></div>
+      <div><small>Nome exibido</small><b>${escaparHtml(c.meta_nome_verificado ?? '—')}</b>${c.meta_nome_status && c.meta_nome_status !== 'APPROVED' ? ` <small>(${escaparHtml(c.meta_nome_status)})</small>` : ''}</div>
+      <div><small>Situação</small><b>${escaparHtml(SITUACAO_NUMERO[c.meta_status] ?? c.meta_status ?? '—')}</b></div>
+      <div class="col-span-full"><small>Conferido em ${formatarDataHora(c.meta_verificado_em)}${c.meta_qualidade === 'RED' ? ' · qualidade baixa reduz o limite de envio: revise campanhas e respeite o SAIR' : ''}</small></div>
+    </div>`;
+}
+
+async function testarCanal(id) {
+  const antes = canais.find((c) => c.id === id)?.meta_verificado_em ?? '';
+  const { error } = await supabase.rpc('verificar_canal', { p_canal_id: id });
+  if (error) return toast(error.message, 'erro');
+  toast('Consultando a Meta…', 'info', 2500);
+  for (let i = 0; i < 10; i += 1) {
+    await new Promise((r) => setTimeout(r, 2000));
+    const { data } = await supabase.from('canais').select('meta_verificado_em, meta_erro').eq('id', id).maybeSingle();
+    if (data?.meta_verificado_em && data.meta_verificado_em !== antes) {
+      await carregarCadastros();
+      return toast(data.meta_erro ? 'A Meta respondeu com um problema: veja no cartão do canal.' : 'Conexão com a Meta funcionando.', data.meta_erro ? 'aviso' : 'sucesso', 4000);
+    }
+  }
+  toast('A Meta não respondeu em 20 s. Confira o diário do backend e tente de novo.', 'aviso', 6000);
+}
+
 async function renderizarCanais() {
   const { data: tokens } = await supabase.rpc('situacao_tokens_canais');
   const tokenDe = new Map((tokens ?? []).map((t) => [t.canal_id, t.token_atualizado_em]));
@@ -246,9 +365,11 @@ async function renderizarCanais() {
           </select>
           <span class="text-xs ${token ? 'text-destaque-forte' : 'text-red-500'}">${token ? `🔒 Token configurado (${formatarDataHora(token)})` : '⚠ Sem token: o canal não envia mensagens'}</span>
           <span class="flex-1"></span>
+          <button type="button" class="link text-xs" data-testar-canal="${c.id}">Testar conexão</button>
           <button type="button" class="link text-xs" data-trocar-token="${c.id}">${token ? 'Trocar token' : 'Configurar token'}</button>
           <button type="button" class="text-xs text-red-500" data-apagar-canal="${c.id}">Apagar</button>
         </div>
+        ${saudeHtml(c)}
         <form class="hidden mt-2 flex gap-2" data-form-token="${c.id}" autocomplete="off">
           <input type="password" class="campo campo-sm flex-1 font-mono" placeholder="Cole o token permanente (System User) da Meta" minlength="20" required autocomplete="new-password" />
           <button class="btn btn-primario btn-sm">Salvar token</button>
@@ -273,6 +394,8 @@ async function salvarToken(ev) {
 function cliqueCanais(ev) {
   const trocar = ev.target.closest('[data-trocar-token]');
   const apagar = ev.target.closest('[data-apagar-canal]');
+  const testar = ev.target.closest('[data-testar-canal]');
+  if (testar) return testarCanal(testar.dataset.testarCanal);
   if (trocar) {
     const f = document.querySelector(`[data-form-token="${trocar.dataset.trocarToken}"]`);
     f.classList.toggle('hidden');

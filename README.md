@@ -31,7 +31,7 @@ ligazap/
 │   ├── contatos.js          # Módulo Contatos (ficha, grupos, vínculos, LGPD)
 │   ├── relatorios.js        # Relatórios (TME, TMA, NPS, CSV)
 │   ├── config-cadastros.js  # Configurações: usuários, equipes, canais, privacidade
-│   ├── config/              # Seções carregadas sob demanda: empresa, feriados, histórico, aviso de não salvo e busca
+│   ├── config/              # Seções sob demanda: primeiros passos, pacotes, empresa, feriados, automações, modelos, histórico, prévia de textos, aviso de não salvo e busca
 │   ├── pausas.js            # Pausas, escala por atendente e alertas
 │   ├── anotacoes.js         # Anotações do paciente (tipos, fixar, lembrete)
 │   ├── agendamentos.js      # Mensagens agendadas (repetição, ritmo, arquivo, edição)
@@ -267,4 +267,5 @@ Os dois rodam automaticamente no GitHub Actions a cada push.
 - **Painel do fornecedor** ✅ empresas clientes, plano, suspender/reativar, convites de administrador e registro das ações
 - **Licença mista** ✅ planos com valor fixo + valor por atendente, limite de licenças e validade
 - **Supervisão e opt-out** ✅ painel para TV com fila, equipe e números do dia; paciente sai das mensagens programadas com SAIR e volta com VOLTAR
+- **Configurações, lote 2** ✅ primeiros passos, pacotes prontos e backup, prévia das mensagens e variáveis, respostas por equipe e com anexo, saúde do número, criação de modelos e perfis de permissão
 - **Próximas:** atendimento inteligente (IA) · cobrança automática (boletos/Pix)

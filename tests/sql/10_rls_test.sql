@@ -1106,6 +1106,76 @@ update public.usuarios set funcao = :'funcao_sergio' where email = 'sergio@loja-
 delete from privado.fornecedores;
 update public.empresas set plano = 'teste', plano_id = null, licencas = null, licenca_ate = null where id = :'emp_b_forn';
 
+-- Perfis de permissão, respostas por equipe/anexo e exportar/importar configuração
+update public.usuarios set funcao = 'atendente' where id = :'uid_sergio3';
+delete from public.usuario_departamentos where usuario_id = :'uid_sergio3';
+set role service_role;
+insert into public.departamentos (empresa_id, nome) values (:'emp_a', 'Oncologia Perfil') returning id as dep_onco \gset
+insert into public.contatos (empresa_id, nome, ddi, numero_telefone) values (:'emp_a', 'Fila Onco', '55', '85980000911');
+insert into public.atendimentos (empresa_id, contato_id, canal_id, departamento_id, status)
+select :'emp_a', id, :'canal_a', :'dep_onco', 'pendente' from public.contatos where numero_telefone = '85980000911' returning id as t_onco \gset
+reset role;
+select set_config('request.jwt.claim.sub', teste.uid('sergio@loja-a.com'), false);
+set role authenticated;
+select teste.ok('atendente sem perfil não vê a fila de outra equipe', (select count(*) = 0 from public.atendimentos where id = :'t_onco'));
+select teste.ok('atendente sem perfil não tem permissões extras', public.minhas_permissoes() = '{}'::text[]);
+select teste.falha('atendente não cria perfil de acesso', $$insert into public.perfis_acesso (nome, permissoes) values ('x', '{}')$$, 'row-level security');
+select teste.falha('atendente sem permissão não cria resposta rápida', $$insert into public.respostas_rapidas (atalho, conteudo) values ('semperm', 'x')$$, 'row-level security');
+select teste.falha('atendente sem permissão não envia arquivo de resposta',
+  format($$insert into storage.objects (bucket_id, name) values ('midias', %L)$$, :'emp_a' || '/respostas/' || gen_random_uuid() || '/a.pdf'), 'row-level security');
+reset role;
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select teste.falha('permissão desconhecida é recusada', $$insert into public.perfis_acesso (nome, permissoes) values ('Ruim', '{apagar_tudo}')$$, 'check');
+insert into public.perfis_acesso (nome, permissoes) values ('Atendente sênior', '{ver_todas_filas,gerenciar_respostas,painel_supervisao}') returning id as perfil_sr \gset
+select teste.ok('perfil nasce na empresa de quem criou', (select empresa_id = :'emp_a'::uuid from public.perfis_acesso where id = :'perfil_sr'));
+select teste.passa('admin define o perfil do atendente', format($$select public.definir_perfil_acesso(%L, %L)$$, :'uid_sergio3', :'perfil_sr'));
+reset role;
+select set_config('request.jwt.claim.sub', teste.uid('sergio@loja-a.com'), false);
+set role authenticated;
+select teste.ok('com o perfil, o atendente vê a fila de todas as equipes', (select count(*) = 1 from public.atendimentos where id = :'t_onco'));
+select teste.ok('permissões do perfil chegam ao painel', public.minhas_permissoes() @> '{ver_todas_filas,gerenciar_respostas}'::text[]);
+select teste.passa('com o perfil, o atendente vê o painel de supervisão', $$select public.painel_supervisao()$$);
+select teste.ok('sem "relatórios da empresa", continua vendo só os próprios números', not privado.fn_tem_permissao('relatorios_empresa'));
+select teste.passa('com "gerenciar respostas", cria resposta por equipe', format($$insert into public.respostas_rapidas (atalho, conteudo, departamento_id) values ('onco', 'Olá!', %L)$$, :'dep_onco'));
+select teste.falha('anexo da resposta fora da pasta de respostas é recusado',
+  format($$insert into public.respostas_rapidas (atalho, conteudo, midia_caminho, midia_mime) values ('ruim', 'x', %L, 'application/pdf')$$, :'emp_a' || '/' || :'t_onco' || '/a.pdf'), 'Arquivo inválido');
+select teste.passa('anexo na pasta de respostas da empresa é aceito',
+  format($$insert into public.respostas_rapidas (atalho, conteudo, midia_caminho, midia_mime, midia_nome) values ('preparo-onco', 'Segue o preparo.', %L, 'application/pdf', 'preparo.pdf')$$,
+         :'emp_a' || '/respostas/' || gen_random_uuid() || '/preparo.pdf'));
+select teste.passa('com "gerenciar respostas", envia o arquivo da resposta',
+  format($$insert into storage.objects (bucket_id, name) values ('midias', %L)$$, :'emp_a' || '/respostas/' || gen_random_uuid() || '/b.pdf'));
+select teste.falha('atendente não define o próprio perfil', format($$select public.definir_perfil_acesso(%L, null)$$, :'uid_sergio3'), 'Apenas administradores');
+select teste.falha('atendente não exporta configuração', $$select public.exportar_configuracao()$$, 'Apenas administradores');
+reset role;
+select set_config('request.jwt.claim.sub', teste.uid('bruno@loja-b.com'), false);
+set role authenticated;
+select teste.falha('perfil de outra empresa não é atribuído', format($$select public.definir_perfil_acesso((select id from public.usuarios limit 1), %L)$$, :'perfil_sr'), 'Perfil inválido');
+select teste.ok('outra empresa não vê os perfis de A', (select count(*) = 0 from public.perfis_acesso));
+reset role;
+-- Exportar de A e importar em B
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select public.exportar_configuracao() as cfg_a \gset
+reset role;
+select teste.ok('exportação traz o formato e as seções', (:'cfg_a'::jsonb ->> 'formato') = 'ligazap-configuracao'
+  and (:'cfg_a'::jsonb) ?& array['empresa', 'equipes', 'motivos', 'respostas', 'etiquetas', 'variaveis', 'feriados', 'menu']
+  and jsonb_array_length(:'cfg_a'::jsonb -> 'equipes') >= 1);
+select teste.ok('exportação não leva arquivos, contatos nem conversas',
+  position('midia_caminho' in :'cfg_a') = 0 and position('Fila Onco' in :'cfg_a') = 0 and position('numero_telefone' in :'cfg_a') = 0);
+select set_config('request.jwt.claim.sub', teste.uid('bruno@loja-b.com'), false);
+set role authenticated;
+select public.importar_configuracao(:'cfg_a'::jsonb) as imp1 \gset
+select teste.ok('importação em outra empresa cria equipes e respostas lá', (:'imp1'::jsonb ->> 'equipes')::int >= 1 and (:'imp1'::jsonb ->> 'respostas')::int >= 1
+  and exists (select 1 from public.departamentos where nome = 'Oncologia Perfil')
+  and (select bool_and(empresa_id <> :'emp_a'::uuid) from public.departamentos));
+select public.importar_configuracao(:'cfg_a'::jsonb) as imp2 \gset
+select teste.ok('importar de novo não duplica nada', (select bool_and(v::int = 0) from jsonb_each_text(:'imp2'::jsonb) as t(k, v)));
+select teste.falha('arquivo que não é do LigaZap é recusado', $$select public.importar_configuracao('{"equipes": []}')$$, 'não reconhecido');
+reset role;
+select teste.ok('importação em B não mexeu em A', (select count(*) = 1 from public.departamentos where nome = 'Oncologia Perfil' and empresa_id = :'emp_a'));
+update public.usuarios set funcao = :'funcao_sergio3', perfil_acesso_id = null where id = :'uid_sergio3';
+
 -- Revisão geral: tabela criada depois do script nasce fechada para o anônimo e para o painel
 create table public.teste_tabela_nova (id int);
 select teste.ok('tabela nova criada fora do schema.sql não fica acessível ao anônimo nem ao painel',
