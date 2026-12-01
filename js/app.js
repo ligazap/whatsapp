@@ -1748,8 +1748,9 @@ function tratarEventoMensagem(payload) {
     if (relevante && naoEstaVendo) {
       tocarNotificacao();
       notificar({
-        titulo: a?.contato?.nome ?? 'Nova mensagem',
-        corpo: m.conteudo ?? '',
+        // Privacidade: só o nome, nunca o texto do paciente (telas compartilhadas, LGPD)
+        titulo: 'Nova mensagem',
+        corpo: `${a?.contato?.nome ?? 'Um paciente'} enviou uma mensagem`,
         tag: m.atendimento_id,
         aoClicar: () => abrirAtendimentoPorId(m.atendimento_id),
       });
