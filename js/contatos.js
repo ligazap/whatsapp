@@ -68,6 +68,8 @@ export function inicializarContatos(opcoes) {
     if (item) { fecharModal($('modal-ficha-contato')); ctx.abrirAtendimento(item.dataset.atendimento); }
   });
   $('btn-ficha-conversa').addEventListener('click', () => conversar(ficha));
+  $('btn-ficha-agendar').addEventListener('click', () => { fecharModal($('modal-ficha-contato')); ctx.agendar({ contatos: [ficha] }); });
+  $('btn-contatos-agendar').addEventListener('click', () => ctx.agendar({ grupoId: filtro === 'grupo' ? grupoAtivo : null }));
   $('btn-ficha-excluir').addEventListener('click', excluirContato);
   $('btn-ficha-exportar').addEventListener('click', exportarDados);
   $('btn-ficha-anonimizar').addEventListener('click', anonimizar);

@@ -624,3 +624,16 @@ test('ações do painel exigem o segredo do banco', async () => {
   const r = await processarRequisicao({ method: 'POST', rawBody: JSON.stringify({ tipo: 'lido', atendimento_id: 'at-1' }) });
   assert.equal(r.status, 401);
 });
+
+test('horários de entrega e leitura ficam gravados (sem sobrescrever) para "Dados da mensagem"', async () => {
+  const m = criarConversaComPendente();
+  await avisoEnvio(m.id);
+  const ts = (seg) => String(Math.floor(Date.now() / 1000) - seg);
+  await postMeta(evento({ statuses: [{ id: m.wa_message_id, status: 'read', timestamp: ts(10), recipient_id: '5585988887777' }] }));
+  assert.equal(m.lida_em, new Date((Number(ts(10))) * 1000).toISOString());
+  assert.ok(m.entregue_em, 'lida implica entregue');
+  const entregueAntes = m.entregue_em;
+  await postMeta(evento({ statuses: [{ id: m.wa_message_id, status: 'delivered', timestamp: ts(60), recipient_id: '5585988887777' }] }));
+  assert.equal(m.entregue_em, entregueAntes);
+  assert.equal(m.status_leitura, 'lida');
+});

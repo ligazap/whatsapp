@@ -104,8 +104,8 @@ avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy co
 
 ### Testes (rode antes de todo commit que mexa no código)
 ```bash
-tests/sql/run.sh                 # banco: 191 de segurança + 32 de integração (Postgres local do hook)
-cd backend && npm test           # webhook: 46 testes, com Supabase falso e Meta simulada
+tests/sql/run.sh                 # banco: 191 de segurança + 54 de integração (Postgres local do hook)
+cd backend && npm test           # webhook: 47 testes, com Supabase falso e Meta simulada
 ```
 O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem.
 **Mudou classes do Tailwind no HTML/JS?** Rode `npm run css` e versione `css/tailwind.css`: o CI confere
@@ -246,7 +246,15 @@ select jobname, schedule, active from cron.job;
   (`marcar_como_lido` → backend `status: read`, `atendimentos.lido_wa_id`) e "digitando…" (RPC
   `sinalizar_digitando`, 1 a cada 20 s) se `empresas.confirmar_leitura`; menu da mensagem (responder, reagir,
   copiar); cartões de localização e contato (`mensagens.dados`); figurinhas; áudio 1x/1,5x/2x; busca na conversa.
-- ⏳ Próximo lote do WhatsApp: encaminhar, mensagens favoritas, "Dados da mensagem" (horários de entregue/lida).
+- ✅ Mensagens agendadas (`js/agendamentos.js`): RPCs `criar_agendamento` (1 contato; vários só gestor, até 500,
+  até 90 dias; texto ou modelo, `{{nome}}` = primeiro nome) e `cancelar_agendamento`; tabelas `agendamentos` e
+  `agendamento_destinos` (leitura: quem agendou e gestores; escrita só por RPC); pg_cron `ligazap-agendamentos`
+  chama `privado.fn_processar_agendamentos` a cada minuto (texto só com a janela de 24 h aberta → senão
+  "ignorado"; abre atendimento ativo com quem agendou se não houver um aberto). Botão 🕓 no chat, ficha do contato,
+  Contatos (aceita grupo) e menu do atendente → "Mensagens agendadas".
+- ✅ Lote 2 do WhatsApp: encaminhar (até 5 conversas próprias com janela aberta; mídia copiada no Storage para a
+  pasta do destino; `mensagens.encaminhada`), favoritas (`mensagens_favoritas`, cada um vê as suas) e "Dados da
+  mensagem" (`mensagens.entregue_em`/`lida_em`, gravados pelo backend a partir dos status da Meta).
 - **Roteiro (mapeado a partir da estrutura do IZ.chat, ordem de prioridade):**
   13. Acabamento técnico: planos e cobrança.
 - ✅ Acabamento técnico, parte 1: funções `fn_*` no schema `privado` (fora da API), índices em todas as FKs

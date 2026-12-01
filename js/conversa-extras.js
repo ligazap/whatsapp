@@ -6,10 +6,11 @@
  *   • cartões de localização e de contato compartilhado;
  *   • velocidade do áudio (1x, 1,5x, 2x);
  *   • busca dentro da conversa;
- *   • conversas fixadas (até 3, guardadas neste navegador) e "digitando…" para o cliente.
+ *   • conversas fixadas (até 3, guardadas neste navegador) e "digitando…" para o cliente;
+ *   • encaminhar (para até 5 conversas suas), favoritas (⭐) e "Dados da mensagem".
  */
 import { supabase } from './supabase-client.js';
-import { escaparHtml, toast } from './utils.js';
+import { escaparHtml, toast, abrirModal, fecharModal, formatarDataHora } from './utils.js';
 
 const $ = (id) => document.getElementById(id);
 export const REACOES_RAPIDAS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
@@ -44,6 +45,14 @@ export function inicializarExtras(opcoes) {
   $('busca-chat-proxima').addEventListener('click', () => irPara(1));
   $('busca-chat-fechar').addEventListener('click', fecharBusca);
   $('input-mensagem').addEventListener('input', avisarDigitando);
+  $('encaminhar-busca').addEventListener('input', renderizarDestinosEncaminhar);
+  $('encaminhar-lista').addEventListener('change', contarEscolhidos);
+  $('btn-encaminhar').addEventListener('click', encaminhar);
+  $('lista-favoritas').addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-abrir-fav]');
+    if (b) { fecharModal($('modal-favoritas')); ctx.abrirAtendimento(b.dataset.abrirFav); }
+  });
+  carregarFavoritas();
 }
 
 /** Cliques dentro da área de mensagens que este módulo trata. Devolve true se tratou. */
@@ -143,6 +152,8 @@ function abrirMenuMensagem(botao) {
   const menu = $('menu-mensagem');
   menu.querySelector('[data-acao-msg="reagir"]').classList.toggle('hidden', !m.wa_message_id || !ctx.podeEnviar());
   menu.querySelector('[data-acao-msg="responder"]').classList.toggle('hidden', !ctx.podeEnviar());
+  menu.querySelector('[data-acao-msg="favoritar"]').textContent = favoritas.has(m.id) ? 'Desfavoritar' : 'Favoritar';
+  menu.querySelector('[data-acao-msg="dados"]').classList.toggle('hidden', m.remetente_tipo !== 'atendente');
   posicionar(menu, botao);
 }
 
@@ -154,6 +165,9 @@ async function acaoMenuMensagem(ev) {
   if (!m) return;
   if (acao === 'responder') ctx.responderA(m.id);
   if (acao === 'reagir') abrirReacoes(m.id, document.querySelector(`[data-msg-id="${CSS.escape(m.id)}"] .bolha`));
+  if (acao === 'encaminhar') abrirEncaminhar(m);
+  if (acao === 'favoritar') alternarFavorita(m);
+  if (acao === 'dados') abrirDados(m);
   if (acao === 'copiar') {
     try { await navigator.clipboard.writeText(m.conteudo); toast('Mensagem copiada.', 'sucesso', 1500); } catch { toast('Não foi possível copiar.', 'erro'); }
   }
@@ -265,4 +279,114 @@ function avisarDigitando() {
   supabase.rpc('sinalizar_digitando', { p_atendimento_id: a.id }).then(({ error }) => {
     if (error) console.warn('digitando:', error.message);
   });
+}
+
+// ---------------------------------------------------------------- favoritas (⭐)
+let favoritas = new Set();
+
+async function carregarFavoritas() {
+  const { data } = await supabase.from('mensagens_favoritas').select('mensagem_id');
+  favoritas = new Set((data ?? []).map((f) => f.mensagem_id));
+}
+
+export const ehFavorita = (id) => favoritas.has(id);
+
+async function alternarFavorita(m) {
+  const era = favoritas.has(m.id);
+  const { error } = era
+    ? await supabase.from('mensagens_favoritas').delete().eq('mensagem_id', m.id)
+    : await supabase.from('mensagens_favoritas').insert({ mensagem_id: m.id });
+  if (error) return toast(error.message, 'erro');
+  if (era) favoritas.delete(m.id); else favoritas.add(m.id);
+  ctx.aoAtualizarMensagem(m);
+  toast(era ? 'Removida das favoritas.' : 'Mensagem favoritada ⭐', 'sucesso', 1500);
+}
+
+export async function abrirFavoritas() {
+  abrirModal($('modal-favoritas'));
+  const el = $('lista-favoritas');
+  el.innerHTML = '<div class="spinner mx-auto"></div>';
+  const { data, error } = await supabase.from('mensagens_favoritas')
+    .select('criado_em, mensagem:mensagens ( id, conteudo, enviado_em, atendimento_id, remetente_tipo, remetente_nome, atendimento:atendimentos ( codigo_ticket, contato:contatos ( nome ) ) )')
+    .order('criado_em', { ascending: false }).limit(200);
+  if (error) { el.innerHTML = `<p class="erro">${escaparHtml(error.message)}</p>`; return; }
+  const lista = (data ?? []).filter((f) => f.mensagem);
+  el.innerHTML = lista.length ? lista.map(({ mensagem: m }) => `
+    <button type="button" class="fav-item" data-abrir-fav="${m.atendimento_id}">
+      <span class="text-xs text-suave flex justify-between gap-2">
+        <span class="truncate">${escaparHtml(m.atendimento?.contato?.nome ?? '')} · ${escaparHtml(m.atendimento?.codigo_ticket ?? '')}</span>
+        <span class="shrink-0">${escaparHtml(formatarDataHora(m.enviado_em))}</span></span>
+      <span class="block text-sm mt-0.5"><b>${escaparHtml(m.remetente_tipo === 'cliente' ? 'Cliente' : (m.remetente_nome || 'Equipe'))}:</b>
+        ${escaparHtml(m.conteudo.slice(0, 220))}${m.conteudo.length > 220 ? '…' : ''}</span>
+    </button>`).join('')
+    : '<p class="text-sm text-suave text-center py-6">Nenhuma mensagem favoritada. Use o menu ⌄ de uma mensagem → Favoritar.</p>';
+}
+
+// ---------------------------------------------------------------- dados da mensagem
+function abrirDados(m) {
+  const linha = (rotulo, quando, icone) => `<div class="dados-linha"><span>${icone} ${rotulo}</span><b>${quando ? escaparHtml(formatarDataHora(quando)) : '—'}</b></div>`;
+  $('dados-previa').textContent = m.conteudo.slice(0, 300);
+  $('dados-linhas').innerHTML = [
+    linha('Criada no painel', m.enviado_em, '🕓'),
+    linha('Enviada ao WhatsApp', m.wa_message_id ? (m.processado_em || m.enviado_em) : null, '✓'),
+    linha('Entregue', m.entregue_em, '✓✓'),
+    linha('Lida', m.lida_em, '<span class="tick-lida">✓✓</span>'),
+  ].join('') + (m.status_leitura === 'erro' ? `<p class="erro mt-2">⚠ ${escaparHtml(m.erro_detalhe || 'Falha no envio')}</p>` : '')
+    + (m.encaminhada ? '<p class="text-xs text-suave mt-2">↪ Mensagem encaminhada</p>' : '');
+  abrirModal($('modal-dados-msg'));
+}
+
+// ---------------------------------------------------------------- encaminhar
+let paraEncaminhar = null;
+const MAX_ENCAMINHAR = 5;
+
+function abrirEncaminhar(m) {
+  paraEncaminhar = m;
+  $('encaminhar-busca').value = '';
+  $('encaminhar-previa').textContent = m.conteudo.slice(0, 200);
+  renderizarDestinosEncaminhar();
+  abrirModal($('modal-encaminhar'));
+}
+
+function renderizarDestinosEncaminhar() {
+  const termo = $('encaminhar-busca').value.trim().toLowerCase();
+  const opcoes = ctx.conversasParaEncaminhar()
+    .filter((a) => !termo || (a.contato?.nome ?? '').toLowerCase().includes(termo) || (a.codigo_ticket ?? '').includes(termo));
+  $('encaminhar-lista').innerHTML = opcoes.length ? opcoes.map((a) => `
+    <label class="enc-item"><input type="checkbox" value="${a.id}" />
+      <span class="min-w-0 flex-1"><b class="block truncate">${escaparHtml(a.contato?.nome ?? 'Contato')}</b>
+        <small class="text-suave">${escaparHtml(a.codigo_ticket)} · ${escaparHtml(a.departamento?.nome ?? 'Fila geral')}</small></span></label>`).join('')
+    : '<p class="text-xs text-suave p-2">Nenhuma conversa sua com a janela de 24 h aberta. Para falar com quem está fora da janela, use um modelo aprovado.</p>';
+  contarEscolhidos();
+}
+
+function contarEscolhidos() {
+  const n = document.querySelectorAll('#encaminhar-lista input:checked').length;
+  $('btn-encaminhar').disabled = !n || n > MAX_ENCAMINHAR;
+  $('btn-encaminhar').textContent = n > MAX_ENCAMINHAR ? `Máximo ${MAX_ENCAMINHAR}` : `Encaminhar${n ? ` (${n})` : ''}`;
+}
+
+async function encaminhar() {
+  const m = paraEncaminhar;
+  const ids = [...document.querySelectorAll('#encaminhar-lista input:checked')].map((i) => i.value).slice(0, MAX_ENCAMINHAR);
+  if (!m || !ids.length) return;
+  $('btn-encaminhar').disabled = true;
+  let ok = 0;
+  for (const atId of ids) {
+    const nova = { atendimento_id: atId, encaminhada: true, conteudo: m.tipo === 'template' ? m.conteudo : (m.midia_caminho ? '' : m.conteudo) };
+    if (m.midia_caminho) {
+      // O arquivo precisa ficar na pasta do atendimento de destino (regra do banco e do Storage)
+      const nome = m.midia_caminho.split('/').pop();
+      const destino = `${ctx.empresaId()}/${atId}/${crypto.randomUUID()}-${nome}`;
+      const { error: e1 } = await supabase.storage.from('midias').copy(m.midia_caminho, destino);
+      if (e1) { toast(`Não foi possível copiar o arquivo: ${e1.message}`, 'erro'); continue; }
+      Object.assign(nova, { midia_caminho: destino, midia_mime: m.midia_mime, midia_nome: m.midia_nome, midia_tamanho: m.midia_tamanho });
+      const legenda = m.conteudo && !/^(📷 Imagem|🎬 Vídeo|🎤 |🎵 |📄 |💟 )/u.test(m.conteudo) ? m.conteudo : '';
+      nova.conteudo = legenda;
+    }
+    const { error } = await supabase.from('mensagens').insert(nova);
+    if (error) toast(`Falha ao encaminhar: ${error.message}`, 'erro', 6000); else ok += 1;
+  }
+  fecharModal($('modal-encaminhar'));
+  if (ok) toast(`Mensagem encaminhada para ${ok} conversa(s).`, 'sucesso', 2500);
 }

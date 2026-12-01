@@ -647,6 +647,7 @@ async function atualizarStatusEnvio(st) {
       : 'Falha no envio';
   }
 
+  await registrarHorarioStatus(st, novo);
   if (await aplicarStatus(st.id, novo, atualizacao)) return;
 
   // Nenhuma linha mudou. Ou o status é velho (já temos um mais novo) ou a mensagem
@@ -664,6 +665,18 @@ async function atualizarStatusEnvio(st) {
     { onConflict: 'wa_message_id,status', ignoreDuplicates: true },
   );
   if (erroOrfao) throw erroOrfao;
+}
+
+/** Horários de entrega e leitura ("Dados da mensagem"): grava a primeira vez de cada um. */
+async function registrarHorarioStatus(st, novo) {
+  if (novo !== 'entregue' && novo !== 'lida') return;
+  const quando = st.timestamp ? new Date(Number(st.timestamp) * 1000).toISOString() : new Date().toISOString();
+  const colunas = novo === 'lida' ? ['entregue_em', 'lida_em'] : ['entregue_em']; // "lida" implica entregue
+  for (const coluna of colunas) {
+    const { error } = await db().from('mensagens').update({ [coluna]: quando })
+      .eq('wa_message_id', st.id).is(coluna, null);
+    if (error) throw error;
+  }
 }
 
 /** Atualiza o status sem nunca "regredir" (a Meta pode entregar eventos fora de ordem). */

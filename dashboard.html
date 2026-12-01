@@ -77,6 +77,8 @@
           </div>
           <p class="dica mt-0">O codinome substitui {{atendente}} na saudação e nas respostas rápidas e assina as mensagens, se a empresa ativar.</p>
         </form>
+        <button type="button" class="menu-item" id="opcao-agendadas"><span data-icone="relogio" data-icone-classe="w-4 h-4"></span>Mensagens agendadas</button>
+        <button type="button" class="menu-item" id="opcao-favoritas"><span data-icone="estrela" data-icone-classe="w-4 h-4"></span>Mensagens favoritas</button>
         <button type="button" class="menu-item" id="opcao-contato"><span data-icone="mais" data-icone-classe="w-4 h-4"></span>Adicionar contato / iniciar conversa</button>
         <button type="button" class="menu-item" id="opcao-sair"><span data-icone="sair" data-icone-classe="w-4 h-4"></span>Sair</button>
         <hr class="my-2 border-borda" />
@@ -188,6 +190,7 @@
             <button id="btn-emoji" type="button" class="btn-icone btn-emoji shrink-0" title="Emojis">😀</button>
             <button id="btn-anexo" type="button" class="btn-icone shrink-0 mb-1" title="Anexar arquivo (ou cole com Ctrl+V / arraste para o chat)"><span data-icone="clipe"></span></button>
             <button id="btn-modelo" type="button" class="btn-icone shrink-0 mb-1" title="Enviar modelo aprovado"><span data-icone="modelo"></span></button>
+            <button id="btn-agendar" type="button" class="btn-icone shrink-0 mb-1" title="Agendar mensagem"><span data-icone="relogio"></span></button>
             <textarea id="input-mensagem" rows="1" class="campo campo-mensagem flex-1"
               placeholder="Digite uma mensagem ou / para respostas rápidas"></textarea>
             <button id="btn-gravar" type="button" class="btn-icone shrink-0 mb-1" title="Gravar áudio"><span data-icone="microfone"></span></button>
@@ -309,6 +312,7 @@
             <input id="busca-contatos" type="search" placeholder="Pesquisar nome ou telefone" autocomplete="off" />
             <span data-icone="busca" data-icone-classe="w-4 h-4 text-suave"></span>
           </label>
+          <button id="btn-contatos-agendar" type="button" class="btn btn-secundario btn-sm"><span data-icone="relogio" data-icone-classe="w-4 h-4"></span>Agendar mensagem</button>
           <button id="btn-novo-contato" type="button" class="btn btn-primario btn-sm"><span data-icone="mais" data-icone-classe="w-4 h-4"></span>Novo contato</button>
         </header>
         <div class="flex-1 overflow-y-auto px-5 py-3">
@@ -462,11 +466,124 @@
   <!-- ================= Menu de pausa ================= -->
   <div id="menu-pausa" class="menu-contexto hidden" role="menu"></div>
 
+  <!-- ================= Mensagens agendadas ================= -->
+  <div id="modal-agendar" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="titulo-agendar">
+    <div class="modal-caixa max-w-xl">
+      <header class="modal-cabecalho">
+        <div><h3 id="titulo-agendar" class="text-base font-semibold">Agendar mensagem</h3>
+          <p class="text-xs text-suave mt-0.5">Sai sozinha na data e hora escolhidas, pelo WhatsApp da empresa.</p></div>
+        <button type="button" class="btn-icone -mr-2 -mt-1" data-fechar-modal title="Fechar"><span data-icone="fechar"></span></button>
+      </header>
+      <form id="form-agendar" class="modal-corpo space-y-3 max-h-[72vh] overflow-y-auto">
+        <div>
+          <div class="flex items-center justify-between"><span class="rotulo">Para</span><span id="agendar-contador" class="text-xs text-suave"></span></div>
+          <div id="agendar-destinos" class="flex flex-wrap gap-1.5 mb-2"></div>
+          <input id="agendar-busca" class="campo campo-sm" placeholder="Adicionar contato: nome ou telefone" autocomplete="off" />
+          <div id="agendar-resultados" class="mt-1"></div>
+          <div id="agendar-grupo-caixa" class="mt-2"><select id="agendar-grupo" class="campo campo-sm"></select></div>
+          <p id="agendar-limite" class="dica"></p>
+        </div>
+        <div class="grid sm:grid-cols-2 gap-2">
+          <div><label class="rotulo" for="agendar-data">Data</label><input id="agendar-data" type="date" class="campo campo-sm" required /></div>
+          <div><label class="rotulo" for="agendar-hora">Hora</label><input id="agendar-hora" type="time" class="campo campo-sm" required /></div>
+        </div>
+        <div class="flex flex-wrap gap-1.5">
+          <button type="button" class="chip-filtro" data-atalho-hora="1h">Daqui a 1 hora</button>
+          <button type="button" class="chip-filtro" data-atalho-hora="amanha9">Amanhã às 9h</button>
+          <button type="button" class="chip-filtro" data-atalho-hora="amanha14">Amanhã às 14h</button>
+        </div>
+        <div class="grid sm:grid-cols-2 gap-2">
+          <div><label class="rotulo" for="agendar-canal">Canal</label><select id="agendar-canal" class="campo campo-sm"></select></div>
+          <div><label class="rotulo" for="agendar-equipe">Respostas vão para a equipe</label><select id="agendar-equipe" class="campo campo-sm"></select></div>
+        </div>
+        <div class="abas" role="tablist">
+          <button type="button" class="aba ativa" data-tipo-agendamento="texto">Texto</button>
+          <button type="button" class="aba" data-tipo-agendamento="modelo">Modelo aprovado</button>
+        </div>
+        <div id="agendar-texto-caixa">
+          <textarea id="agendar-texto" rows="4" maxlength="4096" class="campo campo-sm resize-none" placeholder="Olá {{nome}}, lembrando da sua consulta amanhã às 14h."></textarea>
+          <p class="dica">{{nome}} vira o primeiro nome de cada contato. <b>Texto livre só chega a quem conversou com a empresa nas últimas 24 h</b>
+            (regra do WhatsApp); para os demais, use um modelo aprovado.</p>
+        </div>
+        <div id="agendar-modelo-caixa" class="hidden space-y-2">
+          <select id="agendar-modelo" class="campo campo-sm"></select>
+          <div id="agendar-campos" class="space-y-2"></div>
+          <p class="dica">Modelos chegam a todos, mesmo fora da janela de 24 h. Use {{nome}} numa variável para o primeiro nome.</p>
+          <div class="previa-modelo"><span id="agendar-previa"></span></div>
+        </div>
+        <p id="erro-agendar" class="erro hidden" role="alert"></p>
+        <div class="flex justify-end gap-2">
+          <button type="button" class="btn btn-secundario" data-fechar-modal>Cancelar</button>
+          <button id="btn-salvar-agendamento" type="submit" class="btn btn-primario"><span data-icone="relogio" data-icone-classe="w-4 h-4"></span>Agendar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="modal-agendadas" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="titulo-agendadas">
+    <div class="modal-caixa max-w-2xl">
+      <header class="modal-cabecalho">
+        <h3 id="titulo-agendadas" class="text-base font-semibold">Mensagens agendadas</h3>
+        <button type="button" class="btn-icone -mr-2 -mt-1" data-fechar-modal title="Fechar"><span data-icone="fechar"></span></button>
+      </header>
+      <div class="abas px-3" role="tablist">
+        <button type="button" class="aba ativa" data-aba-agendadas="proximas">Próximas</button>
+        <button type="button" class="aba" data-aba-agendadas="enviadas">Enviadas e canceladas</button>
+        <span class="flex-1"></span>
+        <button id="btn-novo-agendamento" type="button" class="btn btn-primario btn-sm my-1.5">+ Agendar</button>
+      </div>
+      <div id="lista-agendadas" class="modal-corpo space-y-2 max-h-[65vh] overflow-y-auto"></div>
+    </div>
+  </div>
+
+  <!-- ================= Encaminhar, favoritas e dados da mensagem ================= -->
+  <div id="modal-encaminhar" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="titulo-encaminhar">
+    <div class="modal-caixa max-w-md">
+      <header class="modal-cabecalho">
+        <h3 id="titulo-encaminhar" class="text-base font-semibold">Encaminhar mensagem</h3>
+        <button type="button" class="btn-icone -mr-2 -mt-1" data-fechar-modal title="Fechar"><span data-icone="fechar"></span></button>
+      </header>
+      <div class="modal-corpo space-y-2">
+        <p class="previa-modelo text-sm"><span id="encaminhar-previa"></span></p>
+        <input id="encaminhar-busca" class="campo campo-sm" placeholder="Pesquisar conversa" autocomplete="off" />
+        <div id="encaminhar-lista" class="max-h-[45vh] overflow-y-auto"></div>
+        <p class="dica">Só aparecem as suas conversas com a janela de 24 h aberta. Até 5 por vez.</p>
+        <div class="flex justify-end"><button id="btn-encaminhar" type="button" class="btn btn-primario" disabled>Encaminhar</button></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="modal-favoritas" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="titulo-favoritas">
+    <div class="modal-caixa max-w-xl">
+      <header class="modal-cabecalho">
+        <h3 id="titulo-favoritas" class="text-base font-semibold">⭐ Mensagens favoritas</h3>
+        <button type="button" class="btn-icone -mr-2 -mt-1" data-fechar-modal title="Fechar"><span data-icone="fechar"></span></button>
+      </header>
+      <div id="lista-favoritas" class="modal-corpo space-y-1 max-h-[65vh] overflow-y-auto"></div>
+    </div>
+  </div>
+
+  <div id="modal-dados-msg" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="titulo-dados-msg">
+    <div class="modal-caixa max-w-sm">
+      <header class="modal-cabecalho">
+        <h3 id="titulo-dados-msg" class="text-base font-semibold">Dados da mensagem</h3>
+        <button type="button" class="btn-icone -mr-2 -mt-1" data-fechar-modal title="Fechar"><span data-icone="fechar"></span></button>
+      </header>
+      <div class="modal-corpo">
+        <p id="dados-previa" class="previa-modelo text-sm mb-3 whitespace-pre-wrap"></p>
+        <div id="dados-linhas"></div>
+      </div>
+    </div>
+  </div>
+
   <!-- ================= Menu da mensagem e reações ================= -->
   <div id="menu-mensagem" class="menu-contexto hidden" role="menu">
     <button type="button" class="menu-item" data-acao-msg="responder">Responder</button>
     <button type="button" class="menu-item" data-acao-msg="reagir">Reagir</button>
+    <button type="button" class="menu-item" data-acao-msg="encaminhar">Encaminhar</button>
+    <button type="button" class="menu-item" data-acao-msg="favoritar">Favoritar</button>
     <button type="button" class="menu-item" data-acao-msg="copiar">Copiar</button>
+    <button type="button" class="menu-item" data-acao-msg="dados">Dados da mensagem</button>
   </div>
   <div id="barra-reacoes" class="barra-reacoes hidden" role="menu" aria-label="Reações"></div>
 
@@ -523,6 +640,7 @@
               <button id="btn-ficha-exportar" type="button" class="btn btn-secundario" title="Baixa tudo o que a empresa guarda deste contato (pedido do titular, LGPD)">Exportar dados</button>
               <button id="btn-ficha-anonimizar" type="button" class="btn btn-secundario text-red-500" title="Apaga nome, telefone, e-mail, mensagens e arquivos; mantém só números para relatórios">Anonimizar</button>
             </span>
+            <button id="btn-ficha-agendar" type="button" class="btn btn-secundario"><span data-icone="relogio" data-icone-classe="w-4 h-4"></span>Agendar</button>
             <button id="btn-ficha-conversa" type="button" class="btn btn-secundario"><span data-icone="mensagem" data-icone-classe="w-4 h-4"></span>Conversar</button>
             <button id="btn-salvar-ficha" type="submit" class="btn btn-primario">Salvar</button>
           </div>

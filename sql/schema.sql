@@ -411,6 +411,67 @@ alter table public.atendimentos add column if not exists lido_wa_id text;     --
 alter table public.atendimentos add column if not exists digitando_em timestamptz;
 alter table public.empresas add column if not exists confirmar_leitura boolean not null default true;
 
+-- Lote 2 do WhatsApp: encaminhada, horários de entrega/leitura e favoritas
+alter table public.mensagens add column if not exists encaminhada boolean not null default false;
+alter table public.mensagens add column if not exists entregue_em timestamptz;
+alter table public.mensagens add column if not exists lida_em timestamptz;
+
+create table if not exists public.mensagens_favoritas (
+  usuario_id  uuid not null references public.usuarios (id) on delete cascade,  -- padrão: quem está logado (definido na seção 5.14)
+  mensagem_id uuid not null references public.mensagens (id) on delete cascade,
+  empresa_id  uuid not null references public.empresas (id) on delete cascade,
+  criado_em   timestamptz not null default now(),
+  primary key (usuario_id, mensagem_id)
+);
+create index if not exists mensagens_favoritas_mensagem_idx on public.mensagens_favoritas (mensagem_id);
+create index if not exists mensagens_favoritas_empresa_idx on public.mensagens_favoritas (empresa_id);
+
+-- Mensagens agendadas (para 1 ou mais contatos). Criadas e canceladas só por RPC; o pg_cron envia.
+create table if not exists public.agendamentos (
+  id              uuid primary key default gen_random_uuid(),
+  empresa_id      uuid not null references public.empresas (id) on delete cascade,
+  criado_por      uuid references public.usuarios (id) on delete set null,
+  canal_id        uuid not null,
+  departamento_id uuid,
+  enviar_em       timestamptz not null,
+  tipo            text not null check (tipo in ('texto', 'modelo')),
+  conteudo        text check (conteudo is null or char_length(conteudo) between 1 and 4096),
+  modelo_id       uuid references public.modelos_mensagem (id) on delete set null,
+  parametros      text[],
+  status          text not null default 'agendado' check (status in ('agendado', 'processando', 'concluido', 'cancelado')),
+  criado_em       timestamptz not null default now(),
+  processado_em   timestamptz,
+  unique (id, empresa_id),
+  foreign key (canal_id, empresa_id) references public.canais (id, empresa_id) on delete cascade,
+  foreign key (departamento_id, empresa_id) references public.departamentos (id, empresa_id) on delete set null (departamento_id)
+);
+create index if not exists agendamentos_fila_idx on public.agendamentos (enviar_em) where status = 'agendado';
+create index if not exists agendamentos_empresa_idx on public.agendamentos (empresa_id, enviar_em desc);
+create index if not exists agendamentos_criado_por_idx on public.agendamentos (criado_por);
+create index if not exists agendamentos_modelo_idx on public.agendamentos (modelo_id);
+create index if not exists agendamentos_canal_idx on public.agendamentos (canal_id, empresa_id);
+create index if not exists agendamentos_departamento_idx on public.agendamentos (departamento_id, empresa_id);
+
+create table if not exists public.agendamento_destinos (
+  id              uuid primary key default gen_random_uuid(),
+  agendamento_id  uuid not null,
+  empresa_id      uuid not null references public.empresas (id) on delete cascade,
+  contato_id      uuid not null,
+  status          text not null default 'pendente' check (status in ('pendente', 'enviado', 'ignorado', 'falhou', 'cancelado')),
+  atendimento_id  uuid,
+  detalhe         text,
+  processado_em   timestamptz,
+  unique (agendamento_id, contato_id),
+  foreign key (agendamento_id, empresa_id) references public.agendamentos (id, empresa_id) on delete cascade,
+  foreign key (contato_id, empresa_id) references public.contatos (id, empresa_id) on delete cascade,
+  foreign key (atendimento_id, empresa_id) references public.atendimentos (id, empresa_id) on delete set null (atendimento_id)
+);
+create index if not exists agendamento_destinos_contato_idx on public.agendamento_destinos (contato_id, empresa_id);
+create index if not exists agendamento_destinos_atendimento_idx on public.agendamento_destinos (atendimento_id, empresa_id);
+create index if not exists agendamento_destinos_empresa_idx on public.agendamento_destinos (empresa_id);
+create index if not exists agendamento_destinos_agendamento_idx on public.agendamento_destinos (agendamento_id, empresa_id);
+create index if not exists agendamento_destinos_pendentes_idx on public.agendamento_destinos (agendamento_id) where status = 'pendente';
+
 -- Prazo de guarda das conversas encerradas (null = guardar sem prazo)
 alter table public.empresas add column if not exists retencao_dias int
   check (retencao_dias is null or retencao_dias between 30 and 3650);
@@ -691,7 +752,7 @@ declare t text;
 begin
   foreach t in array array['departamentos', 'usuario_departamentos', 'canais', 'contatos', 'respostas_rapidas',
                            'etiquetas', 'contato_etiquetas', 'motivos', 'campos_personalizados',
-                           'grupos_contatos', 'grupo_contato_membros', 'contato_vinculos'] loop
+                           'grupos_contatos', 'grupo_contato_membros', 'contato_vinculos', 'mensagens_favoritas'] loop
     execute format('drop trigger if exists trg_%s_empresa on public.%I', t, t);
     execute format('create trigger trg_%s_empresa before insert on public.%I
                     for each row execute function privado.fn_forcar_empresa()', t, t);
@@ -1654,6 +1715,153 @@ begin
   end loop;
 end $$;
 
+-- Favoritas: o dono é sempre quem está logado (a função só existe a partir daqui)
+alter table public.mensagens_favoritas alter column usuario_id set default privado.fn_usuario_atual_id();
+
+-- 5.14 Mensagens agendadas ----------------------------------------------------
+-- Primeiro nome do contato para {{nome}} (nome que é só telefone vira vazio)
+create or replace function privado.fn_primeiro_nome(p_nome text)
+returns text language sql immutable set search_path = '' as $$
+  select case when coalesce(p_nome, '') ~ '^[+0-9 ()-]*$' then '' else split_part(btrim(p_nome), ' ', 1) end
+$$;
+
+create or replace function public.criar_agendamento(
+  p_enviar_em timestamptz, p_canal_id uuid, p_departamento_id uuid, p_contatos uuid[],
+  p_conteudo text default null, p_modelo_id uuid default null, p_parametros text[] default null
+) returns uuid language plpgsql security definer set search_path = '' as $$
+declare
+  v_eu     public.usuarios := privado.fn_exigir_usuario();
+  v_ids    uuid[] := (select array_agg(distinct x) from unnest(coalesce(p_contatos, '{}')) x where x is not null);
+  v_n      int;
+  v_modelo public.modelos_mensagem;
+  v_id     uuid;
+  v_texto  text := nullif(btrim(coalesce(p_conteudo, '')), '');
+begin
+  v_n := coalesce(array_length(v_ids, 1), 0);
+  if v_n = 0 then raise exception 'Escolha pelo menos um contato.' using errcode = '22023'; end if;
+  if v_n > 500 then raise exception 'Agende para no máximo 500 contatos por vez.' using errcode = '22023'; end if;
+  if v_n > 1 and not privado.fn_is_gestor() then
+    raise exception 'Apenas administradores e supervisores agendam para vários contatos.' using errcode = '42501';
+  end if;
+  if p_enviar_em is null or p_enviar_em < now() - interval '1 minute' then
+    raise exception 'Escolha uma data e hora no futuro.' using errcode = '22023';
+  end if;
+  if p_enviar_em > now() + interval '90 days' then
+    raise exception 'Agende para no máximo 90 dias à frente.' using errcode = '22023';
+  end if;
+  if not exists (select 1 from public.canais where id = p_canal_id and empresa_id = v_eu.empresa_id and status <> 'inativo') then
+    raise exception 'Canal inválido.' using errcode = '22023';
+  end if;
+  if p_departamento_id is not null and not exists (
+    select 1 from public.departamentos where id = p_departamento_id and empresa_id = v_eu.empresa_id) then
+    raise exception 'Equipe inválida.' using errcode = '22023';
+  end if;
+  if (select count(*) from public.contatos where id = any (v_ids) and empresa_id = v_eu.empresa_id) <> v_n then
+    raise exception 'Contato inválido.' using errcode = '22023';
+  end if;
+  if p_modelo_id is not null then
+    select * into v_modelo from public.modelos_mensagem where id = p_modelo_id and empresa_id = v_eu.empresa_id;
+    if not found or v_modelo.canal_id <> p_canal_id or v_modelo.status <> 'APPROVED' or not v_modelo.suportado then
+      raise exception 'Modelo inválido, não aprovado ou não suportado para este canal.' using errcode = '22023';
+    end if;
+    if coalesce(array_length(p_parametros, 1), 0) <> v_modelo.qtd_parametros then
+      raise exception 'O modelo "%" precisa de % variável(is).', v_modelo.nome, v_modelo.qtd_parametros using errcode = '22023';
+    end if;
+  elsif v_texto is null then
+    raise exception 'Escreva a mensagem ou escolha um modelo.' using errcode = '22023';
+  end if;
+
+  insert into public.agendamentos (empresa_id, criado_por, canal_id, departamento_id, enviar_em, tipo, conteudo, modelo_id, parametros)
+  values (v_eu.empresa_id, v_eu.id, p_canal_id, p_departamento_id, greatest(p_enviar_em, now()),
+          case when p_modelo_id is null then 'texto' else 'modelo' end,
+          case when p_modelo_id is null then v_texto end, p_modelo_id, p_parametros)
+  returning id into v_id;
+  insert into public.agendamento_destinos (agendamento_id, empresa_id, contato_id)
+  select v_id, v_eu.empresa_id, unnest(v_ids);
+  return v_id;
+end $$;
+
+create or replace function public.cancelar_agendamento(p_agendamento_id uuid)
+returns void language plpgsql security definer set search_path = '' as $$
+declare v_eu public.usuarios := privado.fn_exigir_usuario();
+begin
+  update public.agendamentos set status = 'cancelado', processado_em = now()
+   where id = p_agendamento_id and empresa_id = v_eu.empresa_id and status = 'agendado'
+     and (criado_por = v_eu.id or privado.fn_is_gestor());
+  if not found then
+    raise exception 'Agendamento não encontrado ou já enviado.' using errcode = '22023';
+  end if;
+  update public.agendamento_destinos set status = 'cancelado', processado_em = now()
+   where agendamento_id = p_agendamento_id and status = 'pendente';
+end $$;
+
+-- pg_cron, a cada minuto: envia os agendamentos vencidos (até 200 contatos por agendamento por rodada)
+create or replace function privado.fn_processar_agendamentos()
+returns void language plpgsql security definer set search_path = '' as $$
+declare
+  ag     public.agendamentos;
+  d      public.agendamento_destinos;
+  v_eu   public.usuarios;
+  v_c    public.contatos;
+  v_at   public.atendimentos;
+  v_jan  timestamptz;
+  v_par  text[];
+  v_nome text;
+begin
+  for ag in select * from public.agendamentos where status = 'agendado' and enviar_em <= now()
+            order by enviar_em limit 20 for update skip locked loop
+    select * into v_eu from public.usuarios where id = ag.criado_por;
+    if v_eu.id is null or not v_eu.ativo then
+      update public.agendamento_destinos set status = 'falhou', detalhe = 'Quem agendou não tem mais acesso.', processado_em = now()
+       where agendamento_id = ag.id and status = 'pendente';
+      update public.agendamentos set status = 'concluido', processado_em = now() where id = ag.id;
+      continue;
+    end if;
+
+    for d in select * from public.agendamento_destinos where agendamento_id = ag.id and status = 'pendente' limit 200 loop
+      begin
+        select * into v_c from public.contatos where id = d.contato_id;
+        v_nome := privado.fn_primeiro_nome(v_c.nome);
+        select * into v_at from public.atendimentos
+         where contato_id = d.contato_id and canal_id = ag.canal_id and status in ('pendente', 'ativo') for update;
+        select max(ultima_msg_cliente_em) into v_jan from public.atendimentos
+         where contato_id = d.contato_id and canal_id = ag.canal_id;
+
+        if ag.tipo = 'texto' and (v_jan is null or v_jan < now() - interval '24 hours') then
+          update public.agendamento_destinos set status = 'ignorado', processado_em = now(),
+                 detalhe = 'Janela de 24 h fechada: para este contato, agende com um modelo aprovado.'
+           where id = d.id;
+          continue;
+        end if;
+
+        if v_at.id is null then
+          insert into public.atendimentos (empresa_id, contato_id, canal_id, departamento_id, usuario_id, status)
+          values (ag.empresa_id, d.contato_id, ag.canal_id, ag.departamento_id, v_eu.id, 'ativo')
+          returning * into v_at;
+          perform privado.fn_registrar_sistema(v_at.id, 'Mensagem agendada por ' || v_eu.nome);
+        end if;
+
+        if ag.tipo = 'modelo' then
+          select array_agg(replace(x, '{{nome}}', v_nome) order by o) into v_par
+            from unnest(coalesce(ag.parametros, '{}')) with ordinality as t(x, o);
+          perform privado.fn_inserir_modelo(v_at.id, ag.modelo_id, v_par, v_eu);
+        else
+          insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, remetente_usuario_id, conteudo, status_leitura)
+          values (v_at.id, 'atendente', v_eu.nome, v_eu.id,
+                  left(btrim(regexp_replace(replace(ag.conteudo, '{{nome}}', v_nome), '\s+([,.!?])', '\1', 'g')), 4096), 'pendente');
+        end if;
+        update public.agendamento_destinos set status = 'enviado', atendimento_id = v_at.id, processado_em = now() where id = d.id;
+      exception when others then
+        update public.agendamento_destinos set status = 'falhou', detalhe = left(sqlerrm, 300), processado_em = now() where id = d.id;
+      end;
+    end loop;
+
+    if not exists (select 1 from public.agendamento_destinos where agendamento_id = ag.id and status = 'pendente') then
+      update public.agendamentos set status = 'concluido', processado_em = now() where id = ag.id;
+    end if;
+  end loop;
+end $$;
+
 -- 5.12 Relatórios (TMA, TME, volume, motivos, NPS) de um período, no fuso da empresa.
 --      Admin e supervisor veem a empresa toda (com filtros por equipe e atendente);
 --      o atendente vê só os atendimentos em que ele é ou foi o responsável.
@@ -1819,7 +2027,10 @@ grant select, delete                on public.atendimentos to authenticated;
 
 -- Mensagens: o front só informa o ticket e o texto; o resto é definido pelo trigger
 grant select                        on public.mensagens to authenticated;
-grant insert (atendimento_id, conteudo, resposta_a, midia_caminho, midia_mime, midia_nome, midia_tamanho) on public.mensagens to authenticated;
+grant insert (atendimento_id, conteudo, resposta_a, midia_caminho, midia_mime, midia_nome, midia_tamanho, encaminhada) on public.mensagens to authenticated;
+grant select, delete                on public.mensagens_favoritas to authenticated;
+grant insert (mensagem_id)          on public.mensagens_favoritas to authenticated;
+grant select                        on public.agendamentos, public.agendamento_destinos to authenticated;
 
 grant select, delete                on public.convites to authenticated;
 
@@ -1879,6 +2090,8 @@ grant execute on function
   public.exportar_dados_contato(uuid),
   public.sinalizar_digitando(uuid),
   public.reagir_mensagem(uuid, text),
+  public.criar_agendamento(timestamptz, uuid, uuid, uuid[], text, uuid, text[]),
+  public.cancelar_agendamento(uuid),
   public.anonimizar_contato(uuid)
 to authenticated;
 
@@ -1912,6 +2125,9 @@ alter table public.status_orfaos         enable row level security;
 alter table public.webhook_registros     enable row level security;
 alter table public.registros_lgpd        enable row level security;
 alter table public.midias_remover        enable row level security;  -- sem políticas: só o backend
+alter table public.mensagens_favoritas   enable row level security;
+alter table public.agendamentos          enable row level security;
+alter table public.agendamento_destinos  enable row level security;
 alter table public.modelos_mensagem      enable row level security;
 alter table public.respostas_rapidas     enable row level security;
 alter table public.anotacoes             enable row level security;
@@ -1934,7 +2150,8 @@ begin
                                'atendimentos_sinais','modelos_mensagem','respostas_rapidas','anotacoes',
                                'etiquetas','contato_etiquetas','motivos',
                                'campos_personalizados','grupos_contatos','grupo_contato_membros',
-                               'contato_vinculos','registros_lgpd')
+                               'contato_vinculos','registros_lgpd','mensagens_favoritas','agendamentos',
+                               'agendamento_destinos')
   loop
     execute format('drop policy if exists %I on public.%I', p.policyname, p.tablename);
   end loop;
@@ -2125,6 +2342,25 @@ create policy contato_vinculos_delete on public.contato_vinculos for delete to a
 -- REGISTROS LGPD: só administradores da empresa leem; gravação só pelas funções do banco
 create policy registros_lgpd_select on public.registros_lgpd for select to authenticated
   using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_admin()));
+
+-- FAVORITAS: cada pessoa vê e mexe só nas suas, e só em mensagens que pode ver
+create policy favoritas_select on public.mensagens_favoritas for select to authenticated
+  using (usuario_id = (select privado.fn_usuario_atual_id()));
+create policy favoritas_insert on public.mensagens_favoritas for insert to authenticated
+  with check (usuario_id = (select privado.fn_usuario_atual_id())
+              and exists (select 1 from public.mensagens m where m.id = mensagem_id
+                          and m.empresa_id = (select privado.fn_empresa_atual())
+                          and privado.fn_pode_ver_atendimento(m.atendimento_id)));
+create policy favoritas_delete on public.mensagens_favoritas for delete to authenticated
+  using (usuario_id = (select privado.fn_usuario_atual_id()));
+
+-- AGENDAMENTOS: quem agendou e os gestores veem; criar e cancelar só por RPC
+create policy agendamentos_select on public.agendamentos for select to authenticated
+  using (empresa_id = (select privado.fn_empresa_atual())
+         and (criado_por = (select privado.fn_usuario_atual_id()) or (select privado.fn_is_gestor())));
+create policy agendamento_destinos_select on public.agendamento_destinos for select to authenticated
+  using (empresa_id = (select privado.fn_empresa_atual())
+         and exists (select 1 from public.agendamentos a where a.id = agendamento_id));
 
 -- SINAIS: toda a equipe da empresa (só id + status, sem dados do cliente)
 create policy sinais_select on public.atendimentos_sinais for select to authenticated

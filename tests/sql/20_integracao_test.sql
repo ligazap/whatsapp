@@ -139,6 +139,92 @@ set role authenticated;
 select teste.falha('outra empresa não reage a mensagem de A', format($$select public.reagir_mensagem(%L, '❤️')$$, :'msg_cli'), 'não encontrada');
 reset role;
 
+-- Mensagens agendadas
+select empresa_id as emp from public.usuarios where email = 'ana@loja-a.com' \gset
+select canal_id as canal from public.atendimentos where id = :'ticket' \gset
+select id as modelo from public.modelos_mensagem where nome = 'boas_vindas' and empresa_id = :'emp' \gset
+set role service_role;
+insert into public.contatos (empresa_id, nome, ddi, numero_telefone) values
+  (:'emp', 'Joana Silva', '55', '84911110001'), (:'emp', 'Pedro Souza', '55', '84911110002');
+reset role;
+select id as c_joana from public.contatos where numero_telefone = '84911110001' \gset
+select id as c_pedro from public.contatos where numero_telefone = '84911110002' \gset
+-- Joana tem conversa recente (janela aberta); Pedro nunca escreveu
+set role service_role;
+insert into public.atendimentos (empresa_id, contato_id, canal_id, status, ultima_msg_cliente_em) values (:'emp', :'c_joana', :'canal', 'encerrado', now() - interval '2 hours');
+reset role;
+
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select public.criar_agendamento(now() + interval '1 hour', :'canal', null, array[:'c_joana', :'c_pedro']::uuid[], 'Olá {{nome}}, lembrete da sua consulta amanhã.') as ag_texto \gset
+select public.criar_agendamento(now() + interval '1 hour', :'canal', null, array[:'c_pedro']::uuid[], null, :'modelo', array['{{nome}}', 'A1']) as ag_modelo \gset
+select teste.falha('agendamento no passado é recusado', format($$select public.criar_agendamento(now() - interval '1 day', %L, null, array[%L]::uuid[], 'x')$$, :'canal', :'c_joana'), 'futuro');
+select teste.falha('modelo com variáveis faltando é recusado', format($$select public.criar_agendamento(now() + interval '1 hour', %L, null, array[%L]::uuid[], null, %L, array['só uma'])$$, :'canal', :'c_joana', :'modelo'), 'variável');
+select teste.ok('agendamento criado com um destino por contato',
+  (select count(*) = 2 from public.agendamento_destinos where agendamento_id = :'ag_texto'));
+select teste.falha('ninguém altera agendamento direto na tabela', format($$update public.agendamentos set enviar_em = now() where id = %L$$, :'ag_texto'), 'permission denied');
+reset role;
+
+update public.usuarios set funcao = 'atendente' where email = 'sergio@loja-a.com';
+select set_config('request.jwt.claim.sub', teste.uid('sergio@loja-a.com'), false);
+set role authenticated;
+select teste.falha('atendente não agenda para vários contatos', format($$select public.criar_agendamento(now() + interval '1 hour', %L, null, array[%L, %L]::uuid[], 'oi')$$, :'canal', :'c_joana', :'c_pedro'), 'vários contatos');
+select teste.ok('atendente não vê agendamentos de outra pessoa', (select count(*) = 0 from public.agendamentos where id = :'ag_texto'));
+select teste.falha('atendente não cancela agendamento de outra pessoa', format($$select public.cancelar_agendamento(%L)$$, :'ag_texto'), 'não encontrado');
+reset role;
+update public.usuarios set funcao = 'admin' where email = 'sergio@loja-a.com';
+
+-- Vence e roda a rotina do pg_cron
+update public.agendamentos set enviar_em = now() - interval '1 minute' where id in (:'ag_texto', :'ag_modelo');
+select coalesce(max(id), 0) as n2 from net.chamadas \gset
+select privado.fn_processar_agendamentos();
+select teste.ok('texto agendado vai para quem tem a janela aberta, com {{nome}} preenchido',
+  exists (select 1 from public.agendamento_destinos d join public.mensagens m on m.atendimento_id = d.atendimento_id
+          where d.agendamento_id = :'ag_texto' and d.contato_id = :'c_joana' and d.status = 'enviado'
+            and m.conteudo = 'Olá Joana, lembrete da sua consulta amanhã.' and m.status_leitura = 'pendente'));
+select teste.ok('texto agendado não vai para quem está fora da janela de 24 h',
+  (select status = 'ignorado' and detalhe like '%modelo aprovado%' from public.agendamento_destinos where agendamento_id = :'ag_texto' and contato_id = :'c_pedro'));
+select teste.ok('modelo agendado vai mesmo fora da janela, com {{nome}} nas variáveis',
+  exists (select 1 from public.agendamento_destinos d join public.mensagens m on m.atendimento_id = d.atendimento_id
+          where d.agendamento_id = :'ag_modelo' and d.status = 'enviado' and m.tipo = 'template' and m.modelo_parametros = '["Pedro", "A1"]'::jsonb));
+select teste.ok('agendamentos concluídos e o backend avisado para enviar',
+  (select bool_and(status = 'concluido') from public.agendamentos where id in (:'ag_texto', :'ag_modelo'))
+  and (select count(*) >= 2 from net.chamadas where id > :n2 and body ->> 'table' = 'mensagens'));
+select teste.ok('envio agendado a quem não tinha conversa abre atendimento com quem agendou',
+  (select a.status = 'ativo' and a.usuario_id = (select id from public.usuarios where email = 'ana@loja-a.com')
+   from public.agendamento_destinos d join public.atendimentos a on a.id = d.atendimento_id
+   where d.agendamento_id = :'ag_modelo'));
+select privado.fn_processar_agendamentos();
+select teste.ok('mensagem agendada é processada uma vez só',
+  (select count(*) = 1 from public.mensagens m join public.agendamento_destinos d on d.atendimento_id = m.atendimento_id
+       where d.agendamento_id = :'ag_modelo' and m.tipo = 'template'));
+
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select public.criar_agendamento(now() + interval '2 hours', :'canal', null, array[:'c_joana']::uuid[], 'cancelar') as ag_cancel \gset
+select teste.passa('quem agendou cancela antes do envio', format($$select public.cancelar_agendamento(%L)$$, :'ag_cancel'));
+select teste.falha('não cancela o que já foi enviado', format($$select public.cancelar_agendamento(%L)$$, :'ag_texto'), 'já enviado');
+reset role;
+select set_config('request.jwt.claim.sub', teste.uid('bruno@loja-b.com'), false);
+set role authenticated;
+select teste.ok('outra empresa não vê agendamentos de A', (select count(*) = 0 from public.agendamentos) and (select count(*) = 0 from public.agendamento_destinos));
+select teste.falha('outra empresa não agenda para contato de A', format($$select public.criar_agendamento(now() + interval '1 hour', %L, null, array[%L]::uuid[], 'oi')$$, :'canal', :'c_joana'), 'inválido');
+reset role;
+
+-- Favoritas, encaminhada e horários de entrega
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select teste.passa('favoritar uma mensagem visível', format($$insert into public.mensagens_favoritas (mensagem_id) values (%L)$$, :'msg_cli'));
+select teste.ok('favorita fica no nome de quem marcou',
+  (select usuario_id = (select id from public.usuarios where email = 'ana@loja-a.com') from public.mensagens_favoritas where mensagem_id = :'msg_cli'));
+select teste.passa('mensagem encaminhada é marcada', format($$insert into public.mensagens (atendimento_id, conteudo, encaminhada) values (%L, 'encaminhada', true)$$, :'ticket'));
+reset role;
+select set_config('request.jwt.claim.sub', teste.uid('bruno@loja-b.com'), false);
+set role authenticated;
+select teste.ok('ninguém vê as favoritas dos outros', (select count(*) = 0 from public.mensagens_favoritas));
+select teste.falha('outra empresa não favorita mensagem de A', format($$insert into public.mensagens_favoritas (mensagem_id) values (%L)$$, :'msg_cli'), 'row-level security');
+reset role;
+
 \o
 \pset footer off
 select case when ok then '✅' else '❌' end as " ", nome as teste,

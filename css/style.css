@@ -772,3 +772,25 @@ body.modo-relatorios #painel-lista, body.modo-relatorios #painel-chat, body.modo
 .busca-chat input { flex: 1; min-width: 0; background: rgb(var(--cor-elevado)); border-radius: 8px; padding: .4rem .7rem; font-size: .875rem; outline: none; }
 .msg-linha.achada .bolha { box-shadow: 0 0 0 2px rgb(255 210 121 / .7); }
 .msg-linha.achada-atual .bolha { box-shadow: 0 0 0 3px rgb(255 190 60); }
+
+/* Agendamentos, encaminhar, favoritas e dados da mensagem */
+.chip-destino { display: inline-flex; align-items: center; gap: .3rem; font-size: .75rem; padding: .15rem .3rem .15rem .6rem; border-radius: 999px;
+  background: rgb(var(--cor-destaque) / .14); color: rgb(var(--cor-destaque-forte)); }
+.chip-destino button { width: 18px; height: 18px; border-radius: 999px; font-size: .6rem; }
+.chip-destino button:hover { background: rgb(var(--cor-destaque) / .25); }
+.ag-item { border: 1px solid rgb(var(--cor-borda)); border-radius: 10px; padding: .65rem .75rem; }
+.ag-quando { min-width: 118px; display: flex; flex-direction: column; font-size: .8rem; }
+.ag-quando small { color: rgb(var(--cor-suave)); }
+.ag-detalhes { margin-top: .5rem; max-height: 240px; overflow-y: auto; }
+.situacao-ag-pendente { background: rgb(var(--cor-elevado)); color: rgb(var(--cor-suave)); }
+.situacao-ag-enviado { background: rgb(var(--cor-destaque) / .15); color: rgb(var(--cor-destaque-forte)); }
+.situacao-ag-ignorado { background: rgb(245 166 35 / .18); color: rgb(160 100 0); }
+.situacao-ag-falhou { background: rgb(var(--cor-perigo) / .12); color: rgb(var(--cor-perigo)); }
+.situacao-ag-cancelado { background: rgb(var(--cor-elevado)); color: rgb(var(--cor-suave)); text-decoration: line-through; }
+.enc-item { display: flex; align-items: center; gap: .6rem; padding: .45rem .5rem; border-radius: 8px; cursor: pointer; }
+.enc-item:hover { background: rgb(var(--cor-elevado)); }
+.fav-item { display: block; width: 100%; text-align: left; padding: .55rem .6rem; border-radius: 8px; border-bottom: 1px solid rgb(var(--cor-borda) / .6); }
+.fav-item:hover { background: rgb(var(--cor-elevado)); }
+.dados-linha { display: flex; justify-content: space-between; gap: 1rem; padding: .45rem 0; border-bottom: 1px solid rgb(var(--cor-borda) / .6); font-size: .85rem; }
+.bolha-encaminhada { font-size: .72rem; font-style: italic; color: rgb(var(--cor-suave)); margin-bottom: .1rem; }
+.previa-modelo { background: rgb(var(--cor-bolha-saida)); border-radius: 8px; padding: .5rem .7rem; white-space: pre-wrap; font-size: .85rem; min-height: 1.5rem; }

@@ -131,6 +131,13 @@ select cron.schedule(
   $$ select public.processar_fila_espera() $$
 );
 
+-- Mensagens agendadas: envia as que venceram, a cada minuto
+select cron.schedule(
+  'ligazap-agendamentos',
+  '* * * * *',
+  $$ select privado.fn_processar_agendamentos() $$
+);
+
 -- LGPD: prazo de guarda das conversas encerradas (empresas.retencao_dias), todo dia de madrugada
 select cron.schedule(
   'ligazap-prazo-guarda',

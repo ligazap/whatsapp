@@ -12,7 +12,9 @@ import { inicializarRespostas, carregarRespostas } from './respostas.js';
 import { inicializarEmojis } from './emojis.js';
 import {
   inicializarExtras, cliqueExtras, htmlReacoes, htmlCartaoEspecial, temCartao, marcarAchados, fecharBusca, fixadas, alternarFixada,
+  ehFavorita, abrirFavoritas,
 } from './conversa-extras.js';
+import { inicializarAgendamentos, abrirAgendar, abrirAgendadas } from './agendamentos.js';
 import { inicializarCadastros, carregarCadastros, carregarConvites } from './config-cadastros.js';
 import { inicializarRelatorios, mostrarRelatorios } from './relatorios.js';
 import { inicializarContatos, mostrarContatos, abrirFicha } from './contatos.js';
@@ -588,12 +590,13 @@ function htmlMensagem(m, anterior) {
       <div class="bolha ${saida ? 'bolha-saida' : 'bolha-entrada'} ${figurinha ? 'figurinha' : ''}">
         <button type="button" class="bolha-menu-btn" data-menu-msg="${m.id}" title="Mais opções" aria-label="Mais opções">⌄</button>
         ${continuacao || !estado.mostrarAutores ? '' : `<div class="bolha-autor">${escaparHtml(autor)}</div>`}
+        ${m.encaminhada ? '<div class="bolha-encaminhada">↪ Encaminhada</div>' : ''}
         ${htmlCitacao}
         ${m.midia_caminho ? htmlMidia(m) : ''}
         ${htmlCartaoEspecial(m)}
         ${texto ? `<div class="bolha-texto">${escaparHtml(texto)}</div>` : ''}
         ${longo ? `<div class="bolha-acoes"><button type="button" data-ler-mais="${m.id}">Ler mais…</button></div>` : ''}
-        <div class="bolha-meta">${m.tipo === 'template' ? '<span title="Modelo aprovado">📄</span> ' : ''}${formatarHora(m.enviado_em)}${saida ? htmlStatusEnvio(m) : ''}</div>
+        <div class="bolha-meta">${ehFavorita(m.id) ? '<span title="Favorita">⭐</span> ' : ''}${m.tipo === 'template' ? '<span title="Modelo aprovado">📄</span> ' : ''}${formatarHora(m.enviado_em)}${saida ? htmlStatusEnvio(m) : ''}</div>
         ${htmlReacoes(m)}
       </div>
       ${!saida && m.wa_message_id ? `<button type="button" class="btn-reagir" data-reagir="${m.id}" title="Reagir">${'☺'}</button>` : ''}
@@ -1410,6 +1413,15 @@ function fecharMenus() {
 // ---------------------------------------------------------------------------
 // Edição do contato (com etiquetas)
 // ---------------------------------------------------------------------------
+/** Abre um atendimento qualquer pelo id (vindo de Contatos, favoritas, agendamentos…). */
+async function abrirAtendimentoPorId(id) {
+  trocarView('atendimentos');
+  if (!estado.atendimentos.has(id)) await recarregarAtendimento(id);
+  if (!estado.atendimentos.has(id)) return toast('Você não tem acesso a este atendimento.', 'aviso');
+  trocarAba(estado.atendimentos.get(id).status === 'encerrado' ? 'encerrados' : 'meus');
+  await selecionarAtendimento(id);
+}
+
 /** Alterna entre os módulos Atendimentos e Contatos. */
 function trocarView(v) {
   for (const modulo of ['contatos', 'relatorios']) {
@@ -1806,7 +1818,25 @@ function vincularEventos() {
     aoAtualizarMensagem: (m) => upsertMensagem(m),
     iniciarConversa: (preset) => abrirModalAtendimento(preset),
     aoMudarFixadas: renderizarLista,
+    abrirAtendimento: abrirAtendimentoPorId,
+    empresaId: () => estado.perfil.empresa_id,
+    conversasParaEncaminhar: () => [...estado.atendimentos.values()]
+      .filter((a) => a.id !== estado.selecionadoId && podeResponder(a) && janelaAberta(a))
+      .sort((x, y) => dataOrdem(y) - dataOrdem(x)),
   });
+  inicializarAgendamentos({
+    ehGestor,
+    canais: () => estado.canais,
+    departamentos: () => estado.departamentos,
+    modelos: () => estado.modelos,
+    abrirAtendimento: abrirAtendimentoPorId,
+  });
+  $('btn-agendar').addEventListener('click', () => {
+    const a = atual();
+    abrirAgendar({ contatos: a?.contato ? [{ ...a.contato, id: a.contato_id }] : [] });
+  });
+  $('opcao-agendadas').addEventListener('click', () => { fecharMenus(); abrirAgendadas(); });
+  $('opcao-favoritas').addEventListener('click', () => { fecharMenus(); abrirFavoritas(); });
   document.querySelectorAll('[data-filtro-lista]').forEach((b) => b.addEventListener('click', () => {
     estado.soNaoLidas = b.dataset.filtroLista === 'nao-lidas';
     document.querySelectorAll('[data-filtro-lista]').forEach((x) => x.classList.toggle('ativo', x === b));
@@ -1830,13 +1860,8 @@ function vincularEventos() {
     etiquetas: () => estado.etiquetas,
     contatoEtiquetas: () => estado.contatoEtiquetas,
     aoAlterarContato,
-    abrirAtendimento: async (id) => {
-      trocarView('atendimentos');
-      if (!estado.atendimentos.has(id)) await recarregarAtendimento(id);
-      if (!estado.atendimentos.has(id)) return toast('Você não tem acesso a este atendimento.', 'aviso');
-      trocarAba(estado.atendimentos.get(id).status === 'encerrado' ? 'encerrados' : 'meus');
-      await selecionarAtendimento(id);
-    },
+    abrirAtendimento: abrirAtendimentoPorId,
+    agendar: (opcoes) => abrirAgendar(opcoes),
     iniciarConversa: (preset) => { trocarView('atendimentos'); abrirModalAtendimento(preset); },
   });
   $('form-convite').addEventListener('submit', enviarConvite);
