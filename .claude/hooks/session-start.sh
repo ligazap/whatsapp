@@ -1,6 +1,6 @@
 #!/bin/bash
 # =============================================================================
-#  Ligazap — início de sessão do Claude Code (nuvem)
+#  LigaZap — início de sessão do Claude Code (nuvem)
 #  1. Instala as dependências do backend (só quando package*.json mudam)
 #  2. Sobe o Postgres local usado pelos testes do banco (tests/sql/run.sh)
 #  3. Confere e mostra se a sessão está ligada aos serviços CERTOS do projeto:
@@ -92,7 +92,7 @@ if [ "$saude" = "ok" ]; then be_status="✅ $BACKEND_URL/api/webhook respondendo
 else be_status="⚠️ $BACKEND_URL/health não respondeu (Vercel fora do ar, protegida por login ou host bloqueado)"; fi
 
 cat <<TXT
-## Ligazap — vínculos desta sessão (verificados agora)
+## LigaZap — vínculos desta sessão (verificados agora)
 - GitHub: $gh_status
 - Supabase: $sb_status
 - Vercel: $vc_status

@@ -16,7 +16,7 @@ export function janelaAberta(atendimento) {
   return Boolean(ultima && Date.now() - new Date(ultima).getTime() < JANELA_MS);
 }
 
-/** Modelos que o Ligazap consegue enviar (aprovados e só com texto/variáveis no corpo). */
+/** Modelos que o LigaZap consegue enviar (aprovados e só com texto/variáveis no corpo). */
 export async function carregarModelos() {
   const { data, error } = await supabase
     .from('modelos_mensagem')

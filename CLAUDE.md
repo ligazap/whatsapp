@@ -1,6 +1,6 @@
-# Ligazap: instruções para o Claude Code
+# LigaZap: instruções para o Claude Code
 
-Ligazap é um multiatendimento de WhatsApp em SaaS **multiempresa**: uma caixa de entrada
+LigaZap é um multiatendimento de WhatsApp em SaaS **multiempresa**: uma caixa de entrada
 compartilhada por vários atendentes, com fila por departamento, transferências e tempo real.
 O produto é comercial. Segurança e isolamento entre empresas vêm antes de conveniência.
 
@@ -19,7 +19,7 @@ também ficam em português.
 | Front-end | GitHub Pages: https://ligazap.github.io/whatsapp/ | HTML + Tailwind (gerado em `css/tailwind.css` por `npm run css`, config em `tailwind.config.cjs`) + ES Modules em `js/`. Publicado pelo workflow `.github/workflows/ci-pages.yml` (só `index.html`, `dashboard.html`, `css/`, `js/`, `img/`, `.nojekyll`; ícone em `img/ligazap.svg`) |
 | Banco / Auth / Realtime | Supabase, projeto **"Liga WhatsApp"**, ref **`lcrypjoyqcjriplgoawh`** (sa-east-1) | `sql/schema.sql` + `sql/integracao.sql` |
 | Backend do webhook | Vercel, projeto **`whatsapp`**: https://whatsapp-ligazap.vercel.app/api/webhook | `backend/` (Root Directory = `backend`). Deploy automático a cada push na `main` |
-| WhatsApp | Meta Cloud API, app **Ligazap** (id `1646875792967465`) | Produção: WABA `1626804632516847`, número **+55 84 93300-5713** (phone_number_id `1543979222121419`) |
+| WhatsApp | Meta Cloud API, app **Ligazap** (nome no painel da Meta; id `1646875792967465`) | Produção: WABA `1626804632516847`, número **+55 84 93300-5713** (phone_number_id `1543979222121419`) |
 
 > 🛑 **Supabase: use SEMPRE e SÓ o projeto `lcrypjoyqcjriplgoawh`.** A organização do
 > Supabase também contém o projeto do **Protocolo** (outro sistema). Não leia nem altere
@@ -128,7 +128,7 @@ Push na `main` → a Vercel publica sozinha. Confira com `GET /health` e pelo di
 
 ### Notas no Obsidian
 O cofre do Obsidian do usuário é um **repositório privado** separado (sincronizado pelo plugin Obsidian Git).
-Ao fim de cada etapa, atualize `Projetos/Ligazap/Roteiro.md`, `Pendências.md` e `Decisões.md` lá (leia antes
+Ao fim de cada etapa, atualize `Projetos/LigaZap/Roteiro.md`, `Pendências.md` e `Decisões.md` lá (leia antes
 e preserve o que o usuário editou). Nunca grave segredos nem dados de pacientes no cofre. Enquanto o
 repositório não estiver ligado à sessão, prepare as notas e avise o usuário.
 
@@ -183,7 +183,7 @@ select jobname, schedule, active from cron.job;
   saudação automática ao assumir (`empresas.saudacao_automatica`), protocolo e cronômetro
   (`atendimentos.assumido_em`), janela de Configurações (respostas, equipe, saudação).
 - 🧭 Referência de UX: o IZ.chat (estrutura e fluxos parecidos com o WhatsApp), com identidade
-  visual própria do Ligazap. Nunca use prints com dados reais de pacientes como dado de teste.
+  visual própria do LigaZap. Nunca use prints com dados reais de pacientes como dado de teste.
 - ⏳ O número +55 84 93300-5713 foi **descartado** pelo usuário; um chip novo será comprado.
   Até lá, o que depende da Meta (envio real, sincronizar modelos) fica pendente.
 - ✅ Etapa D, parte 3: visual novo inspirado no IZ.chat. Tema claro (padrão) e escuro (botão 🌙,

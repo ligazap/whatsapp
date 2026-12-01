@@ -1,5 +1,5 @@
 -- =============================================================================
---  Ligazap — testes de sql/integracao.sql (aviso ao backend e varredura).
+--  LigaZap — testes de sql/integracao.sql (aviso ao backend e varredura).
 --  Roda depois de 10_rls_test.sql, no mesmo banco (reaproveita os dados).
 -- =============================================================================
 \set ON_ERROR_STOP 1

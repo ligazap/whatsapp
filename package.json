@@ -1,7 +1,7 @@
 {
   "name": "ligazap-front",
   "private": true,
-  "description": "Front-end do Ligazap (GitHub Pages). Só ferramentas de build; o site não tem dependências em tempo de execução.",
+  "description": "Front-end do LigaZap (GitHub Pages). Só ferramentas de build; o site não tem dependências em tempo de execução.",
   "scripts": {
     "css": "npx --yes tailwindcss@3.4.17 -c tailwind.config.cjs -i css/tailwind.entrada.css -o css/tailwind.css --minify",
     "css:observar": "npx --yes tailwindcss@3.4.17 -c tailwind.config.cjs -i css/tailwind.entrada.css -o css/tailwind.css --watch"

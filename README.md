@@ -1,4 +1,4 @@
-# 💬 Ligazap — Multiatendimento de WhatsApp
+# 💬 LigaZap — Multiatendimento de WhatsApp
 
 Caixa de entrada compartilhada para equipes atenderem os números de WhatsApp da empresa, com fila por departamento, transferências, histórico e atualização em tempo real. **Multiempresa (SaaS):** cada cliente tem os próprios dados, isolados no banco.
 
@@ -160,7 +160,7 @@ Pela regra da Meta, a empresa só pode mandar **texto livre** até 24 h depois d
 3. Os modelos são sincronizados de hora em hora. Para sincronizar na hora, o admin clica em **"↻ Sincronizar com a Meta"** na janela de modelos do chat.
 4. No painel, o botão 📄 ao lado do campo de mensagem abre os modelos. Com a janela fechada, o campo de texto fica bloqueado e só os modelos podem ser enviados. O "Novo atendimento" já começa com um modelo.
 
-O Ligazap envia modelos com texto e variáveis no corpo ({{1}}, {{2}}…), cabeçalho de texto fixo, rodapé e botões fixos. Modelos com imagem, vídeo ou documento no cabeçalho, botões com variável ou variáveis nomeadas aparecem como não suportados.
+O LigaZap envia modelos com texto e variáveis no corpo ({{1}}, {{2}}…), cabeçalho de texto fixo, rodapé e botões fixos. Modelos com imagem, vídeo ou documento no cabeçalho, botões com variável ou variáveis nomeadas aparecem como não suportados.
 
 ---
 

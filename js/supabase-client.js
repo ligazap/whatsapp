@@ -16,7 +16,7 @@ export const SUPABASE_URL = 'https://lcrypjoyqcjriplgoawh.supabase.co';
 export const SUPABASE_ANON_KEY = 'sb_publishable_tFB5o_WKkXIWxGG--JxqZA_krfVrOE3';
 
 /** Nome exibido na interface (troque pela sua marca). */
-export const NOME_PRODUTO = 'Ligazap';
+export const NOME_PRODUTO = 'LigaZap';
 
 export function estaConfigurado() {
   return !SUPABASE_URL.includes('SEU-PROJETO') && !SUPABASE_ANON_KEY.startsWith('SUA_');

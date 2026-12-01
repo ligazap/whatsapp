@@ -717,7 +717,7 @@ async function enviarMensagemSaida(registro) {
 const TIPOS_COMPONENTE = ['HEADER', 'BODY', 'FOOTER', 'BUTTONS'];
 const BOTOES_NAO_SUPORTADOS = ['COPY_CODE', 'OTP', 'FLOW', 'CATALOG', 'MPM', 'SPM'];
 
-/** Converte um template da Meta no formato da tabela e diz se o Ligazap consegue enviá-lo. */
+/** Converte um template da Meta no formato da tabela e diz se o LigaZap consegue enviá-lo. */
 export function analisarModelo(t) {
   const componentes = t.components ?? [];
   const corpo = componentes.find((c) => c.type === 'BODY')?.text ?? '';
@@ -845,7 +845,7 @@ export async function varrerMensagens({ agora = Date.now() } = {}) {
     else if (!r.ok) resultado.falharam += 1;
   }
 
-  // 4) Status órfãos com mais de 1 dia (mensagens enviadas por fora do Ligazap)
+  // 4) Status órfãos com mais de 1 dia (mensagens enviadas por fora do LigaZap)
   const { error: e4 } = await db().from('status_orfaos').delete().lt('recebido_em', antes(24 * 60 * MINUTO));
   if (e4) throw e4;
 

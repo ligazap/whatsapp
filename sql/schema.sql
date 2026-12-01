@@ -1,5 +1,5 @@
 -- =============================================================================
---  Ligazap — Schema do banco de dados (Supabase / PostgreSQL 15+)
+--  LigaZap — Schema do banco de dados (Supabase / PostgreSQL 15+)
 --  Execute este arquivo inteiro no Supabase: Dashboard → SQL Editor → New query.
 --
 --  Modelo multiempresa (SaaS):
@@ -1031,7 +1031,7 @@ begin
     raise exception 'O modelo "%" não está aprovado pela Meta.', v_modelo.nome using errcode = '22023';
   end if;
   if not v_modelo.suportado then
-    raise exception 'O modelo "%" usa recursos que o Ligazap ainda não envia (mídia ou botões com variáveis).', v_modelo.nome
+    raise exception 'O modelo "%" usa recursos que o LigaZap ainda não envia (mídia ou botões com variáveis).', v_modelo.nome
       using errcode = '22023';
   end if;
   if coalesce(array_length(v_params, 1), 0) <> v_modelo.qtd_parametros then
@@ -1336,7 +1336,7 @@ begin
     raise exception 'E-mail inválido.' using errcode = '22023';
   end if;
   if exists (select 1 from public.usuarios where email = v_email) then
-    raise exception 'Este e-mail já possui uma conta no Ligazap.' using errcode = '23505';
+    raise exception 'Este e-mail já possui uma conta no LigaZap.' using errcode = '23505';
   end if;
 
   delete from public.convites where empresa_id = v_eu.empresa_id and email = v_email and usado_em is null;
@@ -2110,7 +2110,7 @@ begin
     begin
       execute format('drop function %s', f.assinatura);
     exception when dependent_objects_still_exist then
-      raise notice 'Ligazap: % ainda em uso; será removida pelo integracao.sql', f.assinatura;
+      raise notice 'LigaZap: % ainda em uso; será removida pelo integracao.sql', f.assinatura;
     end;
   end loop;
 end $$;

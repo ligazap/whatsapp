@@ -2,7 +2,7 @@
   "name": "ligazap-webhook",
   "version": "1.0.0",
   "private": true,
-  "description": "Webhook WhatsApp Business Cloud API ↔ Supabase para o Ligazap",
+  "description": "Webhook WhatsApp Business Cloud API ↔ Supabase para o LigaZap",
   "type": "module",
   "main": "server.js",
   "engines": {

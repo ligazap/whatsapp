@@ -1,5 +1,5 @@
 -- =============================================================================
---  Ligazap — testes de segurança (RLS, grants, RPCs) num Postgres local.
+--  LigaZap — testes de segurança (RLS, grants, RPCs) num Postgres local.
 --  Rode com: tests/sql/run.sh   (cria um banco descartável, aplica o stub,
 --  o schema, o seed e este arquivo). Cada verificação grava em teste.resultados.
 -- =============================================================================

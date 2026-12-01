@@ -1,5 +1,5 @@
 -- =============================================================================
---  Ligazap — Dados de teste (seed)
+--  LigaZap — Dados de teste (seed)
 --
 --  Popula UMA empresa com departamentos, canais, contatos, tickets e mensagens.
 --  ⚠️  APAGA os canais, departamentos, contatos, atendimentos e mensagens

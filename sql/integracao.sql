@@ -1,5 +1,5 @@
 -- =============================================================================
---  Ligazap — Integração banco → backend do WhatsApp
+--  LigaZap — Integração banco → backend do WhatsApp
 --
 --  1. Cada mensagem nova de atendente (status "pendente") avisa o backend na
 --     hora, que envia pela Cloud API da Meta.
@@ -29,7 +29,7 @@ begin
   select decrypted_secret into v_url     from vault.decrypted_secrets where name = 'ligazap_backend_url';
   select decrypted_secret into v_segredo from vault.decrypted_secrets where name = 'ligazap_webhook_secret';
   if v_url is null or v_segredo is null then
-    raise warning 'Ligazap: integração não configurada (segredos ligazap_backend_url / ligazap_webhook_secret no Vault).';
+    raise warning 'LigaZap: integração não configurada (segredos ligazap_backend_url / ligazap_webhook_secret no Vault).';
     return;
   end if;
 
@@ -41,7 +41,7 @@ begin
   );
 exception when others then
   -- Nunca impede a gravação da mensagem: a varredura cobre a falha
-  raise warning 'Ligazap: não foi possível avisar o backend: %', sqlerrm;
+  raise warning 'LigaZap: não foi possível avisar o backend: %', sqlerrm;
 end $$;
 
 revoke all on function privado.fn_avisar_backend(jsonb) from public, anon, authenticated;
@@ -158,7 +158,7 @@ begin
     begin
       execute format('drop function %s', f.assinatura);
     exception when dependent_objects_still_exist then
-      raise warning 'Ligazap: % ainda tem dependências e não foi removida', f.assinatura;
+      raise warning 'LigaZap: % ainda tem dependências e não foi removida', f.assinatura;
     end;
   end loop;
 end $$;

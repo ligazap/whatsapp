@@ -186,7 +186,7 @@ function exportarCsv() {
   const campo = (v) => `"${String(v ?? '').replaceAll('"', '""')}"`;
   const linha = (...vs) => vs.map(campo).join(';');
   const linhas = [
-    linha('Relatório Ligazap', `${periodo.inicio} a ${periodo.fim}`),
+    linha('Relatório LigaZap', `${periodo.inicio} a ${periodo.fim}`),
     '',
     linha('Indicador', 'Valor'),
     linha('Atendimentos', r.total), linha('Encerrados', r.encerrados), linha('Em atendimento', r.em_atendimento),
