@@ -48,7 +48,7 @@
           </div>
           <div class="overflow-x-auto">
             <table class="forn-tabela">
-              <thead><tr><th>Empresa</th><th>Plano</th><th class="num">Usuários</th><th class="num">Atend. 30 dias</th><th>Último acesso</th><th>Situação</th><th></th></tr></thead>
+              <thead><tr><th>Empresa</th><th>Plano</th><th class="num">Licenças</th><th class="num">Valor/mês</th><th class="num">Atend. 30 dias</th><th>Último acesso</th><th>Situação</th><th></th></tr></thead>
               <tbody id="forn-lista"></tbody>
             </table>
           </div>
@@ -60,7 +60,11 @@
             <form id="form-forn-empresa" class="space-y-2">
               <div><label class="rotulo" for="forn-nome">Nome da empresa</label><input id="forn-nome" class="campo campo-sm" maxlength="120" required /></div>
               <div><label class="rotulo" for="forn-email">E-mail do administrador</label><input id="forn-email" type="email" class="campo campo-sm" maxlength="200" required /></div>
-              <div><label class="rotulo" for="forn-plano">Plano</label><input id="forn-plano" class="campo campo-sm" maxlength="40" list="forn-planos" value="teste" required /></div>
+              <div class="grid grid-cols-2 gap-2">
+                <div><label class="rotulo" for="forn-plano">Plano</label><select id="forn-plano" class="campo campo-sm"></select></div>
+                <div><label class="rotulo" for="forn-licencas">Licenças</label><input id="forn-licencas" type="number" min="1" max="10000" class="campo campo-sm" placeholder="sem limite" /></div>
+              </div>
+              <p id="forn-valor-novo" class="dica"></p>
               <p id="erro-forn" class="erro hidden" role="alert"></p>
               <button class="btn btn-primario btn-sm w-full">Criar empresa e convite</button>
             </form>
@@ -72,6 +76,21 @@
             </div>
           </section>
           <section class="config-bloco">
+            <div class="config-bloco-topo"><h5>Planos</h5><p>Valor mensal = <b>valor fixo da empresa</b> + <b>valor por atendente</b> × licenças contratadas. Cada usuário ativo usa uma licença.</p></div>
+            <div id="forn-planos-lista" class="space-y-1 mb-3"></div>
+            <form id="form-forn-plano" class="space-y-2">
+              <input type="hidden" id="forn-plano-id" />
+              <div><label class="rotulo" for="forn-plano-nome">Nome do plano</label><input id="forn-plano-nome" class="campo campo-sm" maxlength="40" required placeholder="Ex.: Profissional" /></div>
+              <div class="grid grid-cols-2 gap-2">
+                <div><label class="rotulo" for="forn-plano-base">Valor fixo (R$/mês)</label><input id="forn-plano-base" type="number" min="0" step="0.01" class="campo campo-sm" required /></div>
+                <div><label class="rotulo" for="forn-plano-atendente">Por atendente (R$/mês)</label><input id="forn-plano-atendente" type="number" min="0" step="0.01" class="campo campo-sm" required /></div>
+              </div>
+              <label class="flex items-center gap-2 text-sm"><input id="forn-plano-ativo" type="checkbox" class="w-4 h-4" checked /> Disponível para novas contratações</label>
+              <div class="flex gap-2"><button class="btn btn-primario btn-sm flex-1" id="btn-forn-plano">Criar plano</button>
+                <button type="button" id="btn-forn-plano-cancelar" class="btn btn-secundario btn-sm hidden">Cancelar</button></div>
+            </form>
+          </section>
+          <section class="config-bloco">
             <div class="config-bloco-topo"><h5>Últimas ações</h5><p>Registro do que foi feito neste painel.</p></div>
             <div id="forn-registros" class="space-y-1 max-h-[40vh] overflow-y-auto"></div>
           </section>
@@ -80,7 +99,6 @@
     </div>
   </main>
 
-  <datalist id="forn-planos"><option value="teste"></option><option value="basico"></option><option value="profissional"></option><option value="empresarial"></option></datalist>
 
   <!-- Editar empresa -->
   <div id="modal-forn-editar" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="titulo-forn-editar">
@@ -91,7 +109,12 @@
       </header>
       <form id="form-forn-editar" class="modal-corpo space-y-3">
         <div><label class="rotulo" for="forn-ed-nome">Nome</label><input id="forn-ed-nome" class="campo campo-sm" maxlength="120" required /></div>
-        <div><label class="rotulo" for="forn-ed-plano">Plano</label><input id="forn-ed-plano" class="campo campo-sm" maxlength="40" list="forn-planos" required /></div>
+        <div class="grid grid-cols-2 gap-2">
+          <div class="col-span-2"><label class="rotulo" for="forn-ed-plano">Plano</label><select id="forn-ed-plano" class="campo campo-sm"></select></div>
+          <div><label class="rotulo" for="forn-ed-licencas">Licenças</label><input id="forn-ed-licencas" type="number" min="1" max="10000" class="campo campo-sm" placeholder="sem limite" /></div>
+          <div><label class="rotulo" for="forn-ed-ate">Licença válida até</label><input id="forn-ed-ate" type="date" class="campo campo-sm" /></div>
+        </div>
+        <p id="forn-ed-valor" class="dica"></p>
         <label class="flex items-start gap-2 text-sm cursor-pointer">
           <input id="forn-ed-ativa" type="checkbox" class="w-4 h-4 mt-0.5" />
           <span><b>Acesso liberado</b><br /><small class="text-suave">Desmarcado, ninguém da empresa entra no LigaZap e as automações dela param. Os dados ficam guardados.</small></span>

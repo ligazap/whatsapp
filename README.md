@@ -67,6 +67,10 @@ O LigaZap é vendido por **licença**: **não existe auto-cadastro**. Todo acess
   (vale 14 dias), no formato `https://ligazap.github.io/whatsapp/index.html?convite=TOKEN&email=admin@cliente.com`.
   O painel também troca nome e plano, suspende ou reativa o acesso e gera um novo convite de administrador.
   Ele mostra só dados de cadastro e números agregados, nunca conversas ou pacientes, e registra cada ação.
+- **Planos e licenças (licença mista):** no Painel do fornecedor → **Planos**, cada plano tem um **valor fixo por empresa** e um
+  **valor por atendente**. Na empresa, escolha o plano e quantas **licenças** (atendentes) ela contratou; o valor mensal é
+  `valor fixo + valor por atendente × licenças`. Cada usuário ativo usa uma licença: sem licença livre, o banco não ativa
+  convites, não reativa usuários e o admin do cliente não gera convites novos. Em branco = sem limite (cobra pelos usuários ativos).
 - **Quem é fornecedor:** uma lista fora da API, que só o dono do banco altera (SQL Editor do Supabase):
   `insert into privado.fornecedores (auth_user_id) select id from auth.users where email = 'voce@exemplo.com';`
   Sem o painel, o mesmo passo de criar empresa é `select privado.fn_criar_empresa_cliente('Nome', 'admin@cliente.com');`.
@@ -256,4 +260,5 @@ Os dois rodam automaticamente no GitHub Actions a cada push.
 - **Etapa 2 – Agendamentos 2.0** ✅ repetição (diária, dias úteis, semanal, mensal), edição, ritmo de envio, arquivo anexo e importação de contatos por CSV
 - **Etapa 3 – Automações** ✅ menu de boas-vindas, distribuição automática, encerramento por inatividade e alerta de demora
 - **Painel do fornecedor** ✅ empresas clientes, plano, suspender/reativar, convites de administrador e registro das ações
-- **Próximas:** atendimento inteligente (IA) · licenças e cobrança
+- **Licença mista** ✅ planos com valor fixo + valor por atendente, limite de licenças e validade
+- **Próximas:** atendimento inteligente (IA) · cobrança automática (boletos/Pix)

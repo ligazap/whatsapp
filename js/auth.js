@@ -19,7 +19,7 @@ const TRADUCOES = {
   'Email rate limit exceeded': 'Muitas tentativas. Aguarde alguns minutos e tente novamente.',
   'New password should be different from the old password.': 'A nova senha deve ser diferente da anterior.',
   // O trigger de cadastro recusa convites inválidos; o Supabase Auth devolve esta mensagem genérica
-  'Database error saving new user': 'Não foi possível ativar o acesso. Confira se o link do convite está completo, se ainda é válido e se o e-mail é o mesmo do convite.',
+  'Database error saving new user': 'Não foi possível ativar o acesso. Confira se o link do convite está completo, se ainda é válido e se o e-mail é o mesmo do convite. Se estiver tudo certo, a empresa pode ter usado todas as licenças: fale com o administrador.',
 };
 
 function traduzirErro(error) {

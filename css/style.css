@@ -836,6 +836,15 @@ body.modo-relatorios #painel-lista, body.modo-relatorios #painel-chat, body.modo
 .config-bloco-topo p { font-size: .78rem; color: rgb(var(--cor-suave)); margin-top: .2rem; line-height: 1.45; }
 .config-salvar { display: flex; justify-content: flex-end; position: sticky; bottom: -2rem; padding: .8rem 0 .2rem;
   background: linear-gradient(to top, rgb(var(--cor-painel)) 70%, transparent); }
+/* Licença do cliente (Configurações → Usuários e convites) */
+.licenca-resumo { display: flex; flex-wrap: wrap; gap: .75rem 1.75rem; padding: .85rem 1.1rem; border-radius: 12px;
+  border: 1px solid rgb(var(--cor-borda)); background: rgb(var(--cor-painel)); }
+.licenca-resumo small { display: block; font-size: .7rem; color: rgb(var(--cor-suave)); }
+.licenca-resumo b { display: block; font-size: 1rem; font-variant-numeric: tabular-nums; }
+.licenca-resumo span { display: block; font-size: .72rem; color: rgb(var(--cor-suave)); }
+.licenca-resumo.cheia { border-color: rgb(var(--cor-aviso) / .5); background: rgb(var(--cor-aviso) / .08); }
+.licenca-aviso { flex-basis: 100%; font-size: .8rem; color: rgb(var(--cor-aviso)); font-weight: 600; }
+
 /* Painel do fornecedor */
 .forn-topo { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; justify-content: space-between; gap: 1rem;
   padding: .8rem 1.25rem; background: rgb(var(--cor-painel)); border-bottom: 1px solid rgb(var(--cor-borda)); }

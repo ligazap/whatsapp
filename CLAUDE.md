@@ -107,7 +107,7 @@ avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy co
 
 ### Testes (rode antes de todo commit que mexa no código)
 ```bash
-tests/sql/run.sh                 # banco: 264 de segurança + 98 de integração (Postgres local do hook)
+tests/sql/run.sh                 # banco: 277 de segurança + 98 de integração (Postgres local do hook)
 cd backend && npm test           # webhook: 47 testes, com Supabase falso e Meta simulada
 ```
 O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem.
@@ -332,3 +332,10 @@ select jobname, schedule, active from cron.job;
   (usa `fn_criar_empresa_cliente` + plano), `fornecedor_atualizar_empresa` (nome, plano, suspender/reativar; não suspende
   a própria empresa), `fornecedor_convite_admin` (14 dias) e `fornecedor_registros`; todas checam `privado.fn_exigir_fornecedor`.
   Página nova = incluir no `cp` do `ci-pages.yml` e no `content` do `tailwind.config.cjs`.
+- ✅ Licença mista (valor fixo por empresa + valor por atendente): catálogo `planos` (nome, `valor_base`, `valor_atendente`,
+  `ativo`; RLS sem políticas, só pelas RPCs `fornecedor_planos`/`fornecedor_salvar_plano`), `empresas.plano_id`, `licencas`
+  (nulo = sem limite) e `licenca_ate`. Valor mensal = base + por atendente × licenças (sem limite: usuários ativos),
+  `privado.fn_valor_mensal`. Cada usuário ativo usa 1 licença: trigger `trg_usuarios_licenca` barra ativar conta/reativar
+  usuário além do contratado e `criar_convite` conta ativos + convites pendentes. `fornecedor_criar_empresa(nome, email,
+  plano_id, licencas)` e `fornecedor_atualizar_empresa(id, nome, plano_id, licencas, licenca_ate, ativa)` (não reduz abaixo do
+  uso). O admin do cliente vê plano, uso e valor em Configurações → Usuários (RPC `minha_licenca`). Cobrança/boletos: depois.

@@ -56,6 +56,30 @@ export async function carregarCadastros() {
   }
 }
 
+// ---------------------------------------------------------------- licença (plano contratado)
+const reais = (v) => Number(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+
+/** Plano, licenças em uso e valor mensal (cada usuário ativo usa 1 licença). */
+export async function carregarLicenca() {
+  const el = $('licenca-resumo');
+  const { data, error } = await supabase.rpc('minha_licenca');
+  const l = data?.[0];
+  if (error || !l) { el.classList.add('hidden'); return; }
+  const cheio = l.licencas != null && l.em_uso + l.convites_pendentes >= l.licencas;
+  const venc = l.licenca_ate ? new Date(`${l.licenca_ate}T12:00:00`) : null;
+  const vencida = venc && venc < new Date();
+  el.classList.remove('hidden');
+  el.classList.toggle('cheia', cheio || vencida);
+  el.innerHTML = `
+    <div><small>Plano</small><b>${escaparHtml(l.plano ?? '—')}</b></div>
+    <div><small>Licenças em uso</small><b>${l.em_uso}${l.licencas != null ? ` de ${l.licencas}` : ''}</b>
+      ${l.convites_pendentes ? `<span>+${l.convites_pendentes} convite(s) pendente(s)</span>` : ''}</div>
+    ${l.valor_mensal != null ? `<div><small>Valor mensal</small><b>${reais(l.valor_mensal)}</b>
+      <span>${reais(l.valor_base)} fixo + ${reais(l.valor_atendente)} por atendente</span></div>` : ''}
+    ${venc ? `<div><small>Licença válida até</small><b>${venc.toLocaleDateString('pt-BR')}</b>${vencida ? '<span>vencida: fale com o fornecedor</span>' : ''}</div>` : ''}
+    ${cheio ? '<p class="licenca-aviso">Todas as licenças estão em uso. Para convidar mais alguém, desative um usuário, revogue um convite ou contrate mais licenças com o fornecedor.</p>' : ''}`;
+}
+
 // ---------------------------------------------------------------- usuários
 function renderizarUsuarios() {
   const eu = ctx.perfil().id;
@@ -89,6 +113,7 @@ async function mudarUsuario(ev) {
   if (error) { toast(error.message, 'erro'); return carregarCadastros(); }
   Object.assign(u, dados);
   renderizarUsuarios();
+  if (chk) carregarLicenca();
   toast(sel ? `${u.nome} agora é ${FUNCOES[dados.funcao]}.` : (dados.ativo ? `Acesso de ${u.nome} reativado.` : `Acesso de ${u.nome} desativado.`), 'sucesso', 2500);
   await ctx.aoMudar();
 }
@@ -110,6 +135,7 @@ export async function carregarConvites() {
       </div>`;
     }).join('')
     : '<p class="text-xs text-suave">Nenhum convite pendente.</p>';
+  if (admin()) carregarLicenca(); // convites pendentes reservam licenças
 }
 
 async function revogarConvite(ev) {

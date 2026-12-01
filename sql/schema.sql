@@ -678,6 +678,22 @@ create table if not exists public.config_registros (
 );
 create index if not exists config_registros_empresa_idx on public.config_registros (empresa_id, criado_em desc);
 
+-- Planos e licenças (licença mista) ------------------------------------------
+-- Valor mensal = valor fixo da empresa + valor por atendente × licenças contratadas (sem limite = usuários ativos).
+-- Cada usuário ativo usa 1 licença. Catálogo e licenças são do fornecedor (só por RPC, fora do painel do cliente).
+create table if not exists public.planos (
+  id               uuid primary key default gen_random_uuid(),
+  nome             text not null unique check (char_length(nome) between 1 and 40),
+  valor_base       numeric(10, 2) not null default 0 check (valor_base >= 0),
+  valor_atendente  numeric(10, 2) not null default 0 check (valor_atendente >= 0),
+  ativo            boolean not null default true,
+  criado_em        timestamptz not null default now()
+);
+alter table public.empresas add column if not exists plano_id uuid references public.planos (id) on delete restrict;
+create index if not exists empresas_plano_idx on public.empresas (plano_id);
+alter table public.empresas add column if not exists licencas int check (licencas is null or licencas between 1 and 10000);
+alter table public.empresas add column if not exists licenca_ate date;
+
 -- Automações (Etapa 3) -------------------------------------------------------
 -- Encerramento por inatividade: atendimento em andamento cuja última mensagem é da equipe e o paciente
 -- não respondeu em inatividade_min minutos (nulo = desligado). Envia a mensagem e encerra com o motivo.
@@ -1574,15 +1590,55 @@ returns boolean language sql stable security definer set search_path = '' as $$
   select privado.fn_is_fornecedor()
 $$;
 
+-- Licenças em uso (usuários ativos) e limite: usado ao ativar conta, reativar usuário e convidar
+create or replace function privado.fn_licencas_em_uso(p_empresa_id uuid)
+returns int language sql stable security definer set search_path = '' as $$
+  select count(*)::int from public.usuarios where empresa_id = p_empresa_id and ativo
+$$;
+
+create or replace function privado.fn_conferir_licenca()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare v_lim int; v_uso int;
+begin
+  if not new.ativo or (tg_op = 'UPDATE' and old.ativo) then return new; end if;
+  select licencas into v_lim from public.empresas where id = new.empresa_id;
+  if v_lim is null then return new; end if;
+  select count(*) into v_uso from public.usuarios where empresa_id = new.empresa_id and ativo and id <> new.id;
+  if v_uso >= v_lim then
+    raise exception 'Limite de licenças atingido (% de % em uso). Desative alguém ou fale com o fornecedor para contratar mais atendentes.', v_uso, v_lim
+      using errcode = '23514', hint = 'LIGAZAP_SEM_LICENCA';
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists trg_usuarios_licenca on public.usuarios;
+create trigger trg_usuarios_licenca
+  before insert or update of ativo on public.usuarios
+  for each row execute function privado.fn_conferir_licenca();
+
+create or replace function privado.fn_valor_mensal(p_empresa_id uuid)
+returns numeric language sql stable security definer set search_path = '' as $$
+  select coalesce(p.valor_base, 0) + coalesce(p.valor_atendente, 0) * coalesce(e.licencas, privado.fn_licencas_em_uso(e.id))
+  from public.empresas e left join public.planos p on p.id = e.plano_id
+  where e.id = p_empresa_id
+$$;
+
+-- Assinaturas antigas (plano só como texto): substituídas pelas de baixo
+drop function if exists public.fornecedor_empresas();
+drop function if exists public.fornecedor_criar_empresa(text, text, text);
+drop function if exists public.fornecedor_atualizar_empresa(uuid, text, text, boolean);
+
 create or replace function public.fornecedor_empresas()
-returns table (id uuid, nome text, plano text, ativa boolean, criado_em timestamptz, usuarios int, admins int,
-               convites_pendentes int, canais int, atendimentos_30d int, ultimo_acesso timestamptz, minha boolean)
+returns table (id uuid, nome text, plano text, plano_id uuid, licencas int, licenca_ate date, valor_mensal numeric,
+               ativa boolean, criado_em timestamptz, usuarios int, admins int, convites_pendentes int, canais int,
+               atendimentos_30d int, ultimo_acesso timestamptz, minha boolean)
 language plpgsql stable security definer set search_path = '' as $$
 begin
   perform privado.fn_exigir_fornecedor();
   return query
-  select e.id, e.nome, e.plano, e.ativa, e.criado_em,
-         (select count(*)::int from public.usuarios u where u.empresa_id = e.id and u.ativo),
+  select e.id, e.nome, e.plano, e.plano_id, e.licencas, e.licenca_ate, privado.fn_valor_mensal(e.id),
+         e.ativa, e.criado_em,
+         privado.fn_licencas_em_uso(e.id),
          (select count(*)::int from public.usuarios u where u.empresa_id = e.id and u.ativo and u.funcao = 'admin'),
          (select count(*)::int from public.convites c where c.empresa_id = e.id and c.usado_em is null and c.expira_em > now()),
          (select count(*)::int from public.canais c where c.empresa_id = e.id and c.status <> 'inativo'),
@@ -1593,45 +1649,128 @@ begin
   order by e.criado_em desc;
 end $$;
 
--- Nova empresa cliente: devolve o id e o convite do 1º administrador (14 dias)
-create or replace function public.fornecedor_criar_empresa(p_nome text, p_email_admin text, p_plano text default 'teste')
-returns jsonb language plpgsql security definer set search_path = '' as $$
-declare v_token text; v_emp uuid;
+-- Catálogo de planos (fornecedor)
+create or replace function public.fornecedor_planos()
+returns table (id uuid, nome text, valor_base numeric, valor_atendente numeric, ativo boolean, empresas int)
+language plpgsql stable security definer set search_path = '' as $$
 begin
   perform privado.fn_exigir_fornecedor();
-  if char_length(btrim(coalesce(p_plano, ''))) not between 1 and 40 then
-    raise exception 'Plano inválido.' using errcode = '22023';
+  return query
+  select p.id, p.nome, p.valor_base, p.valor_atendente, p.ativo,
+         (select count(*)::int from public.empresas e where e.plano_id = p.id)
+  from public.planos p order by p.ativo desc, p.valor_base, p.nome;
+end $$;
+
+create or replace function public.fornecedor_salvar_plano(p_id uuid, p_nome text, p_valor_base numeric, p_valor_atendente numeric, p_ativo boolean default true)
+returns uuid language plpgsql security definer set search_path = '' as $$
+declare v_id uuid; v_antes public.planos;
+begin
+  perform privado.fn_exigir_fornecedor();
+  if char_length(btrim(coalesce(p_nome, ''))) not between 1 and 40 then raise exception 'Nome do plano inválido.' using errcode = '22023'; end if;
+  if coalesce(p_valor_base, -1) < 0 or coalesce(p_valor_atendente, -1) < 0 then
+    raise exception 'Os valores do plano não podem ser negativos.' using errcode = '22023';
+  end if;
+  if p_id is null then
+    insert into public.planos (nome, valor_base, valor_atendente, ativo)
+    values (btrim(p_nome), round(p_valor_base, 2), round(p_valor_atendente, 2), coalesce(p_ativo, true))
+    returning id into v_id;
+    perform privado.fn_registrar_fornecedor('criou_plano', null,
+      jsonb_build_object('plano', btrim(p_nome), 'valor_base', round(p_valor_base, 2), 'valor_atendente', round(p_valor_atendente, 2)));
+  else
+    select * into v_antes from public.planos where id = p_id for update;
+    if not found then raise exception 'Plano não encontrado.' using errcode = '22023'; end if;
+    update public.planos set nome = btrim(p_nome), valor_base = round(p_valor_base, 2), valor_atendente = round(p_valor_atendente, 2),
+           ativo = coalesce(p_ativo, ativo) where id = p_id returning id into v_id;
+    update public.empresas set plano = btrim(p_nome) where plano_id = p_id;
+    perform privado.fn_registrar_fornecedor('alterou_plano', null,
+      jsonb_build_object('plano', btrim(p_nome),
+        'valor_base', jsonb_build_object('de', v_antes.valor_base, 'para', round(p_valor_base, 2)),
+        'valor_atendente', jsonb_build_object('de', v_antes.valor_atendente, 'para', round(p_valor_atendente, 2))));
+  end if;
+  return v_id;
+exception when unique_violation then
+  raise exception 'Já existe um plano com esse nome.' using errcode = '23505';
+end $$;
+
+-- Nova empresa cliente: plano do catálogo, licenças contratadas e convite do 1º administrador (14 dias)
+create or replace function public.fornecedor_criar_empresa(p_nome text, p_email_admin text, p_plano_id uuid default null, p_licencas int default null)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_token text; v_emp uuid; v_plano public.planos;
+begin
+  perform privado.fn_exigir_fornecedor();
+  if p_plano_id is not null then
+    select * into v_plano from public.planos where id = p_plano_id and ativo;
+    if not found then raise exception 'Plano inválido ou desativado.' using errcode = '22023'; end if;
+  end if;
+  if p_licencas is not null and p_licencas not between 1 and 10000 then
+    raise exception 'Licenças: de 1 a 10000 (ou em branco para sem limite).' using errcode = '22023';
   end if;
   v_token := privado.fn_criar_empresa_cliente(p_nome, p_email_admin);
   select c.empresa_id into v_emp from public.convites c
    where c.token_hash = encode(sha256(convert_to(v_token, 'UTF8')), 'hex');
-  update public.empresas set plano = btrim(p_plano) where id = v_emp;
+  update public.empresas set plano_id = v_plano.id, plano = coalesce(v_plano.nome, 'sem plano'), licencas = p_licencas
+   where id = v_emp;
   perform privado.fn_registrar_fornecedor('criou_empresa', v_emp,
-    jsonb_build_object('nome', btrim(p_nome), 'email_admin', lower(btrim(p_email_admin)), 'plano', btrim(p_plano)));
+    jsonb_strip_nulls(jsonb_build_object('nome', btrim(p_nome), 'email_admin', lower(btrim(p_email_admin)),
+      'plano', v_plano.nome, 'licencas', p_licencas)));
   return jsonb_build_object('empresa_id', v_emp, 'token', v_token);
 end $$;
 
--- Nome, plano e situação (suspender tira o acesso de toda a empresa na hora)
-create or replace function public.fornecedor_atualizar_empresa(p_empresa_id uuid, p_nome text, p_plano text, p_ativa boolean)
+-- Nome, plano, licenças, validade e situação (suspender tira o acesso de toda a empresa na hora)
+create or replace function public.fornecedor_atualizar_empresa(
+  p_empresa_id uuid, p_nome text, p_plano_id uuid, p_licencas int, p_licenca_ate date, p_ativa boolean)
 returns void language plpgsql security definer set search_path = '' as $$
-declare v_antes public.empresas;
+declare v_antes public.empresas; v_plano public.planos; v_uso int;
 begin
   perform privado.fn_exigir_fornecedor();
   select * into v_antes from public.empresas where id = p_empresa_id for update;
   if not found then raise exception 'Empresa não encontrada.' using errcode = '22023'; end if;
   if char_length(btrim(coalesce(p_nome, ''))) not between 1 and 120 then raise exception 'Nome da empresa inválido.' using errcode = '22023'; end if;
-  if char_length(btrim(coalesce(p_plano, ''))) not between 1 and 40 then raise exception 'Plano inválido.' using errcode = '22023'; end if;
+  if p_plano_id is not null then
+    select * into v_plano from public.planos where id = p_plano_id;
+    if not found then raise exception 'Plano inválido.' using errcode = '22023'; end if;
+    if not v_plano.ativo and p_plano_id is distinct from v_antes.plano_id then
+      raise exception 'Esse plano está desativado para novas contratações.' using errcode = '22023';
+    end if;
+  end if;
+  if p_licencas is not null then
+    if p_licencas not between 1 and 10000 then raise exception 'Licenças: de 1 a 10000 (ou em branco para sem limite).' using errcode = '22023'; end if;
+    v_uso := privado.fn_licencas_em_uso(p_empresa_id);
+    if p_licencas < v_uso then
+      raise exception 'A empresa já usa % licenças. Peça para desativarem usuários antes de reduzir para %.', v_uso, p_licencas using errcode = '22023';
+    end if;
+  end if;
   if not p_ativa and exists (select 1 from public.usuarios u where u.empresa_id = p_empresa_id and u.supabase_auth_id = auth.uid()) then
     raise exception 'Você não pode suspender a empresa em que você mesmo trabalha.' using errcode = '22023';
   end if;
-  update public.empresas set nome = btrim(p_nome), plano = btrim(p_plano), ativa = coalesce(p_ativa, ativa) where id = p_empresa_id;
+  update public.empresas set nome = btrim(p_nome), plano_id = p_plano_id, plano = coalesce(v_plano.nome, 'sem plano'),
+         licencas = p_licencas, licenca_ate = p_licenca_ate, ativa = coalesce(p_ativa, ativa)
+   where id = p_empresa_id;
   perform privado.fn_registrar_fornecedor(
     case when v_antes.ativa and not p_ativa then 'suspendeu_empresa'
          when not v_antes.ativa and p_ativa then 'reativou_empresa' else 'alterou_empresa' end,
     p_empresa_id,
     jsonb_strip_nulls(jsonb_build_object(
       'nome', case when v_antes.nome is distinct from btrim(p_nome) then jsonb_build_object('de', v_antes.nome, 'para', btrim(p_nome)) end,
-      'plano', case when v_antes.plano is distinct from btrim(p_plano) then jsonb_build_object('de', v_antes.plano, 'para', btrim(p_plano)) end)));
+      'plano', case when v_antes.plano_id is distinct from p_plano_id then jsonb_build_object('de', v_antes.plano, 'para', coalesce(v_plano.nome, 'sem plano')) end,
+      'licencas', case when v_antes.licencas is distinct from p_licencas then jsonb_build_object('de', v_antes.licencas, 'para', p_licencas) end,
+      'licenca_ate', case when v_antes.licenca_ate is distinct from p_licenca_ate then jsonb_build_object('de', v_antes.licenca_ate, 'para', p_licenca_ate) end)));
+end $$;
+
+-- Para o administrador do cliente: o próprio plano, licenças em uso e valor mensal
+create or replace function public.minha_licenca()
+returns table (plano text, valor_base numeric, valor_atendente numeric, licencas int, em_uso int,
+               convites_pendentes int, valor_mensal numeric, licenca_ate date)
+language plpgsql stable security definer set search_path = '' as $$
+declare v_eu public.usuarios := privado.fn_exigir_usuario();
+begin
+  if v_eu.funcao <> 'admin' then raise exception 'Apenas administradores veem a licença.' using errcode = '42501'; end if;
+  return query
+  select coalesce(p.nome, e.plano), p.valor_base, p.valor_atendente, e.licencas, privado.fn_licencas_em_uso(e.id),
+         (select count(*)::int from public.convites c where c.empresa_id = e.id and c.usado_em is null and c.expira_em > now()),
+         case when p.id is null then null else privado.fn_valor_mensal(e.id) end, e.licenca_ate
+  from public.empresas e left join public.planos p on p.id = e.plano_id
+  where e.id = v_eu.empresa_id;
 end $$;
 
 -- Novo convite de administrador (ex.: o primeiro venceu ou o cliente trocou de responsável)
@@ -2127,6 +2266,14 @@ begin
   end if;
 
   delete from public.convites where empresa_id = v_eu.empresa_id and email = v_email and usado_em is null;
+  -- Licenças: quem já está ativo + convites ainda válidos não podem passar do contratado
+  if (select licencas from public.empresas where id = v_eu.empresa_id) is not null
+     and privado.fn_licencas_em_uso(v_eu.empresa_id)
+         + (select count(*) from public.convites where empresa_id = v_eu.empresa_id and usado_em is null and expira_em > now())
+         >= (select licencas from public.empresas where id = v_eu.empresa_id) then
+    raise exception 'Todas as licenças estão em uso ou reservadas por convites pendentes. Revogue um convite, desative alguém ou fale com o fornecedor para contratar mais atendentes.'
+      using errcode = '23514', hint = 'LIGAZAP_SEM_LICENCA';
+  end if;
   insert into public.convites (empresa_id, email, funcao, token_hash, criado_por)
   values (v_eu.empresa_id, v_email, coalesce(p_funcao, 'atendente'),
           encode(sha256(convert_to(v_token, 'UTF8')), 'hex'), v_eu.id);
@@ -3047,8 +3194,9 @@ grant execute on function
   public.reagir_mensagem(uuid, text),
   public.criar_agendamento(timestamptz, uuid, uuid, uuid[], text, uuid, text[], text, date, int, text, text, text, bigint),
   public.salvar_menu_opcoes(jsonb),
-  public.fornecedor_eu(), public.fornecedor_empresas(), public.fornecedor_criar_empresa(text, text, text),
-  public.fornecedor_atualizar_empresa(uuid, text, text, boolean), public.fornecedor_convite_admin(uuid, text),
+  public.fornecedor_eu(), public.fornecedor_empresas(), public.fornecedor_criar_empresa(text, text, uuid, int),
+  public.fornecedor_atualizar_empresa(uuid, text, uuid, int, date, boolean), public.fornecedor_convite_admin(uuid, text),
+  public.fornecedor_planos(), public.fornecedor_salvar_plano(uuid, text, numeric, numeric, boolean), public.minha_licenca(),
   public.fornecedor_registros(int),
   public.editar_agendamento(uuid, timestamptz, uuid, uuid, uuid[], text, uuid, text[], text, date, int, text, text, text, bigint),
   public.cancelar_agendamento(uuid),
@@ -3108,6 +3256,7 @@ alter table public.grupo_contato_membros enable row level security;
 alter table public.contato_vinculos      enable row level security;
 alter table public.feriados              enable row level security;
 alter table public.menu_opcoes           enable row level security;
+alter table public.planos                enable row level security;  -- sem políticas: só pelas RPCs do fornecedor
 alter table public.config_registros      enable row level security;
 
 -- Remove políticas antigas (permite reexecutar o script)
