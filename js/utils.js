@@ -108,9 +108,10 @@ export function formatarHoraLista(iso) {
   if (!iso) return '';
   const d = new Date(iso);
   const hoje = new Date();
+  // Sempre com a hora, como no IZ.chat: "18:11", "Ontem 18:11", "28/11 18:11"
   if (mesmoDia(d, hoje)) return formatarHora(iso);
-  if (mesmoDia(d, ontemDe(hoje))) return 'Ontem';
-  return d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
+  if (mesmoDia(d, ontemDe(hoje))) return `Ontem ${formatarHora(iso)}`;
+  return `${d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })} ${formatarHora(iso)}`;
 }
 
 /** Separador de data no chat: "Hoje", "Ontem" ou "segunda-feira, 24 de novembro". */

@@ -46,7 +46,7 @@ também ficam em português.
 - `sql/integracao.sql`: `fn_avisar_backend`, trigger de envio e agendamentos do pg_cron.
 - `sql/seed.sql`: dados de teste de UMA empresa (apaga os dados dessa empresa; nunca rode em cliente real).
 - `backend/webhook.js`: núcleo (`processarRequisicao`, `varrerMensagens`); `api/webhook.js` = Vercel; `server.js` = Fastify.
-- `js/app.js` (painel), `js/login.js`, `js/auth.js`, `js/realtime.js`, `js/modal-atendimento.js`, `js/supabase-client.js`.
+- `js/app.js` (painel), `js/pausas.js`, `js/anotacoes.js`, `js/alertas.js`, `js/notificacoes.js`, `js/login.js`, `js/auth.js`, `js/realtime.js`, `js/modal-atendimento.js`, `js/supabase-client.js`.
 
 ---
 
@@ -104,7 +104,7 @@ avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy co
 
 ### Testes (rode antes de todo commit que mexa no código)
 ```bash
-tests/sql/run.sh                 # banco: 191 de segurança + 54 de integração (Postgres local do hook)
+tests/sql/run.sh                 # banco: 209 de segurança + 54 de integração (Postgres local do hook)
 cd backend && npm test           # webhook: 47 testes, com Supabase falso e Meta simulada
 ```
 O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem.
@@ -255,6 +255,18 @@ select jobname, schedule, active from cron.job;
 - ✅ Lote 2 do WhatsApp: encaminhar (até 5 conversas próprias com janela aberta; mídia copiada no Storage para a
   pasta do destino; `mensagens.encaminhada`), favoritas (`mensagens_favoritas`, cada um vê as suas) e "Dados da
   mensagem" (`mensagens.entregue_em`/`lida_em`, gravados pelo backend a partir dos status da Meta).
+- ✅ Lista como no IZ.chat: horário sempre visível ("18:11", "Ontem 18:11", "28/11 18:11"), ticks na prévia
+  (`atendimentos.ultima_remetente`/`ultima_status`/`ultima_mensagem_id`, mantidos por trigger, inclusive quando a Meta
+  muda o status), conversa sobe ao topo na hora do envio e notificação na área de trabalho (`js/notificacoes.js`,
+  ligada no menu do atendente).
+- ✅ Painel direito no estilo IZ.chat (cabeçalho, Galeria, Anotações com contador, notas fixadas, Variáveis, Mensagens
+  predefinidas) e Anotações 2.0 (`js/anotacoes.js`): do contato (`anotacoes.contato_id`, a empresa lê; escreve quem vê
+  o ticket; edita/apaga o autor ou gestor), tipos info/importante/pendência, fixar, concluir, editar e lembrete
+  (`lembrete_em`; alerta para o autor via `js/alertas.js`, checado a cada 30 s).
+- ✅ Pausas editáveis (`js/pausas.js`, Configurações → Pausas): `motivos` tipo pausa com `duracao_max_min`,
+  `horario_inicio`/`horario_fim` (checados em `definir_pausa`, fuso da empresa); histórico `pausas_registro` (só pela
+  RPC; cada um vê o seu, gestor vê todos); alertas ao iniciar, 5 min antes do fim e ao estourar (repete a cada 5 min);
+  gestores veem "⏸ em pausa" na lista, monitor com quem excedeu e o histórico do dia, e recebem alerta.
 - **Roteiro (mapeado a partir da estrutura do IZ.chat, ordem de prioridade):**
   13. Acabamento técnico: planos e cobrança.
 - ✅ Acabamento técnico, parte 1: funções `fn_*` no schema `privado` (fora da API), índices em todas as FKs

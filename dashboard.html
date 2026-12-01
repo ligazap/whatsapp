@@ -64,6 +64,7 @@
       <div id="menu-perfil" class="menu-perfil hidden" role="menu">
         <p class="secao-titulo mb-1">Opções do atendente</p>
         <button type="button" class="menu-item" id="opcao-som"><span data-icone="sino" data-icone-classe="w-4 h-4"></span><span id="texto-som">Desativar alertas sonoros</span></button>
+        <button type="button" class="menu-item" id="opcao-notificacoes"><span data-icone="sino" data-icone-classe="w-4 h-4"></span><span id="texto-notificacoes">Ativar notificações na área de trabalho</span></button>
         <button type="button" class="menu-item" id="opcao-perfil"><span data-icone="nota" data-icone-classe="w-4 h-4"></span>Editar perfil</button>
         <form id="form-perfil" class="hidden space-y-2 py-2 px-1">
           <div><label class="rotulo" for="perfil-novo-nome">Nome (a equipe vê)</label>
@@ -97,6 +98,7 @@
       <div class="px-3 pb-2 flex gap-1.5" role="tablist" aria-label="Filtro da lista">
         <button type="button" class="chip-filtro ativo" data-filtro-lista="tudo">Tudo</button>
         <button type="button" class="chip-filtro" data-filtro-lista="nao-lidas">Não lidas</button>
+        <button type="button" id="chip-pausas" class="chip-filtro chip-pausas ml-auto hidden" title="Equipe em pausa"></button>
       </div>
       <div id="painel-filtros" class="hidden px-3 pb-2 flex gap-2">
         <select id="filtro-departamento" class="campo campo-sm flex-1 min-w-0" aria-label="Filtrar por departamento"></select>
@@ -211,42 +213,35 @@
       <div class="flex justify-end px-2 pt-2">
         <button id="btn-fechar-detalhes" class="btn-icone" title="Fechar painel"><span data-icone="fechar"></span></button>
       </div>
-      <div class="flex-1 overflow-y-auto">
-        <div class="flex flex-col items-center text-center px-4 pb-4 border-b border-borda">
+      <div class="flex-1 overflow-y-auto flex flex-col">
+        <div class="det-topo">
           <div id="det-avatar" class="avatar avatar-lg mb-2"></div>
-          <p class="flex items-center gap-1.5 font-bold uppercase tracking-tight">
-            <span class="icone-whatsapp" data-icone="whatsapp" data-icone-classe="w-4 h-4"></span>
-            <span id="det-nome-titulo" class="truncate max-w-[220px]"></span>
+          <p class="flex items-center justify-center gap-1.5 font-bold uppercase tracking-tight max-w-full">
+            <span class="icone-whatsapp shrink-0" data-icone="whatsapp" data-icone-classe="w-4 h-4"></span>
+            <span id="det-nome-titulo" class="truncate"></span>
+            <button type="button" id="btn-editar-contato" class="btn-icone btn-icone-sm shrink-0" title="Editar contato"><span data-icone="nota" data-icone-classe="w-3.5 h-3.5"></span></button>
           </p>
           <p id="det-aberto" class="text-xs text-suave mt-1"></p>
-          <p id="det-telefone" class="text-xs font-medium mt-0.5"></p>
-          <p id="det-canal" class="text-xs text-suave"></p>
+          <p id="det-telefone" class="text-xs font-semibold mt-0.5"></p>
+          <p id="det-canal" class="text-xs text-suave font-medium"></p>
+          <div id="det-etiquetas" class="flex flex-wrap justify-center gap-1 mt-1.5"></div>
           <span id="det-cronometro" class="cronometro hidden mt-2" title="Tempo desde que o responsável atual assumiu">00:00:00</span>
           <div class="flex flex-wrap justify-center gap-2 mt-3">
             <button type="button" id="btn-galeria" class="btn btn-secundario btn-sm"><span data-icone="imagem" data-icone-classe="w-4 h-4"></span>Galeria</button>
-            <button type="button" class="btn btn-secundario btn-sm" data-rolar="secao-notas"><span data-icone="nota" data-icone-classe="w-4 h-4"></span>Anotações</button>
-            <button type="button" id="btn-editar-contato" class="btn btn-secundario btn-sm"><span data-icone="usuarios" data-icone-classe="w-4 h-4"></span>Editar contato</button>
+            <button type="button" id="btn-anotacoes" class="btn btn-secundario btn-sm relative"><span data-icone="nota" data-icone-classe="w-4 h-4"></span>Anotações
+              <span id="qtd-anotacoes" class="badge-anotacoes hidden">0</span></button>
           </div>
+          <div id="det-fixadas" class="det-fixadas hidden"></div>
         </div>
 
-        <div class="px-4 py-3 border-b border-borda">
-          <p class="secao-titulo mb-1">Variáveis</p>
-          <div id="det-variaveis" class="mb-2"></div>
-          <div id="det-info"></div>
+        <div class="det-secao">
+          <p class="det-secao-titulo">Variáveis</p>
+          <div id="det-variaveis"></div>
+          <div id="det-info" class="mt-1"></div>
         </div>
 
-        <div id="secao-notas" class="px-4 py-3 border-b border-borda">
-          <p class="secao-titulo mb-2">Anotações <span class="normal-case font-normal tracking-normal">(o cliente não vê)</span></p>
-          <div id="det-notas" class="space-y-2 mb-2 text-sm"></div>
-          <form id="form-nota" class="flex gap-2">
-            <input id="nota-texto" class="campo campo-sm flex-1 min-w-0" maxlength="2000" placeholder="Escreva uma anotação…" />
-            <button type="submit" class="btn btn-secundario btn-sm">Salvar</button>
-          </form>
-        </div>
-
-
-        <div class="px-4 py-3">
-          <p class="secao-titulo mb-2 flex items-center gap-1.5"><span data-icone="info" data-icone-classe="w-3.5 h-3.5"></span>Mensagens predefinidas</p>
+        <div class="det-secao flex-1 flex flex-col min-h-[14rem]">
+          <p class="det-secao-titulo flex items-center gap-1.5"><span data-icone="info" data-icone-classe="w-3.5 h-3.5"></span>Mensagens predefinidas</p>
           <label class="campo-busca mb-2">
             <input id="busca-respostas" type="search" placeholder="Pesquisa" autocomplete="off" />
             <span data-icone="busca" data-icone-classe="w-4 h-4 text-suave"></span>
@@ -576,6 +571,65 @@
     </div>
   </div>
 
+  <!-- ================= Equipe em pausa (gestores) ================= -->
+  <div id="modal-monitor-pausas" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="titulo-monitor">
+    <div class="modal-caixa max-w-2xl">
+      <header class="modal-cabecalho">
+        <div><h3 id="titulo-monitor" class="text-base font-semibold">⏸ Equipe em pausa</h3>
+          <p class="text-xs text-suave mt-0.5">Atualiza sozinho. Em vermelho: quem passou do limite da pausa.</p></div>
+        <button type="button" class="btn-icone -mr-2 -mt-1" data-fechar-modal title="Fechar"><span data-icone="fechar"></span></button>
+      </header>
+      <div class="modal-corpo space-y-4 max-h-[70vh] overflow-y-auto">
+        <div><p class="rotulo">Agora</p><div id="monitor-agora" class="space-y-1.5"></div></div>
+        <div><p class="rotulo">Pausas de hoje</p><div id="monitor-historico" class="overflow-x-auto"></div></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= Anotações do contato ================= -->
+  <div id="modal-anotacoes" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="titulo-anotacoes">
+    <div class="modal-caixa anotacoes-caixa">
+      <header class="modal-cabecalho">
+        <div>
+          <h3 id="titulo-anotacoes" class="text-lg font-semibold">Anotações de <span id="anotacoes-contato"></span></h3>
+          <p class="text-xs text-suave mt-0.5">Só a equipe vê (o paciente nunca recebe). Ficam no contato e aparecem em todos os atendimentos dele.</p>
+        </div>
+        <button type="button" class="btn-icone -mr-2 -mt-1" data-fechar-modal title="Fechar (Esc)"><span data-icone="fechar"></span></button>
+      </header>
+      <div class="anotacoes-corpo">
+        <form id="form-anotacao" class="anotacoes-nova">
+          <p class="rotulo">Nova anotação</p>
+          <div class="flex gap-1.5 flex-wrap mb-2" role="radiogroup" aria-label="Tipo da anotação">
+            <button type="button" class="chip-tipo-nota nota-info ativo" data-tipo-nota="info">ℹ️ Informação</button>
+            <button type="button" class="chip-tipo-nota nota-importante" data-tipo-nota="importante">❗ Importante</button>
+            <button type="button" class="chip-tipo-nota nota-pendencia" data-tipo-nota="pendencia">📋 Pendência</button>
+          </div>
+          <textarea id="nota-texto-novo" rows="5" maxlength="2000" required class="campo resize-y"
+            placeholder="Ex.: Paciente prefere contato à tarde. Autorização do plano vence em 10/12."></textarea>
+          <div class="flex flex-wrap items-center gap-x-4 gap-y-2 mt-2 text-sm">
+            <label class="flex items-center gap-1.5 cursor-pointer"><input id="nota-fixar" type="checkbox" class="w-4 h-4" /> 📌 Fixar no topo</label>
+            <label class="flex items-center gap-1.5 cursor-pointer"><input id="nota-com-lembrete" type="checkbox" class="w-4 h-4" /> ⏰ Lembrar-me</label>
+            <input id="nota-lembrete" type="datetime-local" class="campo campo-sm w-auto hidden" aria-label="Data e hora do lembrete" />
+          </div>
+          <p class="dica">Fixadas aparecem também no painel à direita do chat. O lembrete avisa você (com som e notificação) na data e hora marcadas.</p>
+          <div class="flex justify-end gap-2 mt-2">
+            <button type="button" id="btn-cancelar-edicao-nota" class="btn btn-secundario btn-sm hidden">Cancelar edição</button>
+            <button id="btn-salvar-nota" type="submit" class="btn btn-primario btn-sm">Salvar anotação</button>
+          </div>
+        </form>
+        <div class="anotacoes-lista-caixa">
+          <div class="flex gap-1.5 flex-wrap mb-3" role="tablist">
+            <button type="button" class="chip-filtro ativo" data-filtro-nota="todas">Todas <span></span></button>
+            <button type="button" class="chip-filtro" data-filtro-nota="fixadas">📌 Fixadas <span></span></button>
+            <button type="button" class="chip-filtro" data-filtro-nota="pendencias">📋 Pendências <span></span></button>
+            <button type="button" class="chip-filtro" data-filtro-nota="atendimento">Deste atendimento <span></span></button>
+          </div>
+          <div id="lista-anotacoes" class="space-y-2"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- ================= Menu da mensagem e reações ================= -->
   <div id="menu-mensagem" class="menu-contexto hidden" role="menu">
     <button type="button" class="menu-item" data-acao-msg="responder">Responder</button>
@@ -780,7 +834,7 @@
           </button>
           <button type="button" class="config-item" data-config="motivos">
             <span class="config-item-icone" data-icone="check" data-icone-classe="w-5 h-5"></span>
-            <span class="min-w-0"><b>Motivos</b><small>Encerramento e pausa</small></span>
+            <span class="min-w-0"><b>Motivos de encerramento</b><small>Tabulação ao finalizar</small></span>
           </button>
           <button type="button" class="config-item" data-config="variaveis">
             <span class="config-item-icone" data-icone="copiar" data-icone-classe="w-5 h-5"></span>
@@ -794,6 +848,10 @@
           <button type="button" class="config-item" data-config="equipes">
             <span class="config-item-icone" data-icone="caixa" data-icone-classe="w-5 h-5"></span>
             <span class="min-w-0"><b>Equipes (filas)</b><small>Quem atende cada fila</small></span>
+          </button>
+          <button type="button" class="config-item" data-config="pausas">
+            <span class="config-item-icone" data-icone="pausa" data-icone-classe="w-5 h-5"></span>
+            <span class="min-w-0"><b>Pausas</b><small>Limites, horários e alertas</small></span>
           </button>
           <p class="config-grupo" data-so-admin>WhatsApp</p>
           <button type="button" class="config-item" data-config="canais" data-so-admin>
@@ -877,7 +935,7 @@
 
         <div data-painel-config="motivos" class="config-painel hidden">
           <header class="config-topo">
-            <div><h4>Motivos</h4><p>Listas usadas ao finalizar um atendimento (tabulação) e ao pausar. Alimentam os Relatórios.</p></div>
+            <div><h4>Motivos</h4><p>Lista que o atendente escolhe ao finalizar um atendimento (tabulação). Alimenta os Relatórios.</p></div>
             <span class="config-quem" title="Quem pode alterar esta seção">Alteram: administrador e supervisor</span>
           </header>
           <div class="config-grade">
@@ -885,15 +943,12 @@
             <div class="config-bloco-topo"><h5>Motivos de encerramento (tabulação)</h5><p>Com pelo menos um motivo cadastrado, finalizar passa a exigir a escolha. Desmarque a pesquisa nos motivos em que o paciente não deve receber o NPS (ex.: Atendimento Expirado).</p></div>
             <div id="lista-motivos-encerramento" class="space-y-1"></div>
           </section>
-          <section class="config-bloco ">
-            <div class="config-bloco-topo"><h5>Motivos de pausa</h5><p>Aparecem quando o atendente clica em pausar (ex.: Almoço, Reunião). Enquanto pausado, não recebe conversas da fila.</p></div>
-            <div id="lista-motivos-pausa" class="space-y-1"></div>
-          </section>
+          <p class="config-bloco text-sm text-suave">Os motivos de <b>pausa</b> agora têm seção própria, com limite de tempo, horário e alertas: <b>Pessoas → Pausas</b>.</p>
           </div>
           <section class="config-bloco ">
             <div class="config-bloco-topo"><h5>Adicionar motivo</h5><p>Escolha o tipo e escreva o nome.</p></div>
             <form id="form-motivo" class="flex flex-wrap gap-2 items-center">
-          <select id="motivo-tipo" class="campo campo-sm w-40"><option value="encerramento">Encerramento</option><option value="pausa">Pausa</option></select>
+          <input type="hidden" id="motivo-tipo" value="encerramento" />
           <input id="motivo-nome" class="campo campo-sm flex-1" maxlength="80" placeholder="Novo motivo" required />
           <button class="btn btn-primario btn-sm">Adicionar</button>
         </form>
@@ -966,6 +1021,40 @@
           </section>
             </div>
           </div>
+        </div>
+
+        <div data-painel-config="pausas" class="config-painel hidden">
+          <header class="config-topo">
+            <div><h4>Pausas</h4><p>Motivos que o atendente escolhe ao clicar em ⏸ (ex.: Almoço, Lanche). Defina quanto tempo cada pausa pode durar e em que horário pode ser usada.
+              Durante a pausa o atendente não recebe conversas da fila.</p></div>
+            <span class="config-quem" title="Quem pode alterar esta seção">Alteram: administrador e supervisor</span>
+          </header>
+          <section class="config-bloco">
+            <div class="config-bloco-topo"><h5>Pausas cadastradas</h5>
+              <p>As alterações são salvas ao sair de cada campo. <b>Limite</b> em minutos (vazio = sem limite). <b>Pode usar das… até…</b> limita o horário
+                (ex.: Almoço das 11:00 às 14:00; vazio = qualquer hora). Desmarque <b>Ativa</b> para esconder do menu sem perder o histórico.</p></div>
+            <div id="lista-pausas-config" class="space-y-1.5"></div>
+          </section>
+          <section class="config-bloco">
+            <div class="config-bloco-topo"><h5>Nova pausa</h5></div>
+            <form id="form-pausa" class="pausa-linha pausa-nova">
+              <input id="pausa-nova-nome" class="campo campo-sm" maxlength="80" required placeholder="Nome (ex.: Almoço)" />
+              <input id="pausa-nova-limite" class="campo campo-sm" type="number" min="1" max="480" placeholder="Limite (min)" />
+              <input id="pausa-nova-inicio" class="campo campo-sm" type="time" aria-label="Pode usar a partir de" />
+              <input id="pausa-nova-fim" class="campo campo-sm" type="time" aria-label="Pode usar até" />
+              <button class="btn btn-primario btn-sm">Criar pausa</button>
+            </form>
+          </section>
+          <section class="config-bloco">
+            <div class="config-bloco-topo"><h5>Alertas automáticos</h5></div>
+            <ul class="text-sm space-y-1.5 list-disc pl-5 text-suave">
+              <li><b>Ao iniciar:</b> o atendente recebe um aviso com o limite e o horário de volta.</li>
+              <li><b>5 minutos antes do fim</b> (pausas de 10 min ou mais): aviso de que a pausa está acabando.</li>
+              <li><b>Ao estourar o limite:</b> alerta vermelho com som, repetido a cada 5 minutos, com botão "Voltar a ficar disponível". O contador no perfil fica vermelho.</li>
+              <li><b>Supervisão:</b> administradores e supervisores veem "⏸ em pausa" na lista e recebem um alerta quando alguém passa do tempo.</li>
+            </ul>
+            <p class="dica">Com as notificações do navegador ligadas (menu do atendente), os alertas aparecem mesmo com o LigaZap minimizado.</p>
+          </section>
         </div>
 
         <div data-painel-config="equipes" class="config-painel hidden">

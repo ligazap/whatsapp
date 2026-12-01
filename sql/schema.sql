@@ -472,6 +472,33 @@ create index if not exists agendamento_destinos_empresa_idx on public.agendament
 create index if not exists agendamento_destinos_agendamento_idx on public.agendamento_destinos (agendamento_id, empresa_id);
 create index if not exists agendamento_destinos_pendentes_idx on public.agendamento_destinos (agendamento_id) where status = 'pendente';
 
+-- Lista como no IZ.chat: quem mandou a última mensagem e o status dela (ticks na prévia)
+alter table public.atendimentos add column if not exists ultima_mensagem_id uuid;
+alter table public.atendimentos add column if not exists ultima_remetente text;
+alter table public.atendimentos add column if not exists ultima_status text;
+
+-- Anotações 2.0: do CONTATO (aparecem em todos os atendimentos dele), com tipo, fixar, lembrete e conclusão
+alter table public.anotacoes add column if not exists contato_id uuid;
+alter table public.anotacoes add column if not exists tipo text not null default 'info';
+alter table public.anotacoes add column if not exists fixada boolean not null default false;
+alter table public.anotacoes add column if not exists lembrete_em timestamptz;
+alter table public.anotacoes add column if not exists lembrete_avisado_em timestamptz;
+alter table public.anotacoes add column if not exists concluida_em timestamptz;
+alter table public.anotacoes add column if not exists editado_em timestamptz;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'anotacoes_tipo_check') then
+    alter table public.anotacoes add constraint anotacoes_tipo_check check (tipo in ('info', 'importante', 'pendencia'));
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'anotacoes_contato_empresa_fkey') then
+    update public.anotacoes n set contato_id = a.contato_id from public.atendimentos a where a.id = n.atendimento_id and n.contato_id is null;
+    alter table public.anotacoes add constraint anotacoes_contato_empresa_fkey
+      foreign key (contato_id, empresa_id) references public.contatos (id, empresa_id) on delete cascade;
+  end if;
+end $$;
+create index if not exists anotacoes_contato_idx on public.anotacoes (contato_id, empresa_id);
+create index if not exists anotacoes_lembretes_idx on public.anotacoes (usuario_id, lembrete_em)
+  where lembrete_em is not null and lembrete_avisado_em is null;
+
 -- Prazo de guarda das conversas encerradas (null = guardar sem prazo)
 alter table public.empresas add column if not exists retencao_dias int
   check (retencao_dias is null or retencao_dias between 30 and 3650);
@@ -508,6 +535,31 @@ alter table public.empresas add column if not exists fila_intervalo_min integer 
 -- Pausa do atendente com motivo
 alter table public.usuarios add column if not exists pausa_motivo text;
 alter table public.usuarios add column if not exists pausa_desde timestamptz;
+
+-- Pausas editáveis: duração limite e janela de horário em que a pausa pode ser usada
+alter table public.motivos add column if not exists duracao_max_min int check (duracao_max_min is null or duracao_max_min between 1 and 480);
+alter table public.motivos add column if not exists horario_inicio time;
+alter table public.motivos add column if not exists horario_fim time;
+alter table public.usuarios add column if not exists pausa_motivo_id uuid;
+alter table public.usuarios add column if not exists pausa_limite_min int;
+
+-- Histórico das pausas (para relatórios e para o gestor ver quem passou do tempo)
+create table if not exists public.pausas_registro (
+  id           uuid primary key default gen_random_uuid(),
+  empresa_id   uuid not null references public.empresas (id) on delete cascade,
+  usuario_id   uuid not null,
+  motivo_id    uuid references public.motivos (id) on delete set null,
+  motivo_nome  text not null,
+  limite_min   int,
+  inicio       timestamptz not null default now(),
+  fim          timestamptz,
+  foreign key (usuario_id, empresa_id) references public.usuarios (id, empresa_id) on delete cascade
+);
+create index if not exists pausas_registro_usuario_idx on public.pausas_registro (usuario_id, empresa_id);
+create index if not exists pausas_registro_empresa_idx on public.pausas_registro (empresa_id, inicio desc);
+create index if not exists pausas_registro_motivo_idx on public.pausas_registro (motivo_id);
+create index if not exists pausas_registro_aberta_idx on public.pausas_registro (usuario_id) where fim is null;
+
 
 -- Variáveis do atendimento (campos personalizados por empresa, ex.: "Nome do Paciente").
 -- Valores ficam em atendimentos.variaveis = {"<campo_id>": "valor"}; o front grava pela RPC definir_variavel.
@@ -828,14 +880,36 @@ begin
   if new.empresa_id is null then
     raise exception 'Atendimento inexistente.' using errcode = '23503';
   end if;
+  select a.contato_id into new.contato_id from public.atendimentos a where a.id = new.atendimento_id;
   if current_user = 'authenticated' then
     new.texto      := btrim(new.texto);
     new.usuario_id := privado.fn_usuario_atual_id();
     new.autor_nome := (select u.nome from public.usuarios u where u.id = new.usuario_id);
     new.criado_em  := now();
+    new.lembrete_avisado_em := null;
+    new.concluida_em := null;
   end if;
   return new;
 end $$;
+
+-- Edição de anotação: marca "editada"; lembrete remarcado volta a avisar
+create or replace function privado.fn_anotacao_antes_atualizar()
+returns trigger language plpgsql set search_path = '' as $$
+begin
+  if new.texto is distinct from old.texto then
+    new.texto := btrim(new.texto);
+    new.editado_em := now();
+  end if;
+  if new.lembrete_em is distinct from old.lembrete_em then
+    new.lembrete_avisado_em := null;
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists trg_anotacoes_antes_atualizar on public.anotacoes;
+create trigger trg_anotacoes_antes_atualizar
+  before update on public.anotacoes
+  for each row execute function privado.fn_anotacao_antes_atualizar();
 
 drop trigger if exists trg_anotacoes_antes_inserir on public.anotacoes;
 create trigger trg_anotacoes_antes_inserir
@@ -930,6 +1004,9 @@ begin
     update public.atendimentos set
       ultima_mensagem    = left(new.conteudo, 280),
       ultima_mensagem_em = new.enviado_em,
+      ultima_mensagem_id = new.id,
+      ultima_remetente   = new.remetente_tipo::text,
+      ultima_status      = new.status_leitura::text,
       -- Mensagens automáticas (sem usuário) não zeram o contador de não lidas da equipe
       nao_lidas          = case when new.remetente_tipo = 'cliente' then nao_lidas + 1
                                 when new.remetente_usuario_id is null then nao_lidas else 0 end,
@@ -951,6 +1028,21 @@ begin
   end if;
   return new;
 end $$;
+
+-- Ticks da prévia: o status da última mensagem acompanha a Meta (enviada → entregue → lida)
+create or replace function privado.fn_mensagem_status_lista()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  update public.atendimentos set ultima_status = new.status_leitura::text
+   where id = new.atendimento_id and ultima_mensagem_id = new.id and ultima_status is distinct from new.status_leitura::text;
+  return null;
+end $$;
+
+drop trigger if exists trg_mensagens_status_lista on public.mensagens;
+create trigger trg_mensagens_status_lista
+  after update of status_leitura on public.mensagens
+  for each row when (old.status_leitura is distinct from new.status_leitura)
+  execute function privado.fn_mensagem_status_lista();
 
 drop trigger if exists trg_mensagens_apos_inserir on public.mensagens;
 create trigger trg_mensagens_apos_inserir
@@ -1517,16 +1609,34 @@ end $$;
 -- 5.12 Pausa com motivo (p_motivo_id nulo = voltar a ficar disponível)
 create or replace function public.definir_pausa(p_motivo_id uuid default null)
 returns void language plpgsql security definer set search_path = '' as $$
-declare v_eu public.usuarios := privado.fn_exigir_usuario(); v_motivo text;
+declare
+  v_eu    public.usuarios := privado.fn_exigir_usuario();
+  v_m     public.motivos;
+  v_agora time;
 begin
+  -- Fecha a pausa em aberto (voltar ou trocar de pausa)
+  update public.pausas_registro set fim = now() where usuario_id = v_eu.id and fim is null;
   if p_motivo_id is null then
-    update public.usuarios set status_online = true, pausa_motivo = null, pausa_desde = null where id = v_eu.id;
+    update public.usuarios set status_online = true, pausa_motivo = null, pausa_desde = null,
+           pausa_motivo_id = null, pausa_limite_min = null where id = v_eu.id;
     return;
   end if;
-  select nome into v_motivo from public.motivos
+  select * into v_m from public.motivos
   where id = p_motivo_id and empresa_id = v_eu.empresa_id and tipo = 'pausa' and ativo;
   if not found then raise exception 'Motivo de pausa inválido.' using errcode = '22023'; end if;
-  update public.usuarios set status_online = false, pausa_motivo = v_motivo, pausa_desde = now() where id = v_eu.id;
+  if v_m.horario_inicio is not null and v_m.horario_fim is not null then
+    v_agora := (now() at time zone (select fuso from public.empresas where id = v_eu.empresa_id))::time;
+    if not (case when v_m.horario_inicio <= v_m.horario_fim
+                 then v_agora between v_m.horario_inicio and v_m.horario_fim
+                 else v_agora >= v_m.horario_inicio or v_agora <= v_m.horario_fim end) then
+      raise exception 'A pausa "%" só pode ser usada das % às %.', v_m.nome,
+        to_char(v_m.horario_inicio, 'HH24:MI'), to_char(v_m.horario_fim, 'HH24:MI') using errcode = '22023';
+    end if;
+  end if;
+  insert into public.pausas_registro (empresa_id, usuario_id, motivo_id, motivo_nome, limite_min)
+  values (v_eu.empresa_id, v_eu.id, v_m.id, v_m.nome, v_m.duracao_max_min);
+  update public.usuarios set status_online = false, pausa_motivo = v_m.nome, pausa_desde = now(),
+         pausa_motivo_id = v_m.id, pausa_limite_min = v_m.duracao_max_min where id = v_eu.id;
 end $$;
 
 -- 5.13 Variáveis do atendimento: quem enxerga o ticket preenche (vazio apaga)
@@ -2045,7 +2155,9 @@ grant select, delete                on public.campos_personalizados to authentic
 grant insert (rotulo, ordem, ativo), update (rotulo, ordem, ativo) on public.campos_personalizados to authenticated;
 
 grant select, delete                on public.motivos to authenticated;
-grant insert (tipo, nome, ordem, ativo, pesquisa_nps), update (nome, ordem, ativo, pesquisa_nps) on public.motivos to authenticated;
+grant insert (tipo, nome, ordem, ativo, pesquisa_nps, duracao_max_min, horario_inicio, horario_fim),
+      update (nome, ordem, ativo, pesquisa_nps, duracao_max_min, horario_inicio, horario_fim) on public.motivos to authenticated;
+grant select                        on public.pausas_registro to authenticated;
 
 grant select, delete                on public.etiquetas to authenticated;
 grant insert (nome, cor_identificacao), update (nome, cor_identificacao) on public.etiquetas to authenticated;
@@ -2057,7 +2169,8 @@ grant select, delete                on public.grupo_contato_membros to authentic
 grant insert (grupo_id, contato_id) on public.grupo_contato_membros to authenticated;
 grant select, delete                on public.contato_vinculos to authenticated;
 grant insert (contato_id, vinculado_id, relacao), update (relacao) on public.contato_vinculos to authenticated;
-grant insert (atendimento_id, texto) on public.anotacoes to authenticated;
+grant insert (atendimento_id, texto, tipo, fixada, lembrete_em) on public.anotacoes to authenticated;
+grant update (texto, tipo, fixada, lembrete_em, lembrete_avisado_em, concluida_em) on public.anotacoes to authenticated;
 
 -- Modelos: só leitura (o backend sincroniza com a Meta)
 grant select                        on public.modelos_mensagem to authenticated;
@@ -2128,6 +2241,7 @@ alter table public.midias_remover        enable row level security;  -- sem pol�
 alter table public.mensagens_favoritas   enable row level security;
 alter table public.agendamentos          enable row level security;
 alter table public.agendamento_destinos  enable row level security;
+alter table public.pausas_registro       enable row level security;
 alter table public.modelos_mensagem      enable row level security;
 alter table public.respostas_rapidas     enable row level security;
 alter table public.anotacoes             enable row level security;
@@ -2151,7 +2265,7 @@ begin
                                'etiquetas','contato_etiquetas','motivos',
                                'campos_personalizados','grupos_contatos','grupo_contato_membros',
                                'contato_vinculos','registros_lgpd','mensagens_favoritas','agendamentos',
-                               'agendamento_destinos')
+                               'agendamento_destinos','pausas_registro')
   loop
     execute format('drop policy if exists %I on public.%I', p.policyname, p.tablename);
   end loop;
@@ -2263,9 +2377,14 @@ create policy respostas_update on public.respostas_rapidas for update to authent
 create policy respostas_delete on public.respostas_rapidas for delete to authenticated
   using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_gestor()));
 
--- NOTAS INTERNAS: quem vê o ticket vê e escreve; apaga o autor ou um gestor
+-- ANOTAÇÕES: são do contato; a equipe da empresa lê as de qualquer contato (continuidade entre
+-- atendimentos); escreve quem vê o ticket; edita e apaga o autor ou um gestor
 create policy anotacoes_select on public.anotacoes for select to authenticated
-  using (empresa_id = (select privado.fn_empresa_atual()) and privado.fn_pode_ver_atendimento(atendimento_id));
+  using (empresa_id = (select privado.fn_empresa_atual()));
+create policy anotacoes_update on public.anotacoes for update to authenticated
+  using (empresa_id = (select privado.fn_empresa_atual())
+         and (usuario_id = (select privado.fn_usuario_atual_id()) or (select privado.fn_is_gestor())))
+  with check (empresa_id = (select privado.fn_empresa_atual()));
 create policy anotacoes_insert on public.anotacoes for insert to authenticated
   with check (privado.fn_pode_ver_atendimento(atendimento_id));
 create policy anotacoes_delete on public.anotacoes for delete to authenticated
@@ -2361,6 +2480,11 @@ create policy agendamentos_select on public.agendamentos for select to authentic
 create policy agendamento_destinos_select on public.agendamento_destinos for select to authenticated
   using (empresa_id = (select privado.fn_empresa_atual())
          and exists (select 1 from public.agendamentos a where a.id = agendamento_id));
+
+-- PAUSAS (histórico): cada um vê as suas; gestores veem as da equipe. Gravação só pela RPC definir_pausa
+create policy pausas_registro_select on public.pausas_registro for select to authenticated
+  using (empresa_id = (select privado.fn_empresa_atual())
+         and (usuario_id = (select privado.fn_usuario_atual_id()) or (select privado.fn_is_gestor())));
 
 -- SINAIS: toda a equipe da empresa (só id + status, sem dados do cliente)
 create policy sinais_select on public.atendimentos_sinais for select to authenticated

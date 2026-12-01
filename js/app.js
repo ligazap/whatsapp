@@ -14,6 +14,11 @@ import {
   inicializarExtras, cliqueExtras, htmlReacoes, htmlCartaoEspecial, temCartao, marcarAchados, fecharBusca, fixadas, alternarFixada,
   ehFavorita, abrirFavoritas,
 } from './conversa-extras.js';
+import { notificar, ativas as notificacoesAtivas, alternar as alternarNotificacoes, suportado as notificacoesSuportadas } from './notificacoes.js';
+import {
+  inicializarPausas, htmlMenuPausas, avisarInicio, avisarFim, atualizarMonitor, carregarPausasConfig, dentroDaJanela,
+} from './pausas.js';
+import { inicializarAnotacoes, carregarAnotacoes } from './anotacoes.js';
 import { inicializarAgendamentos, abrirAgendar, abrirAgendadas } from './agendamentos.js';
 import { inicializarCadastros, carregarCadastros, carregarConvites } from './config-cadastros.js';
 import { inicializarRelatorios, mostrarRelatorios } from './relatorios.js';
@@ -32,7 +37,7 @@ import {
 // ---------------------------------------------------------------------------
 const CAMPOS_ATENDIMENTO = `
   id, codigo_ticket, status, contato_id, canal_id, departamento_id, usuario_id,
-  ultima_mensagem, ultima_mensagem_em, ultima_msg_cliente_em, assumido_em, primeiro_atendimento_em, variaveis, nps_status, nps_nota, nao_lidas, criado_em, atualizado_em, encerrado_em,
+  ultima_mensagem, ultima_mensagem_em, ultima_msg_cliente_em, ultima_remetente, ultima_status, ultima_mensagem_id, assumido_em, primeiro_atendimento_em, variaveis, nps_status, nps_nota, nao_lidas, criado_em, atualizado_em, encerrado_em,
   contato:contatos ( id, nome, ddi, numero_telefone, email, observacoes ),
   canal:canais ( id, nome, numero_whatsapp ),
   departamento:departamentos ( id, nome, cor_identificacao ),
@@ -207,7 +212,7 @@ async function atualizarModelos() {
 
 async function carregarUsuarios() {
   const { data, error } = await supabase
-    .from('usuarios').select('id, nome, codinome, ramal, email, funcao, avatar_url, status_online, visto_em, ativo, pausa_motivo').order('nome');
+    .from('usuarios').select('id, nome, codinome, ramal, email, funcao, avatar_url, status_online, visto_em, ativo, pausa_motivo, pausa_desde, pausa_limite_min').order('nome');
   if (error) throw error;
   estado.usuarios = data;
 }
@@ -377,6 +382,28 @@ function renderizarLista() {
   atualizarTempos();
 }
 
+/** Ticks antes da prévia quando a última mensagem foi da equipe (como no WhatsApp/IZ.chat). */
+function htmlTickPrevia(a) {
+  if (a.ultima_remetente !== 'atendente') return '';
+  const t = {
+    pendente: ['🕓', 'Aguardando envio', ''], enviando: ['🕓', 'Enviando', ''], enviada: ['✓', 'Enviada', ''],
+    entregue: ['✓✓', 'Entregue', ''], lida: ['✓✓', 'Lida', 'tick-lida'], erro: ['⚠', 'Falha no envio', 'tick-erro'],
+  }[a.ultima_status] ?? ['✓', '', ''];
+  return `<span class="tick-previa ${t[2]}" title="${t[1]}">${t[0]}</span> `;
+}
+
+/** Atualiza a prévia e leva a conversa ao topo na hora (sem esperar o tempo real). */
+function atualizarPrevia(m) {
+  const a = estado.atendimentos.get(m.atendimento_id);
+  if (!a || !['cliente', 'atendente'].includes(m.remetente_tipo)) return;
+  if (a.ultima_mensagem_em && new Date(m.enviado_em) < new Date(a.ultima_mensagem_em)) return;
+  Object.assign(a, {
+    ultima_mensagem: (m.conteudo ?? '').slice(0, 280), ultima_mensagem_em: m.enviado_em,
+    ultima_remetente: m.remetente_tipo, ultima_status: m.status_leitura, ultima_mensagem_id: m.id,
+  });
+  renderizarLista();
+}
+
 function htmlItemLista(a, grupo) {
   const nome = a.contato?.nome ?? 'Contato';
   const selecionado = a.id === estado.selecionadoId;
@@ -393,7 +420,7 @@ function htmlItemLista(a, grupo) {
           <span class="item-hora text-[11px] shrink-0">${formatarHoraLista(a.ultima_mensagem_em || a.criado_em)}</span>
         </div>
         <div class="flex items-center justify-between gap-2 mt-0.5">
-          <span class="item-previa truncate ${a.nao_lidas ? '' : 'lida'}">${escaparHtml(a.ultima_mensagem ?? 'Sem mensagens')}</span>
+          <span class="item-previa truncate ${a.nao_lidas ? '' : 'lida'}">${htmlTickPrevia(a)}${escaparHtml(a.ultima_mensagem ?? 'Sem mensagens')}</span>
           <span class="flex items-center gap-1 shrink-0">
             ${fixadas().includes(a.id) ? `<span class="item-fixada" title="Conversa fixada">${icone('alfinete', 'w-3.5 h-3.5')}</span>` : ''}
             ${a.nao_lidas ? `<span class="badge-nao-lidas">${a.nao_lidas > 99 ? '99+' : a.nao_lidas}</span>` : ''}
@@ -491,7 +518,7 @@ async function selecionarAtendimento(id) {
     aplicarVisibilidadeDetalhes();
     $('input-mensagem').value = '';
     autoAjustarAltura($('input-mensagem'));
-    carregarNotas(id);
+    carregarAnotacoes(a.contato_id);
     await carregarMensagens(id);
   }
   marcarComoLido(a);
@@ -909,6 +936,7 @@ async function enviarMensagem(ev) {
   }
   cancelarCitacao();
   upsertMensagem(data, true);
+  atualizarPrevia(data); // a conversa sobe para o topo na hora, como no IZ.chat
 }
 
 /** Só o responsável zera o contador: espiar a fila não esconde mensagens novas da equipe. */
@@ -994,11 +1022,8 @@ function renderizarInfoTicket() {
     ...estado.campos.filter((c) => c.ativo)
       .map((c) => htmlVariavel(c.rotulo, a.variaveis?.[c.id] ?? '', { campoId: c.id })),
   ].join('');
+  $('det-etiquetas').innerHTML = etiquetasDoContato(a.contato_id).map(htmlEtiqueta).join('');
   const linhas = [
-    ['Situação', chipStatus(a.status)],
-    ['Equipe', a.departamento ? chipDepartamento(a.departamento) : 'Fila geral'],
-    ['Responsável', escaparHtml(a.responsavel?.nome ?? '—')],
-    ['Etiquetas', etiquetasDoContato(a.contato_id).map(htmlEtiqueta).join(' ') || 'Nenhuma'],
     ...(a.nps_status ? [['Avaliação', a.nps_nota != null ? `⭐ ${a.nps_nota}/10` : a.nps_status === 'aguardando' ? 'aguardando nota' : 'sem resposta']] : []),
   ];
   if (a.encerrado_em) linhas.push(['Encerrado em', formatarDataHora(a.encerrado_em)]);
@@ -1113,6 +1138,7 @@ async function abrirConfig(aba = 'respostas') {
   carregarCampos().then(renderizarCamposConfig);
   if (admin) carregarHorariosConfig();
   carregarCadastros();
+  carregarPausasConfig();
   if (admin) {
     const { data } = await supabase.from('empresas')
       .select('saudacao_automatica, fila_mensagem, fila_intervalo_min, nps_ativo, nps_pergunta, nps_agradecimento, assinar_mensagens, confirmar_leitura').eq('id', estado.perfil.empresa_id).maybeSingle();
@@ -1151,13 +1177,14 @@ async function salvarSaudacao() {
 // Motivos (tabulação e pausa)
 // ---------------------------------------------------------------------------
 async function carregarMotivos() {
-  const { data, error } = await supabase.from('motivos').select('id, tipo, nome, ordem, ativo, pesquisa_nps').order('ordem').order('nome');
+  const { data, error } = await supabase.from('motivos')
+    .select('id, tipo, nome, ordem, ativo, pesquisa_nps, duracao_max_min, horario_inicio, horario_fim').order('ordem').order('nome');
   estado.motivos = error ? [] : data;
 }
 
 function renderizarMotivosConfig() {
   const gestor = ehGestor();
-  for (const tipo of ['encerramento', 'pausa']) {
+  for (const tipo of ['encerramento']) { // as pausas têm seção própria (Configurações → Pausas)
     const lista = estado.motivos.filter((m) => m.tipo === tipo);
     $(`lista-motivos-${tipo}`).innerHTML = lista.length
       ? lista.map((m) => `<div class="motivo-config"><span class="flex-1">${escaparHtml(m.nome)}</span>
@@ -1287,8 +1314,7 @@ async function abrirMenuPausa(ev) {
   const motivos = estado.motivos.filter((m) => m.tipo === 'pausa' && m.ativo);
   if (!motivos.length) return alternarDisponibilidade(); // sem motivos cadastrados: pausa simples
   const menu = $('menu-pausa');
-  menu.innerHTML = '<p class="secao-titulo px-2 py-1">Pausar por qual motivo?</p>'
-    + motivos.map((m) => `<button type="button" class="menu-item" data-pausa="${m.id}">${icone('pausa', 'w-4 h-4')}${escaparHtml(m.nome)}</button>`).join('');
+  menu.innerHTML = '<p class="secao-titulo px-2 py-1">Pausar por qual motivo?</p>' + htmlMenuPausas(motivos);
   const r = $('btn-pausa').getBoundingClientRect();
   menu.classList.remove('hidden');
   menu.style.left = `${Math.max(8, r.right - menu.offsetWidth)}px`;
@@ -1297,64 +1323,26 @@ async function abrirMenuPausa(ev) {
 
 async function entrarEmPausa(ev) {
   const b = ev.target.closest('[data-pausa]');
-  if (!b) return;
+  if (!b || b.disabled) return;
   $('menu-pausa').classList.add('hidden');
-  const { error } = await supabase.rpc('definir_pausa', { p_motivo_id: b.dataset.pausa });
-  if (error) return toast(error.message, 'erro');
   const m = estado.motivos.find((x) => x.id === b.dataset.pausa);
-  Object.assign(estado.perfil, { pausa_motivo: m?.nome, pausa_desde: new Date().toISOString() });
+  if (m && !dentroDaJanela(m)) return toast('Esta pausa está fora do horário permitido.', 'aviso');
+  const { error } = await supabase.rpc('definir_pausa', { p_motivo_id: b.dataset.pausa });
+  if (error) return toast(error.message, 'erro', 6000);
+  Object.assign(estado.perfil, {
+    pausa_motivo: m?.nome, pausa_desde: new Date().toISOString(), pausa_motivo_id: m?.id, pausa_limite_min: m?.duracao_max_min ?? null,
+  });
   atualizarStatusUI(false);
-  toast(`Em pausa: ${m?.nome ?? ''}.`, 'info', 2000);
+  if (m) avisarInicio(m);
 }
 
 async function voltarDaPausa() {
   const { error } = await supabase.rpc('definir_pausa', { p_motivo_id: null });
   if (error) return toast(error.message, 'erro');
-  Object.assign(estado.perfil, { pausa_motivo: null, pausa_desde: null });
+  Object.assign(estado.perfil, { pausa_motivo: null, pausa_desde: null, pausa_motivo_id: null, pausa_limite_min: null });
   atualizarStatusUI(true);
+  avisarFim();
   toast('Você está disponível.', 'info', 2000);
-}
-
-// ---------------------------------------------------------------------------
-// Notas internas do atendimento
-// ---------------------------------------------------------------------------
-async function carregarNotas(id) {
-  const el = $('det-notas');
-  el.innerHTML = '';
-  const { data, error } = await supabase.from('anotacoes')
-    .select('id, texto, autor_nome, usuario_id, criado_em').eq('atendimento_id', id).order('criado_em');
-  if (estado.selecionadoId !== id) return;
-  if (error) { el.innerHTML = '<p class="text-xs text-suave">Notas indisponíveis.</p>'; return; }
-  el.innerHTML = data.length
-    ? data.map((n) => `
-        <div class="nota">
-          <div class="whitespace-pre-wrap break-words">${escaparHtml(n.texto)}</div>
-          <div class="nota-meta">
-            <span>${escaparHtml(n.autor_nome ?? '—')} · ${formatarDataHora(n.criado_em)}</span>
-            ${n.usuario_id === estado.perfil.id || ehGestor()
-              ? `<button type="button" class="text-red-400" data-apagar-nota="${n.id}">apagar</button>` : ''}
-          </div>
-        </div>`).join('')
-    : '<p class="text-xs text-suave">Nenhuma nota.</p>';
-}
-
-async function salvarNota(ev) {
-  ev.preventDefault();
-  const a = atual();
-  const texto = $('nota-texto').value.trim();
-  if (!a || !texto) return;
-  const { error } = await supabase.from('anotacoes').insert({ atendimento_id: a.id, texto });
-  if (error) return toast(`Não foi possível salvar a nota: ${error.message}`, 'erro');
-  $('nota-texto').value = '';
-  carregarNotas(a.id);
-}
-
-async function apagarNota(ev) {
-  const botao = ev.target.closest('[data-apagar-nota]');
-  if (!botao || !confirm('Apagar esta nota?')) return;
-  const { error } = await supabase.from('anotacoes').delete().eq('id', botao.dataset.apagarNota);
-  if (error) return toast(error.message, 'erro');
-  carregarNotas(estado.selecionadoId);
 }
 
 // ---------------------------------------------------------------------------
@@ -1494,6 +1482,11 @@ async function alternarMenuPerfil() {
           <span class="chave ${d.recebendo ? 'ligada' : ''}"></span>${escaparHtml(d.departamento?.nome ?? 'Equipe')}
         </button>`).join('')
       : `<p class="text-xs text-suave">Você ainda não está em nenhuma equipe${ehGestor() ? ' (gestores veem todas as filas)' : ''}.</p>`;
+}
+
+function atualizarTextoNotificacoes() {
+  $('opcao-notificacoes').classList.toggle('hidden', !notificacoesSuportadas());
+  $('texto-notificacoes').textContent = notificacoesAtivas() ? 'Desativar notificações na área de trabalho' : 'Ativar notificações na área de trabalho';
 }
 
 function alternarSom() {
@@ -1713,12 +1706,25 @@ function tratarEventoMensagem(payload) {
   if (!m?.id) return;
 
   if (m.atendimento_id === estado.selecionadoId) upsertMensagem(m);
+  if (payload.eventType === 'INSERT') atualizarPrevia(m);
+  else {
+    const a = estado.atendimentos.get(m.atendimento_id);
+    if (a && a.ultima_mensagem_id === m.id && a.ultima_status !== m.status_leitura) { a.ultima_status = m.status_leitura; renderizarLista(); }
+  }
 
   if (payload.eventType === 'INSERT' && m.remetente_tipo === 'cliente') {
     const a = estado.atendimentos.get(m.atendimento_id);
     const relevante = !a || a.usuario_id === estado.perfil.id || a.status === 'pendente';
     const naoEstaVendo = document.hidden || m.atendimento_id !== estado.selecionadoId;
-    if (relevante && naoEstaVendo) tocarNotificacao();
+    if (relevante && naoEstaVendo) {
+      tocarNotificacao();
+      notificar({
+        titulo: a?.contato?.nome ?? 'Nova mensagem',
+        corpo: m.conteudo ?? '',
+        tag: m.atendimento_id,
+        aoClicar: () => abrirAtendimentoPorId(m.atendimento_id),
+      });
+    }
   }
 }
 
@@ -1727,9 +1733,13 @@ function tratarEventoUsuario(payload) {
   const i = estado.usuarios.findIndex((x) => x.id === u.id);
   if (i >= 0) estado.usuarios[i] = { ...estado.usuarios[i], ...u };
   if (u.id === estado.perfil.id) {
-    if ('pausa_motivo' in u) Object.assign(estado.perfil, { pausa_motivo: u.pausa_motivo, pausa_desde: u.pausa_desde });
+    if ('pausa_motivo' in u) {
+      Object.assign(estado.perfil, { pausa_motivo: u.pausa_motivo, pausa_desde: u.pausa_desde, pausa_limite_min: u.pausa_limite_min, pausa_motivo_id: u.pausa_motivo_id });
+    }
     atualizarStatusUI(u.status_online);
+    if (u.status_online) avisarFim();
   }
+  if (ehGestor()) atualizarMonitor();
 }
 
 function tratarStatusRealtime(status) {
@@ -1825,6 +1835,19 @@ function vincularEventos() {
       .filter((a) => a.id !== estado.selecionadoId && podeResponder(a) && janelaAberta(a))
       .sort((x, y) => dataOrdem(y) - dataOrdem(x)),
   });
+  inicializarPausas({
+    perfil: () => estado.perfil,
+    ehGestor,
+    usuarios: () => estado.usuarios,
+    voltarDaPausa,
+  });
+  atualizarMonitor();
+  inicializarAnotacoes({
+    atual,
+    perfil: () => estado.perfil,
+    ehGestor,
+    abrirAtendimento: abrirAtendimentoPorId,
+  });
   inicializarAgendamentos({
     ehGestor,
     canais: () => estado.canais,
@@ -1868,8 +1891,6 @@ function vincularEventos() {
   $('form-convite').addEventListener('submit', enviarConvite);
   document.querySelectorAll('[data-config]').forEach((b) => b.addEventListener('click', () => trocarAbaConfig(b.dataset.config)));
   $('btn-salvar-saudacao').addEventListener('click', salvarSaudacao);
-  $('form-nota').addEventListener('submit', salvarNota);
-  $('det-notas').addEventListener('click', apagarNota);
   $('btn-modelo').addEventListener('click', abrirModalModelo);
   $('btn-historico').addEventListener('click', abrirHistorico);
   $('chat-mensagens').addEventListener('click', cliqueNasMensagens);
@@ -1885,10 +1906,16 @@ function vincularEventos() {
   $('hor-dias').addEventListener('click', (ev) => ev.target.closest('[data-dia]')?.classList.toggle('ativo'));
   $('det-variaveis').addEventListener('click', cliqueVariaveis);
   $('lista-motivos-encerramento').addEventListener('click', apagarMotivo);
-  $('lista-motivos-pausa').addEventListener('click', apagarMotivo);
   $('btn-status').addEventListener('click', alternarMenuPerfil);
   $('perfil-abrir-menu').addEventListener('click', alternarMenuPerfil);
   $('opcao-som').addEventListener('click', alternarSom);
+  $('opcao-notificacoes').addEventListener('click', async () => {
+    const r = await alternarNotificacoes();
+    if (!r.ok) return toast(r.motivo, 'aviso', 7000);
+    atualizarTextoNotificacoes();
+    toast(r.ligadas ? 'Notificações na área de trabalho ligadas.' : 'Notificações na área de trabalho desligadas.', 'info', 2500);
+  });
+  atualizarTextoNotificacoes();
   $('opcao-perfil').addEventListener('click', () => {
     $('perfil-novo-nome').value = estado.perfil.nome;
     $('perfil-codinome').value = estado.perfil.codinome ?? '';

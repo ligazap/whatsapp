@@ -813,6 +813,82 @@ select teste.ok('prazo de guarda limpa só o que passou do prazo',
   and exists (select 1 from public.registros_lgpd where empresa_id = :'emp_a' and acao = 'prazo_de_guarda'));
 update public.empresas set retencao_dias = null where id = :'emp_a';
 
+-- Pausas editáveis (janela, limite e histórico), anotações 2.0 e ticks da lista
+select funcao as funcao_sergio3, id as uid_sergio3 from public.usuarios where email = 'sergio@loja-a.com' \gset
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select teste.passa('gestor cria pausa com limite de 30 min', $$insert into public.motivos (tipo, nome, duracao_max_min) values ('pausa', 'Café', 30)$$);
+select teste.falha('limite de pausa acima de 8 h é recusado', $$insert into public.motivos (tipo, nome, duracao_max_min) values ('pausa', 'Longa', 600)$$, 'check');
+reset role;
+select id as p_cafe from public.motivos where nome = 'Café' and empresa_id = :'emp_a' \gset
+-- janela que nunca inclui o horário atual (das 3 às 2 min "atrás" do agora não serve: usa 1 minuto no futuro)
+insert into public.motivos (empresa_id, tipo, nome, horario_inicio, horario_fim)
+values (:'emp_a', 'pausa', 'Fora da janela',
+        ((now() at time zone 'America/Fortaleza') + interval '2 hours')::time,
+        ((now() at time zone 'America/Fortaleza') + interval '3 hours')::time)
+returning id as p_janela \gset
+update public.usuarios set funcao = 'atendente' where email = 'sergio@loja-a.com';
+select set_config('request.jwt.claim.sub', teste.uid('sergio@loja-a.com'), false);
+set role authenticated;
+select teste.falha('pausa fora da janela de horário é recusada', format($$select public.definir_pausa(%L)$$, :'p_janela'), 'só pode ser usada');
+select teste.passa('atendente entra na pausa Café', format($$select public.definir_pausa(%L)$$, :'p_cafe'));
+select teste.ok('perfil mostra a pausa com o limite',
+  (select not status_online and pausa_motivo = 'Café' and pausa_limite_min = 30 and pausa_motivo_id = :'p_cafe'::uuid from public.usuarios where id = :'uid_sergio3'));
+select teste.ok('pausa aberta fica no histórico', (select count(*) = 1 from public.pausas_registro where usuario_id = :'uid_sergio3' and fim is null));
+select teste.falha('atendente não grava histórico direto', format($$insert into public.pausas_registro (empresa_id, usuario_id, motivo_nome) values (%L, %L, 'x')$$, :'emp_a', :'uid_sergio3'), 'permission denied');
+update public.motivos set duracao_max_min = 300 where id = :'p_cafe';
+select teste.ok('atendente não muda o limite da pausa', (select duracao_max_min = 30 from public.motivos where id = :'p_cafe'));
+select public.definir_pausa(null);
+select teste.ok('voltar fecha a pausa no histórico e limpa o perfil',
+  (select count(*) = 0 from public.pausas_registro where usuario_id = :'uid_sergio3' and fim is null)
+  and (select status_online and pausa_limite_min is null from public.usuarios where id = :'uid_sergio3'));
+select teste.ok('atendente vê só o próprio histórico de pausas',
+  (select count(*) >= 1 and bool_and(usuario_id = :'uid_sergio3'::uuid) from public.pausas_registro));
+reset role;
+select set_config('request.jwt.claim.sub', teste.uid('bruno@loja-b.com'), false);
+set role authenticated;
+select teste.ok('outra empresa não vê pausas de A', (select count(*) = 0 from public.pausas_registro));
+reset role;
+
+-- Anotações 2.0
+set role service_role;
+insert into public.contatos (empresa_id, nome, ddi, numero_telefone) values (:'emp_a', 'Nota Teste', '55', '84955550001') returning id as ct_nota \gset
+insert into public.atendimentos (empresa_id, contato_id, canal_id, status, usuario_id)
+values (:'emp_a', :'ct_nota', :'canal_a', 'ativo', (select id from public.usuarios where email = 'ana@loja-a.com')) returning id as tk_nota \gset
+reset role;
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select teste.passa('responsável cria anotação fixada com lembrete',
+  format($$insert into public.anotacoes (atendimento_id, texto, tipo, fixada, lembrete_em) values (%L, 'Ligar para confirmar exame', 'pendencia', true, now() + interval '1 hour')$$, :'tk_nota'));
+select id as nota1 from public.anotacoes where atendimento_id = :'tk_nota' \gset
+update public.anotacoes set texto = 'Ligar para confirmar o exame' where id = :'nota1';
+reset role;
+select teste.ok('anotação fica no contato e marca a edição',
+  (select contato_id = :'ct_nota'::uuid and editado_em is not null and tipo = 'pendencia' and fixada from public.anotacoes where id = :'nota1'));
+select set_config('request.jwt.claim.sub', teste.uid('sergio@loja-a.com'), false);
+set role authenticated;
+select teste.ok('a equipe lê as anotações do contato mesmo sem ver o atendimento',
+  (select count(*) = 1 from public.anotacoes where contato_id = :'ct_nota'));
+update public.anotacoes set texto = 'alterado por outro' where id = :'nota1';
+select teste.falha('ninguém troca o autor da anotação', format($$update public.anotacoes set usuario_id = gen_random_uuid() where id = %L$$, :'nota1'), 'permission denied');
+reset role;
+select teste.ok('atendente não edita anotação de outra pessoa',
+  (select texto = 'Ligar para confirmar o exame' from public.anotacoes where id = :'nota1'));
+update public.usuarios set funcao = :'funcao_sergio3' where email = 'sergio@loja-a.com';
+select set_config('request.jwt.claim.sub', teste.uid('bruno@loja-b.com'), false);
+set role authenticated;
+select teste.ok('outra empresa não lê anotações de A', (select count(*) = 0 from public.anotacoes));
+reset role;
+
+-- Ticks da lista: remetente e status da última mensagem
+set role service_role;
+insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, conteudo, status_leitura, wa_message_id)
+values (:'tk_nota', 'atendente', 'Ana', 'Olá!', 'enviada', 'wamid.TICK1') returning id as msg_tick \gset
+update public.mensagens set status_leitura = 'lida' where id = :'msg_tick';
+reset role;
+select teste.ok('prévia da lista sabe quem mandou a última e acompanha o status (lida)',
+  (select ultima_remetente = 'atendente' and ultima_status = 'lida' and ultima_mensagem_id = :'msg_tick'::uuid from public.atendimentos where id = :'tk_nota'));
+
 -- Acabamento técnico: funções internas fora da API e FKs indexadas
 select teste.ok('nenhuma função interna (fn_*) no schema public exposto pela API',
   not exists (select 1 from pg_proc where pronamespace = 'public'::regnamespace and proname like 'fn\_%'));
