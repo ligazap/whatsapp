@@ -64,7 +64,7 @@ jobs:
       id-token: write
     environment:
       name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+      url: ${{ steps.deploy.outputs.page_url || steps.deploy2.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
 
@@ -77,5 +77,19 @@ jobs:
         with:
           path: _site
 
+      # A API de artefatos às vezes ainda não enxerga o upload ("Found 0 artifact(s)"):
+      # espera um pouco e, se a publicação falhar, tenta mais uma vez sozinha.
+      - name: Espera o artefato ficar visível
+        run: sleep 20
+
       - id: deploy
+        uses: actions/deploy-pages@v4
+        continue-on-error: true
+
+      - name: Espera antes da segunda tentativa
+        if: steps.deploy.outcome == 'failure'
+        run: sleep 45
+
+      - id: deploy2
+        if: steps.deploy.outcome == 'failure'
         uses: actions/deploy-pages@v4
