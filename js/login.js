@@ -68,7 +68,7 @@ const convite = parametros.get('convite') ?? '';
 if (convite) {
   document.getElementById('cad-bloco-empresa').classList.add('hidden');
   document.getElementById('cad-subtitulo').textContent =
-    'Você foi convidado para uma equipe. Use o mesmo e-mail que recebeu o convite.';
+    'Você recebeu um convite para uma equipe. Use o mesmo e-mail para o qual o convite foi enviado.';
   const emailConvite = parametros.get('email');
   if (emailConvite) document.getElementById('cad-email').value = emailConvite;
   // Tira o token da barra de endereço (histórico, prints, compartilhamento de tela)

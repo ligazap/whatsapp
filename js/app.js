@@ -32,7 +32,7 @@ import { chaveMarca } from './marcas.js';
 import * as push from './push.js';
 import { janelaAberta, carregarModelos, preencherSeletor, montarCampos, lerParametros, validarParametros } from './modelos.js';
 import {
-  escaparHtml, iniciais, corAvatar, formatarTelefone, formatarHora, formatarHoraLista,
+  escaparHtml, iniciais, corAvatar, formatarTelefone, formatarHora,
   formatarSeparador, formatarDataHora, debounce, toast, abrirModal, fecharModal,
   registrarModaisGlobais, hidratarIcones, icone, ic, comIconeDeMidia, tocarNotificacao, confirmar } from './utils.js';
 
@@ -440,18 +440,22 @@ function htmlItemLista(a, grupo) {
   const nome = a.contato?.nome ?? 'Contato';
   const selecionado = a.id === estado.selecionadoId;
   const desde = a.status === 'pendente' ? (a.ultima_msg_cliente_em || a.criado_em) : null;
+  const cor = /^#[0-9a-f]{3,8}$/i.test(a.departamento?.cor_identificacao ?? '') ? a.departamento.cor_identificacao : null;
+  const etiquetas = etiquetasDoContato(a.contato_id);
   return `
     <button type="button" data-id="${a.id}" class="item-atendimento ${selecionado ? 'selecionado' : ''} ${a.nao_lidas ? 'nao-lida' : ''}">
-      <div class="avatar">${escaparHtml(iniciais(nome))}</div>
+      <div class="item-avatar">
+        <div class="avatar">${escaparHtml(iniciais(nome))}</div>
+        <span class="item-canal" title="WhatsApp">${icone('whatsapp', 'w-3 h-3')}</span>
+      </div>
       <div class="flex-1 min-w-0">
-        <div class="flex items-center justify-between gap-2">
-          <span class="flex items-center gap-1 min-w-0">
-            <span class="icone-whatsapp shrink-0">${icone('whatsapp', 'w-3.5 h-3.5')}</span>
-            <span class="item-nome truncate">${escaparHtml(nome)}</span>
-          </span>
-          <span class="item-hora text-[11px] shrink-0">${formatarHoraLista(a.ultima_mensagem_em || a.criado_em)}</span>
+        <div class="item-linha">
+          <span class="item-nome truncate">${escaparHtml(nome)}</span>
+          ${desde
+            ? `<span class="item-espera" title="Tempo de espera">${icone('relogio', 'w-3 h-3')}<span data-desde="${escaparHtml(desde)}"></span></span>`
+            : `<span class="item-protocolo" title="Protocolo">${escaparHtml(a.codigo_ticket)}</span>`}
         </div>
-        <div class="flex items-center justify-between gap-2 mt-0.5">
+        <div class="item-linha mt-0.5">
           <span class="item-previa truncate ${a.nao_lidas ? '' : 'lida'}">${htmlTickPrevia(a)}${comIconeDeMidia(escaparHtml(a.ultima_mensagem ?? 'Sem mensagens'))}</span>
           <span class="flex items-center gap-1 shrink-0">
             ${fixadas().includes(a.id) ? `<span class="item-fixada" title="Conversa fixada">${icone('alfinete', 'w-3.5 h-3.5')}</span>` : ''}
@@ -459,12 +463,10 @@ function htmlItemLista(a, grupo) {
           </span>
         </div>
         <div class="item-rodape">
-          <span class="truncate">${escaparHtml(a.departamento?.nome ?? 'Fila geral')}</span>
-          ${grupo === 'outros' && a.responsavel ? `<span class="truncate">· ${escaparHtml(a.responsavel.nome)}</span>` : ''}
-          ${desde ? `<span class="tempo-espera ml-auto" title="Tempo de espera">${icone('relogio', 'w-3 h-3')}<span data-desde="${escaparHtml(desde)}"></span></span>` : ''}
-          ${etiquetasDoContato(a.contato_id).slice(0, 2).map(htmlEtiqueta).join('')}
-          ${!desde ? `<span class="font-mono ml-auto">${escaparHtml(a.codigo_ticket)}</span>` : ''}
-          <span class="item-menu ${desde ? '' : ''}" role="button" tabindex="0" data-menu="${a.id}" title="Ações">•••</span>
+          <span class="item-equipe" ${cor ? `style="--equipe-cor:${cor}"` : ''}><i></i><span class="truncate">${escaparHtml(a.departamento?.nome ?? 'Fila geral')}</span></span>
+          ${grupo === 'outros' && a.responsavel ? `<span class="item-responsavel truncate">${icone('usuario', 'w-3 h-3')}${escaparHtml(a.responsavel.nome)}</span>` : ''}
+          ${etiquetas.slice(0, 2).map(htmlEtiqueta).join('')}${etiquetas.length > 2 ? `<span class="item-mais">+${etiquetas.length - 2}</span>` : ''}
+          <span class="item-menu ml-auto" role="button" tabindex="0" data-menu="${a.id}" title="Ações">•••</span>
         </div>
       </div>
     </button>`;

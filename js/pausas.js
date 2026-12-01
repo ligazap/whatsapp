@@ -353,7 +353,7 @@ function verificarEscala() {
     mostrarAlertaCentral({
       tipo: 'aviso', icone: 'pausa',
       titulo: `Hora da sua pausa: ${e.motivo?.nome ?? 'Pausa'}`,
-      texto: `Seu horário é das ${hhmm(e.horario)} às ${fimTxt} (${dur} min). Termine a mensagem que estiver escrevendo e inicie a pausa: o horário de cada um é combinado para a equipe não parar toda junta.`,
+      texto: `Seu horário é das ${hhmm(e.horario)} às ${fimTxt} (${dur} min). Termine a mensagem que estiver escrevendo e inicie a pausa: o horário de cada um é combinado para que a equipe não pare toda ao mesmo tempo.`,
       botoes: [
         { rotulo: 'Iniciar pausa agora', primario: true, fn: () => ctx.pausarPor(e.motivo_id) },
         { rotulo: 'Lembrar em 5 min', fn: () => adiados.set(chave, Date.now() + 5 * 60000) },

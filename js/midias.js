@@ -190,7 +190,7 @@ async function alternarGravacao() {
   if (gravador) return pararGravacao(true);
   if (!ctx.podeEnviar()) return toast('Assuma o atendimento (com a janela de 24 h aberta) para enviar áudio.', 'aviso');
   const formato = formatoGravacao();
-  if (!formato) return toast('Este navegador grava áudio num formato que o WhatsApp não aceita. Use o Firefox, o Safari ou envie um arquivo de áudio.', 'aviso', 8000);
+  if (!formato) return toast('Este navegador grava áudio em um formato que o WhatsApp não aceita. Use o Firefox ou o Safari, ou envie um arquivo de áudio.', 'aviso', 8000);
   let stream;
   try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch {
     return toast('Permita o uso do microfone no navegador para gravar áudio.', 'aviso');
@@ -309,7 +309,7 @@ function mostrarAbaGaleria(aba) {
   el.innerHTML = itens.length
     ? itens.map((m) => `<div class="galeria-item">${htmlMidia(m)}
         <small>${m.remetente_tipo === 'cliente' ? 'Cliente' : 'Equipe'} · ${formatarDataHora(m.enviado_em)}</small></div>`).join('')
-    : '<p class="text-sm text-suave p-4 text-center col-span-full">Nenhuma mídia encontrada!</p>';
+    : '<p class="text-sm text-suave p-4 text-center col-span-full">Nenhuma mídia encontrada.</p>';
   hidratarMidias(el);
 }
 

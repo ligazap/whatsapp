@@ -194,7 +194,7 @@ function exportarCsv() {
     linha('NPS', calcularNps(r) ?? ''), linha('Respostas NPS', r.nps_respostas),
     linha('Mensagens recebidas', r.msgs_recebidas), linha('Mensagens enviadas', r.msgs_enviadas),
     '',
-    linha('Atendente', 'Atendimentos', 'Encerrados', 'TME', 'TMA', 'NPS média', 'Respostas NPS'),
+    linha('Atendente', 'Atendimentos', 'Encerrados', 'TME', 'TMA', 'Nota média (NPS)', 'Respostas NPS'),
     ...dados.por_atendente.map((a) => linha(a.nome, a.total, a.encerrados, duracao(a.tme_s), duracao(a.tma_s), a.nps_media ?? '', a.nps_respostas)),
     '',
     linha('Equipe', 'Atendimentos', 'TME', 'TMA'),

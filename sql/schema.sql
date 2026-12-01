@@ -2219,7 +2219,7 @@ begin
     if not found then raise exception 'Plano inválido ou desativado.' using errcode = '22023'; end if;
   end if;
   if p_licencas is not null and p_licencas not between 1 and 10000 then
-    raise exception 'Licenças: de 1 a 10000 (ou em branco para sem limite).' using errcode = '22023';
+    raise exception 'Licenças: de 1 a 10.000 (ou em branco, para sem limite).' using errcode = '22023';
   end if;
   v_token := privado.fn_criar_empresa_cliente(p_nome, p_email_admin);
   select c.empresa_id into v_emp from public.convites c
@@ -2250,14 +2250,14 @@ begin
     end if;
   end if;
   if p_licencas is not null then
-    if p_licencas not between 1 and 10000 then raise exception 'Licenças: de 1 a 10000 (ou em branco para sem limite).' using errcode = '22023'; end if;
+    if p_licencas not between 1 and 10000 then raise exception 'Licenças: de 1 a 10.000 (ou em branco, para sem limite).' using errcode = '22023'; end if;
     v_uso := privado.fn_licencas_em_uso(p_empresa_id);
     if p_licencas < v_uso then
       raise exception 'A empresa já usa % licenças. Peça para desativarem usuários antes de reduzir para %.', v_uso, p_licencas using errcode = '22023';
     end if;
   end if;
   if not p_ativa and exists (select 1 from public.usuarios u where u.empresa_id = p_empresa_id and u.supabase_auth_id = auth.uid()) then
-    raise exception 'Você não pode suspender a empresa em que você mesmo trabalha.' using errcode = '22023';
+    raise exception 'Você não pode suspender a empresa em que trabalha.' using errcode = '22023';
   end if;
   update public.empresas set nome = btrim(p_nome), plano_id = p_plano_id, plano = coalesce(v_plano.nome, 'sem plano'),
          licencas = p_licencas, licenca_ate = p_licenca_ate, ativa = coalesce(p_ativa, ativa)
@@ -2455,7 +2455,7 @@ returns uuid language plpgsql security definer set search_path = '' as $$
 declare v_eu public.usuarios := privado.fn_exigir_usuario();
 begin
   if not privado.fn_pode_responder(p_atendimento_id) then
-    raise exception 'Você não pode responder este atendimento.' using errcode = '42501';
+    raise exception 'Você não pode responder a este atendimento.' using errcode = '42501';
   end if;
   return privado.fn_inserir_modelo(p_atendimento_id, p_modelo_id, p_parametros, v_eu);
 end $$;
@@ -2471,7 +2471,6 @@ declare
   v_eu        public.usuarios := privado.fn_exigir_usuario();
   v_numero    text := regexp_replace(coalesce(p_numero, ''), '\D', '', 'g');
   v_ddi       text := regexp_replace(coalesce(p_ddi, ''), '\D', '', 'g');
-  v_msg       text := btrim(coalesce(p_mensagem, ''));
   v_variantes text[];
   v_canal     public.canais;
   v_contato   uuid;
@@ -2481,19 +2480,21 @@ begin
   if v_ddi !~ '^[0-9]{1,4}$' or v_numero !~ '^[0-9]{4,15}$' then
     raise exception 'Número de telefone inválido.' using errcode = '22023';
   end if;
-  if p_modelo_id is null and char_length(v_msg) not between 1 and 4096 then
-    raise exception 'A mensagem inicial deve ter entre 1 e 4096 caracteres.' using errcode = '22023';
-  end if;
-
   select * into v_canal from public.canais
   where id = p_canal_id and empresa_id = v_eu.empresa_id;
   if not found then raise exception 'Canal inválido.' using errcode = '22023'; end if;
   if v_canal.status = 'inativo' then raise exception 'Este canal está inativo.' using errcode = '22023'; end if;
 
+  -- A conversa iniciada pela equipe sempre começa com um modelo aprovado (p_mensagem fica só por compatibilidade)
+  if p_modelo_id is null then
+    raise exception 'Escolha um modelo aprovado: a conversa iniciada pela equipe sempre começa com um modelo aprovado pela Meta.'
+      using errcode = '22023';
+  end if;
+
   if p_departamento_id is not null and not exists (
     select 1 from public.departamentos where id = p_departamento_id and empresa_id = v_eu.empresa_id
   ) then
-    raise exception 'Departamento inválido.' using errcode = '22023';
+    raise exception 'Equipe inválida.' using errcode = '22023';
   end if;
 
   -- Celular BR com e sem o nono dígito (a Meta às vezes envia sem)
@@ -2548,13 +2549,8 @@ begin
     perform privado.fn_registrar_sistema(v_at.id, 'Atendimento iniciado por ' || v_eu.nome);
   end if;
 
-  -- Mensagem inicial: "pendente" → o backend envia pela Cloud API
-  if p_modelo_id is not null then
-    perform privado.fn_inserir_modelo(v_at.id, p_modelo_id, p_parametros, v_eu);
-  else
-    insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, remetente_usuario_id, conteudo, status_leitura)
-    values (v_at.id, 'atendente', v_eu.nome, v_eu.id, v_msg, 'pendente');
-  end if;
+  -- Mensagem inicial (modelo aprovado): "pendente" → o backend envia pela Cloud API
+  perform privado.fn_inserir_modelo(v_at.id, p_modelo_id, p_parametros, v_eu);
 
   return jsonb_build_object('id', v_at.id, 'codigo', v_at.codigo_ticket, 'existente', v_existente);
 end $$;
@@ -2626,7 +2622,7 @@ begin
   if p_departamento_id is not null then
     select nome into v_dep from public.departamentos
     where id = p_departamento_id and empresa_id = v_at.empresa_id;
-    if not found then raise exception 'Departamento inválido.' using errcode = '22023'; end if;
+    if not found then raise exception 'Equipe inválida.' using errcode = '22023'; end if;
   end if;
 
   if p_usuario_id is not null then
@@ -2751,7 +2747,7 @@ begin
     raise exception 'Assuma o atendimento para reagir.' using errcode = '42501';
   end if;
   if v_m.wa_message_id is null or v_m.remetente_tipo = 'sistema' then
-    raise exception 'Esta mensagem não está no WhatsApp do cliente.' using errcode = '22023';
+    raise exception 'Esta mensagem ainda não chegou ao WhatsApp do cliente.' using errcode = '22023';
   end if;
   if v_emoji is not null and (char_length(v_emoji) > 16 or v_emoji ~ '[[:alnum:][:space:]]') then
     raise exception 'Reação inválida: use um emoji.' using errcode = '22023';

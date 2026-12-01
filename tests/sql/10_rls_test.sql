@@ -207,21 +207,33 @@ select teste.ok('canal criado ficou na empresa B',
   (select e.nome = 'Loja B' from public.canais c join public.empresas e on e.id = c.empresa_id where c.nome = 'Canal B'));
 reset role;
 
+-- Modelos aprovados (a conversa iniciada pela equipe sempre começa com um)
+select empresa_id as emp_a from public.usuarios where email = 'ana@loja-a.com' \gset
+insert into public.modelos_mensagem (empresa_id, canal_id, meta_id, nome, idioma, categoria, status, corpo, qtd_parametros, suportado)
+values (:'emp_a', :'canal_a', 'm1', 'boas_vindas', 'pt_BR', 'UTILITY', 'APPROVED', 'Olá {{1}}, seu pedido {{2}} chegou!', 2, true),
+       (:'emp_a', :'canal_a', 'm2', 'pendente_aprovacao', 'pt_BR', 'UTILITY', 'PENDING', 'Oi', 0, true),
+       (:'emp_a', :'canal_a', 'm3', 'com_imagem', 'pt_BR', 'MARKETING', 'APPROVED', 'Promo', 0, false);
+select id as mod_ok from public.modelos_mensagem where nome = 'boas_vindas' \gset
+select id as mod_pend from public.modelos_mensagem where nome = 'pendente_aprovacao' \gset
+select id as mod_img from public.modelos_mensagem where nome = 'com_imagem' \gset
+
 -- -----------------------------------------------------------------------------
 -- Admin A: fluxo completo de criar / encerrar / reabrir
 -- -----------------------------------------------------------------------------
 select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
 set role authenticated;
 select (public.criar_atendimento('55', '(85) 98000-0099', :'canal_a',
-        (select id from public.departamentos where nome = 'Comercial'), 'Olá! Tudo bem?') ->> 'id') as novo \gset
+        (select id from public.departamentos where nome = 'Comercial'), null, :'mod_ok', array['Ana', '#1']) ->> 'id') as novo \gset
 select teste.ok('criar_atendimento cria contato, ticket ativo e mensagem pendente',
   exists (select 1 from public.atendimentos a join public.contatos c on c.id = a.contato_id
           where a.id = :'novo' and a.status = 'ativo' and c.numero_telefone = '85980000099')
   and exists (select 1 from public.mensagens where atendimento_id = :'novo' and status_leitura = 'pendente'));
 select teste.ok('segunda chamada reaproveita o mesmo ticket',
-  (public.criar_atendimento('55', '85980000099', :'canal_a', null, 'Oi de novo') ->> 'existente')::boolean);
+  (public.criar_atendimento('55', '85980000099', :'canal_a', null, null, :'mod_ok', array['Ana', '#2']) ->> 'existente')::boolean);
 select teste.ok('número sem o nono dígito acha o mesmo contato',
-  (public.criar_atendimento('55', '8580000099', :'canal_a', null, 'Teste 9º dígito') ->> 'id') = :'novo');
+  (public.criar_atendimento('55', '8580000099', :'canal_a', null, null, :'mod_ok', array['Ana', '#3']) ->> 'id') = :'novo');
+select teste.falha('equipe não inicia conversa com texto livre (só com modelo aprovado)',
+  format($$select public.criar_atendimento('55', '85980000125', %L, null, 'Olá, tudo bem?')$$, :'canal_a'), 'modelo aprovado');
 select teste.passa('admin encerra', format('select public.encerrar_atendimento(%L)', :'novo'));
 select teste.passa('admin reabre', format('select public.reabrir_atendimento(%L)', :'novo'));
 select teste.falha('admin não rebaixa a si mesmo',
@@ -284,14 +296,6 @@ reset role;
 -- -----------------------------------------------------------------------------
 -- Modelos de mensagem (templates) e janela de 24 h
 -- -----------------------------------------------------------------------------
-select empresa_id as emp_a from public.usuarios where email = 'ana@loja-a.com' \gset
-insert into public.modelos_mensagem (empresa_id, canal_id, meta_id, nome, idioma, categoria, status, corpo, qtd_parametros, suportado)
-values (:'emp_a', :'canal_a', 'm1', 'boas_vindas', 'pt_BR', 'UTILITY', 'APPROVED', 'Olá {{1}}, seu pedido {{2}} chegou!', 2, true),
-       (:'emp_a', :'canal_a', 'm2', 'pendente_aprovacao', 'pt_BR', 'UTILITY', 'PENDING', 'Oi', 0, true),
-       (:'emp_a', :'canal_a', 'm3', 'com_imagem', 'pt_BR', 'MARKETING', 'APPROVED', 'Promo', 0, false);
-select id as mod_ok from public.modelos_mensagem where nome = 'boas_vindas' \gset
-select id as mod_pend from public.modelos_mensagem where nome = 'pendente_aprovacao' \gset
-select id as mod_img from public.modelos_mensagem where nome = 'com_imagem' \gset
 
 select teste.ok('mensagem do cliente registra a abertura da janela de 24 h',
   (select ultima_msg_cliente_em is not null from public.atendimentos where id = :'novo'));
@@ -322,8 +326,8 @@ select teste.ok('novo atendimento já começa com um modelo',
   and exists (select 1 from public.mensagens m join public.atendimentos a on a.id = m.atendimento_id
               join public.contatos c on c.id = a.contato_id
               where c.numero_telefone = '85980000123' and m.tipo = 'template' and m.conteudo = 'Olá João, seu pedido #9 chegou!'));
-select teste.falha('novo atendimento sem texto e sem modelo é recusado',
-  format($$select public.criar_atendimento('55', '85980000124', %L, null, null)$$, :'canal_a'), 'entre 1 e 4096');
+select teste.falha('novo atendimento sem modelo é recusado',
+  format($$select public.criar_atendimento('55', '85980000124', %L, null, null)$$, :'canal_a'), 'modelo aprovado');
 reset role;
 
 select set_config('request.jwt.claim.sub', teste.uid('bruno@loja-b.com'), false);
@@ -1034,7 +1038,7 @@ select teste.ok('o fornecedor continua sem ler as tabelas de outra empresa (só 
   and (select count(*) = 0 from public.atendimentos where empresa_id = :'emp_b_forn'::uuid));
 select teste.falha('e-mail que já tem conta não vira admin de outra empresa', $$select public.fornecedor_criar_empresa('Outra', 'bruno@loja-b.com')$$, 'já possui');
 select teste.falha('fornecedor não suspende a própria empresa',
-  format($$select public.fornecedor_atualizar_empresa(%L, 'Loja A', null, null, null, false)$$, :'emp_a'), 'você mesmo trabalha');
+  format($$select public.fornecedor_atualizar_empresa(%L, 'Loja A', null, null, null, false)$$, :'emp_a'), 'empresa em que trabalha');
 select teste.passa('fornecedor suspende uma empresa cliente', format($$select public.fornecedor_atualizar_empresa(%L, 'Loja B', %L, null, null, false)$$, :'emp_b_forn', :'plano_basico'));
 reset role;
 select set_config('request.jwt.claim.sub', teste.uid('bruno@loja-b.com'), false);

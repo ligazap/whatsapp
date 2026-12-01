@@ -55,7 +55,7 @@ export function sugestoesNatalRN(ano) {
     fixo(10, 12, 'Nossa Senhora Aparecida', 'Nacional'),
     fixo(11, 2, 'Finados', 'Nacional'),
     fixo(11, 15, 'Proclamação da República', 'Nacional'),
-    fixo(11, 20, 'Zumbi e da Consciência Negra', 'Nacional'),
+    fixo(11, 20, 'Dia Nacional de Zumbi e da Consciência Negra', 'Nacional'),
     fixo(11, 21, 'Nossa Senhora da Apresentação (padroeira de Natal)', 'Municipal (Natal)'),
     fixo(12, 25, 'Natal', 'Nacional'),
   ];

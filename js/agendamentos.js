@@ -224,9 +224,9 @@ async function importarCsv() {
   }
   renderizarDestinos();
   const avisos = [
-    `${adicionados} contato(s) adicionados da planilha`,
+    `${adicionados} contato(s) adicionado(s) da planilha`,
     criados ? `${criados} cadastrado(s) agora em Contatos` : '',
-    invalidas ? `${invalidas} linha(s) sem telefone válido ignoradas` : '',
+    invalidas ? `${invalidas} linha(s) sem telefone válido ignorada(s)` : '',
     contatos.length > lista.length ? `${contatos.length - lista.length} acima do limite de ${MAX_CONTATOS} ficaram de fora` : '',
   ].filter(Boolean);
   toast(`${avisos.join(' · ')}.`, adicionados ? 'sucesso' : 'aviso', 7000);
@@ -268,7 +268,7 @@ async function adicionarGrupo() {
   for (const { contato } of data ?? []) {
     if (contato && destinos.size < MAX_CONTATOS && !destinos.has(contato.id)) { destinos.set(contato.id, contato); n += 1; }
   }
-  toast(n ? `${n} contato(s) do grupo adicionados.` : 'Nenhum contato novo nesse grupo.', 'info', 2500);
+  toast(n ? `${n} contato(s) do grupo adicionado(s).` : 'Nenhum contato novo nesse grupo.', 'info', 2500);
   renderizarDestinos();
 }
 

@@ -107,7 +107,7 @@ avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy co
 
 ### Testes (rode antes de todo commit que mexa no código)
 ```bash
-tests/sql/run.sh                 # banco: 304 de segurança + 136 de integração (Postgres local do hook)
+tests/sql/run.sh                 # banco: 305 de segurança + 136 de integração (Postgres local do hook)
 cd backend && npm test           # webhook: 53 testes, com Supabase falso e Meta simulada
 ```
 O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem.
@@ -258,7 +258,7 @@ select jobname, schedule, active from cron.job;
 - ✅ Lote 2 do WhatsApp: encaminhar (até 5 conversas próprias com janela aberta; mídia copiada no Storage para a
   pasta do destino; `mensagens.encaminhada`), favoritas (`mensagens_favoritas`, cada um vê as suas) e "Dados da
   mensagem" (`mensagens.entregue_em`/`lida_em`, gravados pelo backend a partir dos status da Meta).
-- ✅ Lista como no IZ.chat: horário sempre visível ("18:11", "Ontem 18:11", "28/11 18:11"), ticks na prévia
+- ✅ Lista como no IZ.chat: ticks na prévia
   (`atendimentos.ultima_remetente`/`ultima_status`/`ultima_mensagem_id`, mantidos por trigger, inclusive quando a Meta
   muda o status), conversa sobe ao topo na hora do envio e notificação na área de trabalho (`js/notificacoes.js`,
   ligada no menu do atendente).
@@ -390,3 +390,9 @@ select jobname, schedule, active from cron.job;
   `<span data-icone="nome" data-icone-classe="ic"></span>`. **Não use emoji como ícone.** Ficam como emoji só os
   conteúdos de mensagem (reações, seletor de emojis, textos enviados ao paciente) e o ícone verde do WhatsApp. Os rótulos de
   mídia gravados nas mensagens ("📷 Imagem" etc.) são dados: na lista aparecem como ícone por `comIconeDeMidia`.
+- ✅ Iniciar conversa **só com modelo aprovado** (sem texto livre): o modal tem só as categorias Autenticação/Utilidade/
+  Marketing e `criar_atendimento` recusa chamada sem `p_modelo_id` (`p_mensagem` ficou só por compatibilidade).
+- ✅ Cartões da lista sem data: no canto vai o protocolo (ou o tempo de espera, na fila), equipe com a cor dela
+  (`departamentos.cor_identificacao`), selo do WhatsApp no avatar e barra de destaque à esquerda (selecionada/não lida).
+- ✅ Revisão de textos (dez/2026): ortografia, regência e coerência da interface e das mensagens de erro do banco
+  ("equipe" no lugar de "departamento" na interface; "automaticamente" no lugar de "sozinho").

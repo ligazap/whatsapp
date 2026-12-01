@@ -169,7 +169,7 @@ function renderizarUsuarios() {
       ${u.funcao === 'atendente' && perfis.length ? `<select class="campo campo-sm w-auto" data-perfil-usuario="${u.id}" aria-label="Perfil de permissão de ${escaparHtml(u.nome)}" title="Permissões extras">
         <option value="">Sem perfil extra</option>${perfis.map((p) => `<option value="${p.id}" ${u.perfil_acesso_id === p.id ? 'selected' : ''}>${escaparHtml(p.nome)}</option>`).join('')}
       </select>` : ''}
-      <label class="flex items-center gap-1.5 text-xs shrink-0 ${u.id === eu ? 'invisible' : ''}" title="Desativado não entra mais no sistema">
+      <label class="flex items-center gap-1.5 text-xs shrink-0 ${u.id === eu ? 'invisible' : ''}" title="Usuário desativado não entra mais no sistema">
         <input type="checkbox" data-ativo="${u.id}" ${u.ativo ? 'checked' : ''} ${u.id === eu ? 'disabled' : ''} /> Acesso
       </label>
     </div>`).join('');

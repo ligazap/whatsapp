@@ -1232,3 +1232,38 @@ body.modo-relatorios #painel-lista, body.modo-relatorios #painel-chat, body.modo
 .btn-emoji { color: rgb(var(--cor-suave)); }
 .cartao-local-mapa { display: grid; place-items: center; color: rgb(var(--cor-destaque-forte)); }
 .chip-tipo-nota, .chip-filtro, .nota-tag, .nota-tipo, .selo-ag, .chip-destino { display: inline-flex; align-items: center; }
+
+/* ---------------------------------------------------------------- cartão de atendimento (lista)
+   Sem data: no canto vai o protocolo (ou o tempo de espera, na fila). Equipe com a cor dela,
+   selo do WhatsApp no avatar e barra de destaque à esquerda na conversa aberta ou não lida. */
+.item-atendimento { position: relative; display: flex; gap: .8rem; align-items: center; text-align: left; width: 100%;
+  padding: .78rem .95rem .74rem .85rem !important; transition: background-color .15s ease; }
+.item-atendimento::after { content: ''; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; border-radius: 0 3px 3px 0;
+  background: transparent; transition: background-color .15s ease; }
+.item-atendimento.nao-lida::after { background: rgb(var(--cor-destaque) / .55); }
+.item-atendimento.selecionado::after { background: rgb(var(--cor-destaque)); }
+.item-avatar { position: relative; flex-shrink: 0; }
+.item-atendimento .item-avatar .avatar { width: 46px; height: 46px; font-size: .95rem; font-weight: 600; letter-spacing: .02em;
+  box-shadow: 0 0 0 2px rgb(var(--cor-lista)), 0 1px 3px rgb(11 20 26 / .18); }
+.item-canal { position: absolute; right: -3px; bottom: -3px; width: 19px; height: 19px; border-radius: 999px; display: grid; place-items: center;
+  background: #25d366; color: #fff; box-shadow: 0 0 0 2px rgb(var(--cor-lista)); }
+.item-linha { display: flex; align-items: center; justify-content: space-between; gap: .6rem; min-width: 0; }
+.item-nome { font-size: .93rem; font-weight: 600; color: rgb(var(--cor-texto)); letter-spacing: -.005em; }
+.item-protocolo { flex-shrink: 0; font: 600 .68rem/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: .02em;
+  color: rgb(var(--cor-suave)); background: rgb(var(--cor-elevado)); border: 1px solid rgb(var(--cor-borda) / .8);
+  padding: .22rem .42rem; border-radius: 6px; }
+.item-espera { flex-shrink: 0; display: inline-flex; align-items: center; gap: .25rem; font-size: .7rem; font-weight: 600;
+  font-variant-numeric: tabular-nums; color: rgb(var(--cor-alerta)); background: rgb(var(--cor-alerta) / .1);
+  padding: .2rem .45rem; border-radius: 999px; }
+.item-previa { font-size: .8rem; }
+.item-rodape { display: flex; align-items: center; gap: .35rem; margin-top: .42rem; min-width: 0; font-size: .69rem; }
+.item-equipe { --equipe-cor: rgb(var(--cor-destaque)); display: inline-flex; align-items: center; gap: .3rem; min-width: 0; max-width: 55%;
+  padding: .14rem .5rem .14rem .4rem; border-radius: 999px; font-weight: 600; color: rgb(var(--cor-texto) / .78);
+  background: color-mix(in srgb, var(--equipe-cor) 12%, transparent); }
+.item-equipe i { width: 7px; height: 7px; border-radius: 999px; flex-shrink: 0; background: var(--equipe-cor); }
+.item-responsavel { display: inline-flex; align-items: center; gap: .2rem; color: rgb(var(--cor-suave)); min-width: 0; }
+.item-mais { color: rgb(var(--cor-suave)); font-weight: 600; }
+.item-rodape .etiqueta { font-size: .64rem; padding: .08rem .4rem; }
+.item-menu { opacity: 0; transition: opacity .15s ease; }
+.item-atendimento:hover .item-menu, .item-atendimento.selecionado .item-menu, .item-menu:focus-visible { opacity: 1; }
+@media (hover: none) { .item-menu { opacity: .8; } }

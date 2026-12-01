@@ -94,7 +94,7 @@
 
       <div class="px-3 pt-3 pb-2 flex gap-2">
         <label class="campo-busca flex-1 min-w-0">
-          <input id="busca" type="search" placeholder="Pesquisa  (Ctrl+K)" autocomplete="off" />
+          <input id="busca" type="search" placeholder="Pesquisar (Ctrl+K)" autocomplete="off" />
           <span data-icone="busca" data-icone-classe="w-4 h-4 text-suave"></span>
         </label>
         <button id="btn-filtros" class="btn-icone" title="Filtros"><span data-icone="filtro"></span></button>
@@ -249,7 +249,7 @@
         <div class="det-secao flex-1 flex flex-col min-h-[14rem]">
           <p class="det-secao-titulo flex items-center gap-1.5"><span data-icone="info" data-icone-classe="w-3.5 h-3.5"></span>Mensagens predefinidas</p>
           <label class="campo-busca mb-2">
-            <input id="busca-respostas" type="search" placeholder="Pesquisa" autocomplete="off" />
+            <input id="busca-respostas" type="search" placeholder="Pesquisar" autocomplete="off" />
             <span data-icone="busca" data-icone-classe="w-4 h-4 text-suave"></span>
           </label>
           <div id="det-respostas" class="space-y-0.5"></div>
@@ -330,7 +330,7 @@
       <header class="modal-cabecalho">
         <div>
           <h3 id="titulo-modal-atendimento" class="text-base font-semibold">Iniciar conversa</h3>
-          <p class="text-xs text-suave mt-0.5">Escolha o tipo de mensagem para iniciar uma nova conversa pelo WhatsApp.</p>
+          <p class="text-xs text-suave mt-0.5">Escolha o modelo aprovado que vai abrir a nova conversa pelo WhatsApp.</p>
         </div>
         <button type="button" class="btn-icone -mr-2 -mt-1" data-fechar-modal title="Fechar"><span data-icone="fechar"></span></button>
       </header>
@@ -360,20 +360,19 @@
           <div>
             <span class="rotulo">Sessão ativa</span>
             <div id="sessao-janela" class="sessao-janela fechada">
-              <strong>Customer Care</strong>
+              <strong>Janela de 24 h</strong>
               <span id="sessao-janela-texto">Informe o número para ver a janela de 24 h.</span>
             </div>
           </div>
 
           <div>
-            <span class="rotulo">Tipo de mensagem</span>
-            <div id="categorias-ini" class="grid grid-cols-4 gap-1.5" role="radiogroup">
-              <button type="button" class="categoria-ini" data-categoria-ini="SERVICO" style="--cat:#64748b"><b>Serviço</b><span>Grátis*</span><small>Texto livre na janela</small></button>
-              <button type="button" class="categoria-ini" data-categoria-ini="AUTHENTICATION" style="--cat:#ca8a04"><b>Autenticação</b><span>$$</span><small>Modelo</small></button>
-              <button type="button" class="categoria-ini" data-categoria-ini="UTILITY" style="--cat:#ea580c"><b>Utilidade</b><span>$$$</span><small>Modelo</small></button>
-              <button type="button" class="categoria-ini" data-categoria-ini="MARKETING" style="--cat:#dc2626"><b>Marketing</b><span>$$$$</span><small>Modelo</small></button>
+            <span class="rotulo">Categoria do modelo</span>
+            <div id="categorias-ini" class="grid grid-cols-3 gap-1.5" role="radiogroup">
+              <button type="button" class="categoria-ini" data-categoria-ini="AUTHENTICATION" style="--cat:#ca8a04"><b>Autenticação</b><span>$$</span></button>
+              <button type="button" class="categoria-ini" data-categoria-ini="UTILITY" style="--cat:#ea580c"><b>Utilidade</b><span>$$$</span></button>
+              <button type="button" class="categoria-ini" data-categoria-ini="MARKETING" style="--cat:#dc2626"><b>Marketing</b><span>$$$$</span></button>
             </div>
-            <p class="dica">* Serviço só funciona com a janela de 24 h aberta. Fora dela, a Meta exige um modelo aprovado. Os custos variam conforme a tabela da Meta.</p>
+            <p class="dica">A conversa sempre começa com um modelo aprovado pela Meta. O custo varia conforme a categoria e a tabela da Meta.</p>
           </div>
         </div>
 
@@ -393,15 +392,6 @@
               <span class="rotulo">Prévia</span>
               <div id="previa-modelo" class="bolha bolha-saida bolha-texto text-sm min-h-[2.5rem] max-w-none"></div>
             </div>
-          </div>
-
-          <div id="bloco-inicial-texto" class="hidden">
-            <div class="flex justify-between items-end">
-              <label class="rotulo" for="campo-mensagem">Mensagem</label>
-              <span id="contador-mensagem" class="text-[11px] text-suave mb-1.5">0/4096</span>
-            </div>
-            <textarea id="campo-mensagem" rows="8" maxlength="4096" class="campo resize-none"
-              placeholder="Olá! Aqui é da equipe de atendimento. Como podemos ajudar?"></textarea>
           </div>
 
           <p id="erro-atendimento" class="erro hidden" role="alert"></p>
@@ -433,7 +423,7 @@
       </div>
       <form id="form-transferir" class="modal-corpo space-y-3">
         <label class="campo-busca">
-          <input id="transf-busca" type="search" placeholder="Pesquisa" autocomplete="off" />
+          <input id="transf-busca" type="search" placeholder="Pesquisar" autocomplete="off" />
           <span data-icone="busca" data-icone-classe="w-4 h-4 text-suave"></span>
         </label>
         <div id="transf-lista" class="transf-lista" role="listbox"></div>
@@ -472,7 +462,7 @@
     <div class="modal-caixa max-w-xl">
       <header class="modal-cabecalho">
         <div><h3 id="titulo-agendar" class="text-base font-semibold">Agendar mensagem</h3>
-          <p class="text-xs text-suave mt-0.5">Sai sozinha na data e hora escolhidas, pelo WhatsApp da empresa.</p></div>
+          <p class="text-xs text-suave mt-0.5">É enviada automaticamente na data e na hora escolhidas, pelo WhatsApp da empresa.</p></div>
         <button type="button" class="btn-icone -mr-2 -mt-1" data-fechar-modal title="Fechar"><span data-icone="fechar"></span></button>
       </header>
       <form id="form-agendar" class="modal-corpo space-y-3 max-h-[72vh] overflow-y-auto">
@@ -529,7 +519,7 @@
           <button type="button" class="aba" data-tipo-agendamento="modelo">Modelo aprovado</button>
         </div>
         <div id="agendar-texto-caixa">
-          <textarea id="agendar-texto" rows="4" maxlength="4096" class="campo campo-sm resize-none" placeholder="Olá {{nome}}, lembrando da sua consulta amanhã às 14h."></textarea>
+          <textarea id="agendar-texto" rows="4" maxlength="4096" class="campo campo-sm resize-none" placeholder="Olá, {{nome}}! Lembramos que a sua consulta é amanhã, às 14h."></textarea>
           <div class="flex flex-wrap items-center gap-2 mt-1.5">
             <button type="button" id="agendar-anexar" class="btn btn-secundario btn-sm"><span data-icone="clipe" data-icone-classe="w-4 h-4"></span>Anexar arquivo</button>
             <input id="agendar-arquivo" type="file" class="hidden"
@@ -542,7 +532,7 @@
         <div id="agendar-modelo-caixa" class="hidden space-y-2">
           <select id="agendar-modelo" class="campo campo-sm"></select>
           <div id="agendar-campos" class="space-y-2"></div>
-          <p class="dica">Modelos chegam a todos, mesmo fora da janela de 24 h. Use {{nome}} numa variável para o primeiro nome.</p>
+          <p class="dica">Modelos chegam a todos, mesmo fora da janela de 24 h. Use {{nome}} em uma variável para incluir o primeiro nome.</p>
           <div class="previa-modelo"><span id="agendar-previa"></span></div>
         </div>
         <p id="erro-agendar" class="erro hidden" role="alert"></p>
@@ -615,7 +605,7 @@
     <div class="modal-caixa max-w-2xl">
       <header class="modal-cabecalho">
         <div><h3 id="titulo-monitor" class="text-base font-semibold"><span data-icone="pausa" data-icone-classe="ic ic-tom"></span>Equipe em pausa</h3>
-          <p class="text-xs text-suave mt-0.5">Atualiza sozinho. Em vermelho: quem passou do limite da pausa.</p></div>
+          <p class="text-xs text-suave mt-0.5">Atualização automática. Em vermelho, quem passou do limite da pausa.</p></div>
         <button type="button" class="btn-icone -mr-2 -mt-1" data-fechar-modal title="Fechar"><span data-icone="fechar"></span></button>
       </header>
       <div class="modal-corpo space-y-4 max-h-[70vh] overflow-y-auto">
@@ -639,7 +629,7 @@
         <form id="form-anotacao" class="anotacoes-nova">
           <p class="rotulo">Nova anotação</p>
           <div class="flex gap-1.5 flex-wrap mb-2" role="radiogroup" aria-label="Tipo da anotação">
-            <button type="button" class="chip-tipo-nota nota-info ativo" data-tipo-nota="info">ℹ️ Informação</button>
+            <button type="button" class="chip-tipo-nota nota-info ativo" data-tipo-nota="info"><span data-icone="info" data-icone-classe="ic"></span>Informação</button>
             <button type="button" class="chip-tipo-nota nota-importante" data-tipo-nota="importante"><span data-icone="exclamacao" data-icone-classe="ic"></span>Importante</button>
             <button type="button" class="chip-tipo-nota nota-pendencia" data-tipo-nota="pendencia"><span data-icone="prancheta" data-icone-classe="ic"></span>Pendência</button>
           </div>
@@ -731,7 +721,7 @@
           <div class="md:col-span-2 flex flex-wrap gap-2 justify-end pt-1">
             <span class="mr-auto flex flex-wrap gap-2">
               <button id="btn-ficha-excluir" type="button" class="btn btn-secundario text-red-500">Excluir contato</button>
-              <button id="btn-ficha-exportar" type="button" class="btn btn-secundario" title="Baixa tudo o que a empresa guarda deste contato (pedido do titular, LGPD)">Exportar dados</button>
+              <button id="btn-ficha-exportar" type="button" class="btn btn-secundario" title="Baixa todos os dados que a empresa guarda deste contato (pedido do titular, LGPD)">Exportar dados</button>
               <button id="btn-ficha-anonimizar" type="button" class="btn btn-secundario text-red-500" title="Apaga nome, telefone, e-mail, mensagens e arquivos; mantém só números para relatórios">Anonimizar</button>
             </span>
             <button id="btn-ficha-agendar" type="button" class="btn btn-secundario"><span data-icone="relogio" data-icone-classe="w-4 h-4"></span>Agendar</button>
@@ -838,7 +828,7 @@
           <span class="rotulo">Prévia</span>
           <div id="modelo-previa" class="bolha bolha-saida bolha-texto text-sm min-h-[2.5rem] max-w-none"></div>
         </div>
-        <p id="modelo-sem" class="dica hidden">Nenhum modelo aprovado para este canal. Crie no <strong>WhatsApp Manager</strong> da Meta e, depois de aprovado, clique em "Sincronizar com a Meta".</p>
+        <p id="modelo-sem" class="dica hidden">Nenhum modelo aprovado para este canal. Crie em Configurações → Modelos de mensagem ou no <strong>WhatsApp Manager</strong> da Meta e, depois de aprovado, clique em "Sincronizar com a Meta".</p>
         <p id="erro-modelo" class="erro hidden" role="alert"></p>
         <footer class="flex flex-wrap justify-between items-center gap-2 pt-1">
           <button id="btn-sincronizar-modelos" type="button" class="link text-xs hidden">↻ Sincronizar com a Meta</button>
@@ -1024,7 +1014,7 @@
             <div class="config-bloco-topo"><h5>Motivos de encerramento (tabulação)</h5><p>Com pelo menos um motivo cadastrado, finalizar passa a exigir a escolha. Desmarque a pesquisa nos motivos em que o paciente não deve receber o NPS (ex.: Atendimento Expirado).</p></div>
             <div id="lista-motivos-encerramento" class="space-y-1"></div>
           </section>
-          <p class="config-bloco text-sm text-suave">Os motivos de <b>pausa</b> agora têm seção própria, com limite de tempo, horário e alertas: <b>Pessoas → Pausas</b>.</p>
+          <p class="config-bloco text-sm text-suave">Os motivos de <b>pausa</b> têm seção própria, com limite de tempo, horário e alertas: <b>Pessoas → Pausas</b>.</p>
           </div>
           <section class="config-bloco ">
             <div class="config-bloco-topo"><h5>Adicionar motivo</h5><p>Escolha o tipo e escreva o nome.</p></div>
@@ -1121,7 +1111,7 @@
         <div data-painel-config="pausas" class="config-painel hidden">
           <header class="config-topo">
             <div><h4>Pausas</h4><p>Motivos que o atendente escolhe ao clicar em <span data-icone="pausa" data-icone-classe="ic ic-so"></span> (ex.: Almoço, Lanche). Defina quanto tempo cada pausa pode durar e em que horário pode ser usada.
-              Durante a pausa o atendente não recebe conversas da fila.</p></div>
+              Durante a pausa, o atendente não recebe conversas da fila.</p></div>
             <span class="config-quem" title="Quem pode alterar esta seção">Alteram: administrador e supervisor</span>
           </header>
           <section class="config-bloco">
@@ -1142,8 +1132,8 @@
           </section>
           <section class="config-bloco">
             <div class="config-bloco-topo"><h5>Escala de pausas por atendente</h5>
-              <p>Defina o horário de cada pessoa para cada pausa, para a equipe não parar toda junta. Na hora marcada, o atendente recebe um
-                <b>alerta no meio da tela</b>. Com escala, a pausa só pode ser iniciada de 10 minutos antes até o fim do horário dele
+              <p>Defina o horário de cada pessoa para cada pausa, para que a equipe não pare toda ao mesmo tempo. Na hora marcada, o atendente recebe um
+                <b>alerta no meio da tela</b>. Com escala, a pausa só pode ser iniciada de 10 minutos antes até o fim do horário marcado
                 (sem escala, vale o horário geral da pausa acima).</p></div>
             <form id="form-escala" class="escala-form">
               <label class="text-xs text-suave">Atendente<select id="escala-usuario" class="campo campo-sm mt-0.5"></select></label>
@@ -1171,7 +1161,7 @@
               <li><b>Ao estourar o limite:</b> alerta no meio da tela e, depois, aviso vermelho com som a cada 5 minutos, com botão "Voltar a ficar disponível". O contador no perfil fica vermelho.</li>
               <li><b>Supervisão:</b> administradores e supervisores veem "<span data-icone="pausa" data-icone-classe="ic"></span>em pausa" na lista e recebem um alerta quando alguém passa do tempo.</li>
             </ul>
-            <p class="dica">Com as notificações do navegador ligadas (menu do atendente), os alertas aparecem mesmo com o LigaZap minimizado.</p>
+            <p class="dica">Com as notificações do navegador ligadas (menu do atendente), os alertas aparecem mesmo com o LigaZap minimizado. Com "Alertas de pausa com o LigaZap fechado" ligado, eles chegam até com o LigaZap fechado.</p>
           </section>
         </div>
 
@@ -1197,7 +1187,7 @@
 
         <div data-painel-config="canais" class="config-painel hidden">
           <header class="config-topo">
-            <div><h4>Canais (números do WhatsApp)</h4><p>Os números do WhatsApp Business conectados. Os IDs ficam no painel de apps da Meta, em WhatsApp → Configuração da API. O token fica numa tabela que o painel não consegue ler: depois de salvo, ninguém o vê de volta.</p></div>
+            <div><h4>Canais (números do WhatsApp)</h4><p>Os números do WhatsApp Business conectados. Os IDs ficam no painel de apps da Meta, em WhatsApp → Configuração da API. O token fica guardado em uma área protegida que o painel não consegue ler: depois de salvo, ninguém o vê de volta.</p></div>
             <span class="config-quem" title="Quem pode alterar esta seção">Altera: administrador</span>
           </header>
           <section class="config-bloco ">
@@ -1247,7 +1237,7 @@
 
         <div data-painel-config="saudacao" class="config-painel hidden" data-salvavel>
           <header class="config-topo">
-            <div><h4>Mensagens automáticas</h4><p>Mensagens que o LigaZap envia sozinho ao paciente. Só saem com a janela de 24 h aberta (regra do WhatsApp) e aparecem no chat como "Automático". Deixe um texto vazio para desligar.</p></div>
+            <div><h4>Mensagens automáticas</h4><p>Mensagens que o LigaZap envia automaticamente ao paciente. Só saem com a janela de 24 h aberta (regra do WhatsApp) e aparecem no chat como "Automático". Deixe um texto vazio para desligar.</p></div>
             <span class="config-quem" title="Quem pode alterar esta seção">Altera: administrador</span>
           </header>
           <div class="config-grade">
@@ -1267,7 +1257,7 @@
             </div>
           </section>
           <section class="config-bloco ">
-            <div class="config-bloco-topo"><h5>Pesquisa de satisfação (NPS)</h5><p>Enviada ao finalizar; o paciente responde com uma nota de 0 a 10, que vai para os Relatórios. Não sai nos motivos marcados como "sem pesquisa".</p></div>
+            <div class="config-bloco-topo"><h5>Pesquisa de satisfação (NPS)</h5><p>Enviada ao finalizar; o paciente responde com uma nota de 0 a 10, que vai para os Relatórios. Não é enviada nos motivos marcados como "sem pesquisa".</p></div>
             <label class="flex items-center gap-2 text-sm font-medium cursor-pointer mb-2">
               <input id="nps-ativo" type="checkbox" class="w-4 h-4" /> Enviar a pesquisa ao finalizar
             </label>
@@ -1369,7 +1359,7 @@
             </dl>
           </section>
           <section class="config-bloco">
-            <div class="config-bloco-topo"><h5>Fuso horário</h5><p>Escolha o do lugar onde a equipe atende. O Rio Grande do Norte usa o do Nordeste.</p></div>
+            <div class="config-bloco-topo"><h5>Fuso horário</h5><p>Escolha o fuso do local onde a equipe atende. O Rio Grande do Norte usa o horário do Nordeste.</p></div>
             <label class="rotulo" for="empresa-fuso">Fuso</label>
             <select id="empresa-fuso" class="campo campo-sm"></select>
             <p id="empresa-fuso-agora" class="dica"></p>
@@ -1380,7 +1370,7 @@
 
         <div data-painel-config="feriados" class="config-painel hidden">
           <header class="config-topo">
-            <div><h4>Feriados</h4><p>Nos feriados a empresa fica fora do expediente: o paciente recebe a mensagem de feriado (ou a de fora do expediente) e o aviso de posição na fila fica suspenso. Feriados nacionais, estaduais e municipais mudam de cidade para cidade: <b>confira as sugestões antes de adicionar</b>.</p></div>
+            <div><h4>Feriados</h4><p>Nos feriados, a empresa fica fora do expediente: o paciente recebe a mensagem de feriado (ou a de fora do expediente) e o aviso de posição na fila fica suspenso. Os feriados estaduais e municipais mudam de um lugar para outro: <b>confira as sugestões antes de adicionar</b>.</p></div>
             <span class="config-quem" title="Quem pode alterar esta seção">Altera: administrador · Todos veem</span>
           </header>
           <p id="feriados-sem-horario" class="config-alerta hidden"><span data-icone="alerta" data-icone-classe="ic"></span>A empresa ainda não tem horário de atendimento. Sem horário, o LigaZap considera o atendimento sempre aberto e os feriados não têm efeito. Configure em <b>Empresa → Horário de atendimento</b>.</p>
@@ -1406,7 +1396,7 @@
             </form>
           </section>
           <section class="config-bloco" data-salvavel>
-            <div class="config-bloco-topo"><h5>Mensagem de feriado</h5><p>Enviada ao paciente que escreve num feriado (no máximo 1 a cada 12 h por conversa). Use <b>{{feriado}}</b> para o nome do feriado. Em branco, vale a mensagem de fora do expediente.</p></div>
+            <div class="config-bloco-topo"><h5>Mensagem de feriado</h5><p>Enviada ao paciente que escreve em um feriado (no máximo 1 a cada 12 h por conversa). Use <b>{{feriado}}</b> para o nome do feriado. Em branco, vale a mensagem de fora do expediente.</p></div>
             <textarea id="feriado-mensagem" rows="3" maxlength="1000" class="campo resize-none"
               placeholder="Ex.: Olá! Hoje é {{feriado}} e não há atendimento. Responderemos no próximo dia útil."></textarea>
             <div class="config-salvar"><button type="button" id="btn-salvar-feriado-msg" class="btn btn-primario btn-sm">Salvar mensagem</button></div>
@@ -1431,14 +1421,14 @@
 
         <div data-painel-config="automacoes" class="config-painel hidden" data-salvavel>
           <header class="config-topo">
-            <div><h4>Automações</h4><p>Regras que o LigaZap aplica sozinho, a qualquer hora, mesmo com o painel fechado. As mensagens automáticas só saem com a janela de 24 h do WhatsApp aberta e aparecem no chat como "Automático".</p></div>
+            <div><h4>Automações</h4><p>Regras que o LigaZap aplica automaticamente, a qualquer hora, mesmo com o painel fechado. As mensagens automáticas só saem com a janela de 24 h do WhatsApp aberta e aparecem no chat como "Automático".</p></div>
             <span class="config-quem" title="Quem pode alterar esta seção">Altera: administrador</span>
           </header>
           <div class="config-grade">
           <section class="config-bloco">
             <div class="config-bloco-topo"><label class="flex items-center gap-2 cursor-pointer"><input id="auto-inat-ativo" type="checkbox" class="w-4 h-4" />
               <h5>Encerrar por falta de resposta</h5></label>
-              <p>Quando a última mensagem é da equipe e o paciente não responde no tempo escolhido, o atendimento é encerrado com a mensagem e o motivo abaixo. Se quem espera é o paciente, nunca encerra sozinho.</p></div>
+              <p>Quando a última mensagem é da equipe e o paciente não responde no tempo escolhido, o atendimento é encerrado com a mensagem e o motivo abaixo. Se quem espera é o paciente, o atendimento nunca é encerrado automaticamente.</p></div>
             <div id="auto-inat-campos" class="space-y-2">
               <div class="flex items-center gap-2 text-sm"><span>Encerrar depois de</span>
                 <input id="auto-inat-min" type="number" min="5" max="1440" class="campo campo-sm w-20" value="10" aria-label="Minutos sem resposta" />
@@ -1456,7 +1446,7 @@
               <h5>Distribuição automática</h5></label>
               <p>Conversas da fila vão direto para um atendente disponível da equipe: online, sem pausa e com a fila da equipe ligada no próprio menu. Vai sempre para quem tem menos conversas em andamento, sem limite por pessoa. Fora do expediente, as conversas esperam na fila.</p></div>
             <div class="config-bloco-topo mt-4"><h5>Alerta de demora</h5>
-              <p>Administradores e supervisores recebem um aviso quando um paciente espera na fila, ou espera resposta da equipe, por mais tempo que o escolhido. O aviso mostra só o nome do paciente.</p></div>
+              <p>Administradores e supervisores recebem um aviso quando um paciente espera na fila, ou espera resposta da equipe, por mais tempo do que o escolhido. O aviso mostra só o nome do paciente.</p></div>
             <select id="auto-alerta" class="campo campo-sm">
               <option value="">Desligado</option><option value="5">Depois de 5 minutos</option><option value="10">Depois de 10 minutos</option>
               <option value="15">Depois de 15 minutos</option><option value="30">Depois de 30 minutos</option><option value="60">Depois de 1 hora</option>
@@ -1466,7 +1456,7 @@
           <section class="config-bloco">
             <div class="config-bloco-topo"><label class="flex items-center gap-2 cursor-pointer"><input id="auto-menu-ativo" type="checkbox" class="w-4 h-4" />
               <h5>Menu de boas-vindas</h5></label>
-              <p>Na primeira mensagem de uma conversa nova, o paciente recebe o menu e responde com o número (ou o nome) da opção; a conversa vai para a equipe escolhida. Se não acertar depois de 2 tentativas, fica na fila geral. Fora do expediente vale a mensagem de fora do expediente.</p></div>
+              <p>Na primeira mensagem de uma conversa nova, o paciente recebe o menu e responde com o número (ou o nome) da opção; a conversa vai para a equipe escolhida. Se não acertar depois de 2 tentativas, fica na fila geral. Fora do expediente, vale a mensagem de fora do expediente.</p></div>
             <p id="auto-sem-equipes" class="config-alerta hidden mb-3"><span data-icone="alerta" data-icone-classe="ic"></span>Crie as equipes primeiro em <b>Pessoas → Equipes (filas)</b>: cada opção do menu leva a uma equipe.</p>
             <div id="auto-menu-campos" class="grid lg:grid-cols-[minmax(0,1fr)_18rem] gap-4">
               <div class="space-y-2">
