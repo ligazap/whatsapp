@@ -441,6 +441,68 @@ select teste.ok('quem espera resposta é a equipe (última do paciente): nunca e
 update public.empresas set menu_ativo = false, distribuicao_automatica = false, inatividade_min = null, inatividade_motivo_id = null, nps_ativo = false where id = :'emp';
 update public.usuarios set funcao = 'admin', status_online = false where id = :'u_sergio';
 
+-- Opt-out ("SAIR"/"VOLTAR") e painel de supervisão
+set role service_role;
+insert into public.contatos (empresa_id, nome, ddi, numero_telefone) values (:'emp', 'Paulo Optout', '55', '84911110020') returning id as c_opt \gset
+insert into public.atendimentos (empresa_id, contato_id, canal_id, status) values (:'emp', :'c_opt', :'canal', 'pendente') returning id as t_opt \gset
+insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, conteudo, status_leitura, wa_message_id) values (:'t_opt', 'cliente', 'Paulo', 'Cancelar', 'entregue', 'wamid.OPT0');
+reset role;
+select teste.ok('"Cancelar" não é pedido de opt-out (pode ser cancelar a consulta)', (select opt_out_em is null from public.contatos where id = :'c_opt'));
+set role service_role;
+insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, conteudo, status_leitura, wa_message_id) values (:'t_opt', 'cliente', 'Paulo', '  Sair. ', 'entregue', 'wamid.OPT1');
+reset role;
+select teste.ok('"Sair." marca o contato e responde confirmando',
+  (select opt_out_em is not null and opt_out_origem = 'paciente' from public.contatos where id = :'c_opt')
+  and exists (select 1 from public.mensagens where atendimento_id = :'t_opt' and remetente_nome = 'Automático' and conteudo like 'Pronto! Você não receberá%')
+  and exists (select 1 from public.mensagens where atendimento_id = :'t_opt' and remetente_tipo = 'sistema' and conteudo like 'Paciente pediu para não receber%(SAIR)'));
+select teste.ok('pedido de opt-out fica no registro da LGPD', exists (select 1 from public.registros_lgpd where contato_id = :'c_opt' and acao = 'opt_out' and detalhe ->> 'origem' = 'paciente'));
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select public.criar_agendamento(now() + interval '1 hour', :'canal', null, array[:'c_opt']::uuid[], null, :'modelo', array['{{nome}}', 'X']) as ag_opt \gset
+reset role;
+update public.agendamentos set enviar_em = now() - interval '1 minute' where id = :'ag_opt';
+select privado.fn_processar_agendamentos();
+select teste.ok('mensagem programada não vai para quem pediu para sair',
+  (select status = 'ignorado' and detalhe like '%SAIR%' from public.agendamento_destinos where agendamento_id = :'ag_opt'));
+set role service_role;
+insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, conteudo, status_leitura, wa_message_id) values (:'t_opt', 'cliente', 'Paulo', 'VOLTAR', 'entregue', 'wamid.OPT2');
+reset role;
+select teste.ok('"VOLTAR" reativa e responde', (select opt_out_em is null from public.contatos where id = :'c_opt')
+  and exists (select 1 from public.mensagens where atendimento_id = :'t_opt' and conteudo like 'Tudo certo!%')
+  and exists (select 1 from public.registros_lgpd where contato_id = :'c_opt' and acao = 'opt_in'));
+select count(*) as n_auto from public.mensagens where atendimento_id = :'t_opt' and remetente_nome = 'Automático' \gset
+set role service_role;
+insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, conteudo, status_leitura, wa_message_id) values (:'t_opt', 'cliente', 'Paulo', 'voltar', 'entregue', 'wamid.OPT3');
+reset role;
+select teste.ok('"voltar" de quem não saiu é conversa normal (sem resposta automática)',
+  (select count(*) = :n_auto from public.mensagens where atendimento_id = :'t_opt' and remetente_nome = 'Automático'));
+update public.usuarios set funcao = 'atendente' where email = 'sergio@loja-a.com';
+select set_config('request.jwt.claim.sub', teste.uid('sergio@loja-a.com'), false);
+set role authenticated;
+select teste.falha('atendente não marca opt-out', format($$select public.definir_opt_out(%L, true)$$, :'c_opt'), 'Apenas administradores');
+select teste.falha('atendente não vê o painel de supervisão', $$select public.painel_supervisao()$$, 'Apenas administradores');
+reset role;
+update public.usuarios set funcao = 'admin' where email = 'sergio@loja-a.com';
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select teste.passa('gestor marca opt-out pedido por telefone', format($$select public.definir_opt_out(%L, true)$$, :'c_opt'));
+select teste.ok('marcação da equipe registrada', (select opt_out_origem = 'equipe' from public.contatos where id = :'c_opt')
+  and exists (select 1 from public.registros_lgpd where contato_id = :'c_opt' and acao = 'opt_out' and detalhe ->> 'origem' = 'equipe'));
+select public.painel_supervisao() as painel \gset
+reset role;
+select teste.ok('painel de supervisão traz fila, atendimento, hoje e atendentes',
+  (:'painel'::jsonb) ?& array['fila', 'em_atendimento', 'esperando_resposta', 'hoje', 'atendentes']
+  and jsonb_array_length((:'painel'::jsonb) -> 'atendentes') >= 1
+  and ((:'painel'::jsonb) -> 'hoje') ? 'tme_seg');
+select teste.ok('painel de supervisão nunca traz nome nem texto de paciente',
+  position('Paulo' in :'painel') = 0 and position('Joana' in :'painel') = 0 and position('Sair' in :'painel') = 0);
+select set_config('request.jwt.claim.sub', teste.uid('bruno@loja-b.com'), false);
+set role authenticated;
+select teste.ok('painel de outra empresa não mostra a fila de A',
+  (select coalesce(sum((f ->> 'aguardando')::int), 0) = 0 from jsonb_array_elements(public.painel_supervisao() -> 'fila') f));
+select teste.falha('outra empresa não marca opt-out em contato de A', format($$select public.definir_opt_out(%L, false)$$, :'c_opt'), 'não encontrado');
+reset role;
+
 -- Favoritas, encaminhada e horários de entrega
 select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
 set role authenticated;

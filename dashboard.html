@@ -81,6 +81,7 @@
         <button type="button" class="menu-item" id="opcao-agendadas"><span data-icone="relogio" data-icone-classe="w-4 h-4"></span>Mensagens agendadas</button>
         <button type="button" class="menu-item" id="opcao-favoritas"><span data-icone="estrela" data-icone-classe="w-4 h-4"></span>Mensagens favoritas</button>
         <button type="button" class="menu-item" id="opcao-contato"><span data-icone="mais" data-icone-classe="w-4 h-4"></span>Adicionar contato / iniciar conversa</button>
+        <a href="supervisao.html" target="_blank" rel="noopener" class="menu-item hidden" id="opcao-supervisao"><span data-icone="grafico" data-icone-classe="w-4 h-4"></span>Painel de supervisão (TV)</a>
         <a href="fornecedor.html" class="menu-item hidden" id="opcao-fornecedor"><span data-icone="predio" data-icone-classe="w-4 h-4"></span>Painel do fornecedor</a>
         <button type="button" class="menu-item" id="opcao-sair"><span data-icone="sair" data-icone-classe="w-4 h-4"></span>Sair</button>
         <hr class="my-2 border-borda" />
@@ -709,6 +710,7 @@
             <div><label class="rotulo" for="ficha-observacoes">Observações</label><textarea id="ficha-observacoes" rows="3" class="campo campo-sm resize-none"></textarea></div>
             <div><span class="rotulo">Etiquetas</span><div id="ficha-etiquetas" class="flex flex-wrap gap-1.5"></div></div>
             <div><span class="rotulo">Grupos</span><div id="ficha-grupos" class="flex flex-wrap gap-1.5"></div></div>
+            <div><span class="rotulo">Mensagens programadas</span><div id="ficha-optout" class="optout-caixa"></div></div>
           </div>
           <div class="space-y-3 min-w-0">
             <div>
@@ -1381,6 +1383,17 @@
               <div><span class="rotulo">Como o paciente vê</span>
                 <div class="previa-modelo whitespace-pre-wrap text-sm min-h-[6rem]" id="auto-menu-previa"></div></div>
             </div>
+          </section>
+          <section class="config-bloco">
+            <div class="config-bloco-topo"><h5>Pedido para não receber (SAIR)</h5>
+              <p>Quando o paciente envia só <b>SAIR</b>, <b>PARAR</b> ou <b>STOP</b>, ele deixa de receber lembretes, mensagens programadas e a pesquisa de satisfação; com <b>VOLTAR</b>, volta a receber. "CANCELAR" não conta, porque costuma ser "cancelar a consulta". As conversas que ele começa são atendidas normalmente. Exigência da Meta para envios em massa.</p></div>
+            <div class="grid md:grid-cols-2 gap-3">
+              <div><label class="rotulo" for="auto-optout-msg">Resposta ao SAIR</label>
+                <textarea id="auto-optout-msg" rows="3" maxlength="1000" class="campo resize-none"></textarea></div>
+              <div><label class="rotulo" for="auto-optin-msg">Resposta ao VOLTAR</label>
+                <textarea id="auto-optin-msg" rows="3" maxlength="1000" class="campo resize-none"></textarea></div>
+            </div>
+            <p class="dica">Em branco, a escolha é registrada sem resposta. Os pedidos ficam em Segurança → Privacidade (LGPD).</p>
           </section>
           <div class="config-salvar"><button type="button" id="btn-salvar-automacoes" class="btn btn-primario">Salvar automações</button></div>
         </div>

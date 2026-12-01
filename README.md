@@ -16,6 +16,7 @@ Caixa de entrada compartilhada para equipes atenderem os números de WhatsApp da
 ligazap/
 ├── index.html               # Login, cadastro (empresa ou convite) e recuperação de senha
 ├── fornecedor.html          # Painel do fornecedor (empresas clientes, planos, convites)
+├── supervisao.html          # Painel de supervisão para TV (fila, equipe e números do dia)
 ├── dashboard.html           # Painel de atendimento
 ├── .nojekyll                # Faz o GitHub Pages servir os arquivos como estão
 ├── css/style.css            # Temas claro/escuro e componentes (+ css/tailwind.css gerado por npm run css)
@@ -265,4 +266,5 @@ Os dois rodam automaticamente no GitHub Actions a cada push.
 - **Etapa 3 – Automações** ✅ menu de boas-vindas, distribuição automática, encerramento por inatividade e alerta de demora
 - **Painel do fornecedor** ✅ empresas clientes, plano, suspender/reativar, convites de administrador e registro das ações
 - **Licença mista** ✅ planos com valor fixo + valor por atendente, limite de licenças e validade
+- **Supervisão e opt-out** ✅ painel para TV com fila, equipe e números do dia; paciente sai das mensagens programadas com SAIR e volta com VOLTAR
 - **Próximas:** atendimento inteligente (IA) · cobrança automática (boletos/Pix)

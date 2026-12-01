@@ -204,7 +204,7 @@ async function importarCsv() {
   const porNumero = new Map();
   const todos = lista.flatMap((c) => variacoes(c.numero));
   for (let i = 0; i < todos.length; i += 150) {
-    const { data, error } = await supabase.from('contatos').select('id, nome, ddi, numero_telefone')
+    const { data, error } = await supabase.from('contatos').select('id, nome, ddi, numero_telefone, opt_out_em')
       .eq('ddi', '55').in('numero_telefone', todos.slice(i, i + 150));
     if (error) return toast(error.message, 'erro');
     for (const c of data ?? []) porNumero.set(c.numero_telefone, c);
@@ -261,7 +261,7 @@ async function adicionarGrupo() {
   const id = $('agendar-grupo').value;
   if (!id) return;
   const { data, error } = await supabase.from('grupo_contato_membros')
-    .select('contato:contatos ( id, nome, ddi, numero_telefone )').eq('grupo_id', id);
+    .select('contato:contatos ( id, nome, ddi, numero_telefone, opt_out_em )').eq('grupo_id', id);
   $('agendar-grupo').value = '';
   if (error) return toast(error.message, 'erro');
   let n = 0;
@@ -277,7 +277,7 @@ async function buscarContatos() {
   const el = $('agendar-resultados');
   if (termo.length < 2) { el.innerHTML = ''; return; }
   const digitos = termo.replace(/\D/g, '');
-  const { data } = await supabase.from('contatos').select('id, nome, ddi, numero_telefone')
+  const { data } = await supabase.from('contatos').select('id, nome, ddi, numero_telefone, opt_out_em')
     .or(`nome.ilike.%${termo}%${digitos.length >= 3 ? `,numero_telefone.ilike.%${digitos}%` : ''}`)
     .neq('nome', 'Titular anonimizado').order('nome').limit(8);
   const lista = (data ?? []).filter((c) => !destinos.has(c.id));
@@ -289,9 +289,10 @@ async function buscarContatos() {
 
 function renderizarDestinos() {
   const lista = [...destinos.values()];
-  $('agendar-contador').textContent = lista.length ? `${lista.length} contato(s)` : '';
+  const sairam = lista.filter((c) => c.opt_out_em).length;
+  $('agendar-contador').textContent = lista.length ? `${lista.length} contato(s)${sairam ? ` · ${sairam} não recebe(m) (SAIR)` : ''}` : '';
   $('agendar-destinos').innerHTML = lista.length
-    ? lista.slice(0, 60).map((c) => `<span class="chip-destino">${escaparHtml(c.nome)}
+    ? lista.slice(0, 60).map((c) => `<span class="chip-destino ${c.opt_out_em ? 'chip-optout' : ''}" ${c.opt_out_em ? 'title="Pediu para não receber mensagens programadas (SAIR): será pulado"' : ''}>${c.opt_out_em ? '🚫 ' : ''}${escaparHtml(c.nome)}
         <button type="button" data-remover-destino="${c.id}" title="Remover">✕</button></span>`).join('')
       + (lista.length > 60 ? `<span class="text-xs text-suave">e mais ${lista.length - 60}…</span>` : '')
     : '<span class="text-xs text-suave">Nenhum contato escolhido.</span>';
@@ -411,7 +412,7 @@ async function cliqueLista(ev) {
   const editar = ev.target.closest('[data-editar-ag]');
   if (editar) {
     const { data, error } = await supabase.from('agendamentos')
-      .select('id, enviar_em, canal_id, departamento_id, tipo, conteudo, modelo_id, parametros, repetir, repetir_ate, por_minuto, midia_caminho, midia_mime, midia_nome, midia_tamanho, destinos:agendamento_destinos ( contato:contatos ( id, nome, ddi, numero_telefone ) )')
+      .select('id, enviar_em, canal_id, departamento_id, tipo, conteudo, modelo_id, parametros, repetir, repetir_ate, por_minuto, midia_caminho, midia_mime, midia_nome, midia_tamanho, destinos:agendamento_destinos ( contato:contatos ( id, nome, ddi, numero_telefone, opt_out_em ) )')
       .eq('id', editar.dataset.editarAg).maybeSingle();
     if (error || !data) return toast(error?.message ?? 'Agendamento não encontrado.', 'erro');
     fecharModal($('modal-agendadas'));

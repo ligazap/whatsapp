@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-tema="escuro">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <!-- Mesma CSP do painel. Ao trocar de projeto Supabase, atualize connect-src (ver README). -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https://lcrypjoyqcjriplgoawh.supabase.co wss://lcrypjoyqcjriplgoawh.supabase.co; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta name="referrer" content="same-origin" />
+  <meta name="robots" content="noindex" />
+  <title>Painel de supervisão · LigaZap</title>
+  <link rel="icon" type="image/svg+xml" href="img/ligazap.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/style.css" />
+  <link rel="stylesheet" href="css/tailwind.css" />
+</head>
+<body class="sup-corpo">
+  <header class="sup-topo">
+    <div class="flex items-center gap-3 min-w-0">
+      <img src="img/ligazap.svg" alt="" width="36" height="36" />
+      <div class="min-w-0"><h1 class="text-lg font-bold leading-tight">Painel de supervisão</h1>
+        <p class="text-xs sup-suave truncate"><span id="sup-empresa"></span> <span id="sup-expediente"></span></p></div>
+    </div>
+    <div class="flex items-center gap-3">
+      <p class="text-right leading-tight"><b id="sup-relogio" class="text-2xl font-bold tabular-nums"></b><small id="sup-atualizado" class="block sup-suave text-[11px]"></small></p>
+      <button type="button" id="sup-tela-cheia" class="sup-botao" title="Tela cheia (F)">⛶ Tela cheia</button>
+      <a href="dashboard.html" class="sup-botao">Voltar</a>
+    </div>
+  </header>
+
+  <main class="sup-main">
+    <div id="sup-erro" class="sup-aviso hidden" role="alert"></div>
+    <section id="sup-numeros" class="sup-numeros" aria-label="Indicadores de agora e de hoje"></section>
+    <div class="sup-grade">
+      <section class="sup-bloco" aria-labelledby="sup-t-fila">
+        <h2 id="sup-t-fila" class="sup-bloco-titulo">Fila por equipe <small>pacientes esperando o primeiro atendimento</small></h2>
+        <div id="sup-fila" class="sup-fila"></div>
+      </section>
+      <section class="sup-bloco" aria-labelledby="sup-t-equipe">
+        <h2 id="sup-t-equipe" class="sup-bloco-titulo">Equipe <small id="sup-resumo-equipe"></small></h2>
+        <div id="sup-equipe" class="sup-equipe"></div>
+      </section>
+    </div>
+    <p class="sup-rodape">Atualiza sozinho a cada 15 segundos. Por privacidade, esta tela mostra só números, protocolos e nomes da equipe, nunca dados de pacientes.</p>
+  </main>
+  <script type="module" src="js/supervisao.js"></script>
+</body>
+</html>

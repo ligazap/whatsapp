@@ -337,6 +337,8 @@ const ACOES_LGPD = {
   anonimizar_contato: 'Anonimizou um contato',
   excluir_contato: 'Excluiu um contato',
   prazo_de_guarda: 'Prazo de guarda aplicado',
+  opt_out: 'Contato deixou de receber mensagens programadas',
+  opt_in: 'Contato voltou a receber mensagens programadas',
 };
 
 async function carregarPrivacidade() {

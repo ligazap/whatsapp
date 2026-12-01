@@ -41,7 +41,7 @@ import {
 const CAMPOS_ATENDIMENTO = `
   id, codigo_ticket, status, contato_id, canal_id, departamento_id, usuario_id,
   ultima_mensagem, ultima_mensagem_em, ultima_msg_cliente_em, entrou_fila_em, ultima_remetente, ultima_status, ultima_mensagem_id, assumido_em, primeiro_atendimento_em, variaveis, nps_status, nps_nota, nao_lidas, criado_em, atualizado_em, encerrado_em,
-  contato:contatos ( id, nome, ddi, numero_telefone, email, observacoes ),
+  contato:contatos ( id, nome, ddi, numero_telefone, email, observacoes, opt_out_em ),
   canal:canais ( id, nome, numero_whatsapp ),
   departamento:departamentos ( id, nome, cor_identificacao ),
   responsavel:usuarios ( id, nome, avatar_url )
@@ -139,6 +139,7 @@ async function iniciar() {
   definirStatusOnline(true).then(() => atualizarStatusUI(true)).catch(() => {});
   iniciarPresenca();
   // Só quem está na lista privada de fornecedores vê o atalho (o banco confere de novo em cada ação)
+  $('opcao-supervisao')?.classList.toggle('hidden', !ehGestor());
   supabase.rpc('fornecedor_eu').then(({ data }) => $('opcao-fornecedor')?.classList.toggle('hidden', data !== true));
   iniciarAlertaDemora({
     limiteMin: () => estado.perfil.empresa?.alerta_espera_min ?? null,
@@ -679,7 +680,7 @@ function renderizarCabecalho() {
   $('chat-nome').textContent = nome;
   $('chat-sub').textContent = `${a.contato?.ddi ?? ''}${a.contato?.numero_telefone ?? ''} | ${a.canal?.nome ?? 'Canal'}`;
   const situacao = { pendente: 'Em espera', ativo: 'Em atendimento', encerrado: 'Encerrado' }[a.status] ?? a.status;
-  $('chat-chips').textContent = `${a.departamento?.nome ?? 'Fila geral'} · ${situacao} · ${a.codigo_ticket}`;
+  $('chat-chips').textContent = `${a.departamento?.nome ?? 'Fila geral'} · ${situacao} · ${a.codigo_ticket}${a.contato?.opt_out_em ? ' · 🚫 não recebe mensagens programadas' : ''}`;
 
   mostrar('btn-assumir', a.status === 'pendente');
   mostrar('btn-transferir', a.status !== 'encerrado');

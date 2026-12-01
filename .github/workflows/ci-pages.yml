@@ -71,7 +71,7 @@ jobs:
       - name: Monta o site só com os arquivos do front-end
         run: |
           mkdir _site
-          cp -r index.html dashboard.html fornecedor.html .nojekyll css js img _site/
+          cp -r index.html dashboard.html fornecedor.html supervisao.html .nojekyll css js img _site/
 
       - uses: actions/upload-pages-artifact@v3
         with:

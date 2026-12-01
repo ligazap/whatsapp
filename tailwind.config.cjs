@@ -5,7 +5,7 @@
  * Depois de mudar classes no HTML ou no JS, rode: npm run css
  */
 module.exports = {
-  content: ['./index.html', './dashboard.html', './fornecedor.html', './js/**/*.js'],
+  content: ['./index.html', './dashboard.html', './fornecedor.html', './supervisao.html', './js/**/*.js'],
   theme: {
     extend: {
       colors: {

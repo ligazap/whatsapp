@@ -34,7 +34,7 @@ const CAMPOS = {
   waba_id_meta: 'WABA', status: 'Situação', token: 'Token da Meta', email: 'E-mail', recebendo: 'Recebendo conversas', cor: 'Cor',
   saudacao: 'Saudação', inatividade_min: 'Encerrar após (min sem resposta)', inatividade_mensagem: 'Mensagem de inatividade',
   inatividade_motivo_id: 'Motivo da inatividade', menu_ativo: 'Menu de boas-vindas', menu_mensagem: 'Mensagem do menu',
-  distribuicao_automatica: 'Distribuição automática', alerta_espera_min: 'Alerta de demora (min)', numero: 'Número', resposta: 'Resposta', usuario_id: 'Pessoa', departamento_id: 'Equipe', motivo_id: 'Pausa',
+  distribuicao_automatica: 'Distribuição automática', optout_mensagem: 'Resposta ao SAIR', optin_mensagem: 'Resposta ao VOLTAR', alerta_espera_min: 'Alerta de demora (min)', numero: 'Número', resposta: 'Resposta', usuario_id: 'Pessoa', departamento_id: 'Equipe', motivo_id: 'Pausa',
 };
 const DIAS = ['', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
 const ACOES = { criou: 'criou', alterou: 'alterou', apagou: 'apagou' };

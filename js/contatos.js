@@ -58,6 +58,7 @@ export function inicializarContatos(opcoes) {
   $('form-grupo').addEventListener('submit', salvarGrupo);
   $('btn-apagar-grupo').addEventListener('click', apagarGrupo);
   $('form-ficha').addEventListener('submit', salvarFicha);
+  $('ficha-optout').addEventListener('click', alternarOptout);
   $('ficha-etiquetas').addEventListener('click', (ev) => ev.target.closest('[data-etiqueta]')?.classList.toggle('marcada'));
   $('ficha-grupos').addEventListener('click', (ev) => ev.target.closest('[data-grupo-opcao]')?.classList.toggle('marcada'));
   $('ficha-vinculos').addEventListener('click', cliqueNosVinculos);
@@ -227,6 +228,35 @@ async function conversar(contato) {
   ctx.iniciarConversa({ ddi: contato.ddi, numero: contato.numero_telefone });
 }
 
+// ---------------------------------------------------------------- opt-out ("SAIR")
+/** Se o contato recebe lembretes e mensagens programadas. Gestores podem mudar (pedido por telefone). */
+async function carregarOptout(contatoId) {
+  const el = $('ficha-optout');
+  const { data } = await supabase.from('contatos').select('opt_out_em, opt_out_origem').eq('id', contatoId).maybeSingle();
+  if (ficha?.id !== contatoId) return;
+  const saiu = Boolean(data?.opt_out_em);
+  const quando = saiu ? new Date(data.opt_out_em).toLocaleDateString('pt-BR') : '';
+  el.classList.toggle('saiu', saiu);
+  el.innerHTML = `
+    <p class="text-sm">${saiu
+      ? `🚫 <b>Não recebe</b> lembretes nem mensagens programadas <small class="text-suave">(${data.opt_out_origem === 'equipe' ? 'marcado pela equipe' : 'pediu pelo WhatsApp'} em ${escaparHtml(quando)})</small>`
+      : '✅ Recebe lembretes e mensagens programadas.'}</p>
+    <p class="text-[11px] text-suave mt-0.5">O paciente sai enviando <b>SAIR</b> e volta enviando <b>VOLTAR</b>. As conversas que ele começa são atendidas normalmente.</p>
+    ${ctx.ehGestor() ? `<button type="button" class="link text-xs mt-1" data-optout="${saiu ? 'voltar' : 'sair'}">${saiu ? 'Voltar a enviar (o paciente autorizou)' : 'Parar de enviar (pedido por telefone ou pessoalmente)'}</button>` : ''}`;
+}
+
+async function alternarOptout(ev) {
+  const b = ev.target.closest('[data-optout]');
+  if (!b || !ficha) return;
+  const sair = b.dataset.optout === 'sair';
+  if (!confirm(sair ? `Parar de enviar lembretes e mensagens programadas para ${ficha.nome}?`
+    : `Voltar a enviar mensagens programadas para ${ficha.nome}? Faça isso só com a autorização do paciente.`)) return;
+  const { error } = await supabase.rpc('definir_opt_out', { p_contato_id: ficha.id, p_nao_receber: sair });
+  if (error) return toast(error.message, 'erro');
+  toast(sair ? 'Pronto: este contato não recebe mais mensagens programadas.' : 'Este contato volta a receber mensagens programadas.', 'sucesso', 3000);
+  carregarOptout(ficha.id);
+}
+
 // ---------------------------------------------------------------- ficha do contato
 export async function abrirFicha(contato) {
   if (!contato) return;
@@ -241,6 +271,7 @@ export async function abrirFicha(contato) {
   $('btn-ficha-excluir').classList.toggle('hidden', !ctx.ehGestor());
   $('btn-ficha-exportar').classList.toggle('hidden', !ctx.ehAdmin());
   $('btn-ficha-anonimizar').classList.toggle('hidden', !ctx.ehAdmin() || contato.nome === 'Titular anonimizado');
+  carregarOptout(contato.id);
   $('busca-vinculo').value = '';
   $('relacao-vinculo').value = '';
   $('resultado-vinculo').innerHTML = '';

@@ -63,6 +63,8 @@ async function salvar() {
       ...($('auto-menu-msg').value.trim() ? { menu_mensagem: $('auto-menu-msg').value.trim() } : {}),
       distribuicao_automatica: $('auto-distribuir').checked,
       alerta_espera_min: $('auto-alerta').value ? Number($('auto-alerta').value) : null,
+      optout_mensagem: $('auto-optout-msg').value.trim() || null,
+      optin_mensagem: $('auto-optin-msg').value.trim() || null,
     }).eq('id', ctx.perfil().empresa_id),
     supabase.rpc('salvar_menu_opcoes', { p_opcoes: validas.map((o) => ({ rotulo: o.rotulo.trim(), departamento_id: o.departamento_id, resposta: o.resposta?.trim() || null })) }),
   ]);
@@ -107,7 +109,7 @@ export async function carregar(opcoesCtx) {
     pronto = true;
   }
   const [emp, mot, menu] = await Promise.all([
-    supabase.from('empresas').select('inatividade_min, inatividade_mensagem, inatividade_motivo_id, menu_ativo, menu_mensagem, distribuicao_automatica, alerta_espera_min')
+    supabase.from('empresas').select('inatividade_min, inatividade_mensagem, inatividade_motivo_id, menu_ativo, menu_mensagem, distribuicao_automatica, alerta_espera_min, optout_mensagem, optin_mensagem')
       .eq('id', ctx.perfil().empresa_id).maybeSingle(),
     supabase.from('motivos').select('id, nome').eq('tipo', 'encerramento').eq('ativo', true).order('ordem').order('nome'),
     supabase.from('menu_opcoes').select('numero, rotulo, departamento_id, resposta').order('numero'),
@@ -124,6 +126,8 @@ export async function carregar(opcoesCtx) {
   $('auto-menu-msg').value = e.menu_mensagem ?? '';
   $('auto-distribuir').checked = Boolean(e.distribuicao_automatica);
   $('auto-alerta').value = e.alerta_espera_min ? String(e.alerta_espera_min) : '';
+  $('auto-optout-msg').value = e.optout_mensagem ?? '';
+  $('auto-optin-msg').value = e.optin_mensagem ?? '';
   opcoes = (menu.data ?? []).map((o) => ({ rotulo: o.rotulo, departamento_id: o.departamento_id, resposta: o.resposta ?? '' }));
   $('auto-sem-equipes').classList.toggle('hidden', ctx.departamentos().length > 0);
   renderizarOpcoes();

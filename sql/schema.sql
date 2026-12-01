@@ -694,6 +694,23 @@ create index if not exists empresas_plano_idx on public.empresas (plano_id);
 alter table public.empresas add column if not exists licencas int check (licencas is null or licencas between 1 and 10000);
 alter table public.empresas add column if not exists licenca_ate date;
 
+-- Opt-out: o paciente pede para não receber mensagens programadas (agendamentos, lembretes, pesquisa).
+-- Conversas iniciadas por ele continuam sendo atendidas normalmente.
+alter table public.contatos add column if not exists opt_out_em timestamptz;
+alter table public.contatos add column if not exists opt_out_origem text
+  check (opt_out_origem is null or opt_out_origem in ('paciente', 'equipe'));
+alter table public.empresas add column if not exists optout_mensagem text
+  default 'Pronto! Você não receberá mais lembretes nem mensagens programadas. Para voltar a receber, envie VOLTAR.'
+  check (optout_mensagem is null or char_length(optout_mensagem) <= 1000);
+alter table public.empresas add column if not exists optin_mensagem text
+  default 'Tudo certo! Você voltou a receber nossos lembretes e avisos.'
+  check (optin_mensagem is null or char_length(optin_mensagem) <= 1000);
+do $$ begin
+  alter table public.registros_lgpd drop constraint if exists registros_lgpd_acao_check;
+  alter table public.registros_lgpd add constraint registros_lgpd_acao_check
+    check (acao in ('exportar_contato', 'anonimizar_contato', 'excluir_contato', 'prazo_de_guarda', 'opt_out', 'opt_in'));
+end $$;
+
 -- Automações (Etapa 3) -------------------------------------------------------
 -- Encerramento por inatividade: atendimento em andamento cuja última mensagem é da equipe e o paciente
 -- não respondeu em inatividade_min minutos (nulo = desligado). Envia a mensagem e encerra com o motivo.
@@ -1384,7 +1401,8 @@ begin
       || ' min sem resposta do paciente' || coalesce(' · Motivo: ' || v_motivo.nome, ''));
     update public.atendimentos set status = 'encerrado', motivo_encerramento_id = v_motivo.id where id = r.id;
     -- Pesquisa só se o motivo pedir (a Liga desliga em "Sem resposta")
-    if r.nps_ativo and coalesce(v_motivo.pesquisa_nps, false) and r.ultima_msg_cliente_em > now() - interval '24 hours' then
+    if r.nps_ativo and coalesce(v_motivo.pesquisa_nps, false) and r.ultima_msg_cliente_em > now() - interval '24 hours'
+       and not exists (select 1 from public.contatos c where c.id = r.contato_id and c.opt_out_em is not null) then
       insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, conteudo, status_leitura)
       values (r.id, 'atendente', 'Automático', r.nps_pergunta, 'pendente');
       update public.atendimentos set nps_status = 'aguardando', nps_enviado_em = now() where id = r.id;
@@ -1425,6 +1443,114 @@ begin
   from jsonb_array_elements(coalesce(p_opcoes, '[]')) with ordinality as o(v, ord);
 end $$;
 
+-- 4.4h Opt-out por palavra-chave (mensagem inteira, sem acento/pontuação). "CANCELAR" fica de fora de
+--      propósito: num hospital costuma ser "cancelar a consulta". true = a mensagem era o pedido.
+create or replace function privado.fn_processar_optout(p_atendimento_id uuid, p_texto text)
+returns boolean language plpgsql security definer set search_path = '' as $$
+declare
+  v_txt  text := btrim(regexp_replace(lower(translate(coalesce(p_texto, ''), 'ÁÀÂÃÉÊÍÓÔÕÚÇáàâãéêíóôõúç', 'AAAAEEIOOOUCaaaaeeiooouc')), '[^a-z ]', '', 'g'));
+  v_at   public.atendimentos;
+  v_c    public.contatos;
+  v_msg  text;
+  v_sair boolean;
+begin
+  v_txt := regexp_replace(v_txt, '\s+', ' ', 'g');
+  if v_txt in ('sair', 'parar', 'stop', 'descadastrar', 'sair da lista', 'parar mensagens',
+               'nao quero receber', 'nao quero mais receber', 'nao quero receber mensagens') then
+    v_sair := true;
+  elsif v_txt in ('voltar', 'quero receber', 'aceito receber', 'voltar a receber') then
+    v_sair := false;
+  else
+    return false;
+  end if;
+  select * into v_at from public.atendimentos where id = p_atendimento_id;
+  select * into v_c from public.contatos where id = v_at.contato_id for update;
+  if not v_sair and v_c.opt_out_em is null then return false; end if;   -- "voltar" sem ter saído: conversa normal
+
+  update public.contatos set opt_out_em = case when v_sair then now() end,
+                             opt_out_origem = case when v_sair then 'paciente' end
+   where id = v_c.id;
+  perform privado.fn_registrar_lgpd(v_c.empresa_id, case when v_sair then 'opt_out' else 'opt_in' end, v_c.id,
+                                    jsonb_build_object('origem', 'paciente', 'palavra', upper(v_txt)));
+  perform privado.fn_registrar_sistema(p_atendimento_id, case when v_sair
+    then 'Paciente pediu para não receber mensagens programadas (' || upper(v_txt) || ')'
+    else 'Paciente voltou a aceitar mensagens programadas (' || upper(v_txt) || ')' end);
+  select case when v_sair then optout_mensagem else optin_mensagem end into v_msg from public.empresas where id = v_c.empresa_id;
+  if coalesce(btrim(v_msg), '') <> '' then
+    insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, conteudo, status_leitura)
+    values (p_atendimento_id, 'atendente', 'Automático', v_msg, 'pendente');
+  end if;
+  return true;
+end $$;
+
+-- Gestor marca ou desmarca (ex.: o paciente pediu por telefone). Fica no registro da LGPD.
+create or replace function public.definir_opt_out(p_contato_id uuid, p_nao_receber boolean)
+returns void language plpgsql security definer set search_path = '' as $$
+declare v_eu public.usuarios := privado.fn_exigir_usuario();
+begin
+  if not privado.fn_is_gestor() then
+    raise exception 'Apenas administradores e supervisores alteram o recebimento de mensagens.' using errcode = '42501';
+  end if;
+  update public.contatos set opt_out_em = case when p_nao_receber then coalesce(opt_out_em, now()) end,
+                             opt_out_origem = case when p_nao_receber then 'equipe' end
+   where id = p_contato_id and empresa_id = v_eu.empresa_id;
+  if not found then raise exception 'Contato não encontrado.' using errcode = '22023'; end if;
+  perform privado.fn_registrar_lgpd(v_eu.empresa_id, case when p_nao_receber then 'opt_out' else 'opt_in' end,
+                                    p_contato_id, jsonb_build_object('origem', 'equipe'));
+end $$;
+
+-- 4.4i Painel de supervisão (TV): só números, nomes da equipe e protocolos; nunca nome ou texto de paciente
+create or replace function public.painel_supervisao()
+returns jsonb language plpgsql stable security definer set search_path = '' as $$
+declare
+  v_eu   public.usuarios := privado.fn_exigir_usuario();
+  v_emp  public.empresas;
+  v_ini  timestamptz;
+begin
+  if not privado.fn_is_gestor() then
+    raise exception 'Apenas administradores e supervisores veem o painel de supervisão.' using errcode = '42501';
+  end if;
+  select * into v_emp from public.empresas where id = v_eu.empresa_id;
+  v_ini := date_trunc('day', now() at time zone v_emp.fuso) at time zone v_emp.fuso;
+  return jsonb_build_object(
+    'agora', now(),
+    'alerta_espera_min', v_emp.alerta_espera_min,
+    'em_expediente', privado.fn_em_expediente(v_emp.id, null),
+    'fila', coalesce((
+      select jsonb_agg(f order by (f ->> 'maior_espera_seg')::numeric desc nulls last) from (
+        select jsonb_build_object(
+          'equipe', coalesce(d.nome, 'Fila geral'), 'cor', coalesce(d.cor_identificacao, '#667781'),
+          'aguardando', count(*),
+          'maior_espera_seg', floor(extract(epoch from now() - min(coalesce(a.entrou_fila_em, a.criado_em)))),
+          'protocolos', (array_agg(a.codigo_ticket order by coalesce(a.entrou_fila_em, a.criado_em)))[1:6]) as f
+        from public.atendimentos a left join public.departamentos d on d.id = a.departamento_id
+        where a.empresa_id = v_emp.id and a.status = 'pendente'
+        group by d.id, d.nome, d.cor_identificacao) x), '[]'::jsonb),
+    'em_atendimento', (select count(*) from public.atendimentos where empresa_id = v_emp.id and status = 'ativo'),
+    'esperando_resposta', (select count(*) from public.atendimentos where empresa_id = v_emp.id and status = 'ativo' and ultima_remetente = 'cliente'),
+    'maior_espera_resposta_seg', (select floor(extract(epoch from now() - min(ultima_mensagem_em))) from public.atendimentos
+                                   where empresa_id = v_emp.id and status = 'ativo' and ultima_remetente = 'cliente'),
+    'hoje', (select jsonb_build_object(
+        'novos', count(*) filter (where a.criado_em >= v_ini),
+        'encerrados', count(*) filter (where a.status = 'encerrado' and a.encerrado_em >= v_ini),
+        'tme_seg', floor(avg(extract(epoch from a.primeiro_atendimento_em - a.criado_em)) filter (where a.criado_em >= v_ini and a.primeiro_atendimento_em is not null)),
+        'tma_seg', floor(avg(extract(epoch from a.encerrado_em - a.primeiro_atendimento_em)) filter (where a.status = 'encerrado' and a.encerrado_em >= v_ini and a.primeiro_atendimento_em is not null)),
+        'nps_media', round(avg(a.nps_nota) filter (where a.nps_nota is not null and a.encerrado_em >= v_ini), 1),
+        'nps_respostas', count(a.nps_nota) filter (where a.encerrado_em >= v_ini))
+      from public.atendimentos a where a.empresa_id = v_emp.id and (a.criado_em >= v_ini or a.encerrado_em >= v_ini)),
+    'atendentes', coalesce((
+      select jsonb_agg(jsonb_build_object(
+          'nome', coalesce(nullif(btrim(u.codinome), ''), u.nome),
+          'estado', case when p.visto_em is null or p.visto_em < now() - interval '3 minutes' then 'offline'
+                         when not u.status_online then 'pausa' else 'online' end,
+          'pausa_motivo', u.pausa_motivo, 'pausa_desde', u.pausa_desde, 'pausa_limite_min', u.pausa_limite_min,
+          'ativos', (select count(*) from public.atendimentos x where x.usuario_id = u.id and x.status = 'ativo'),
+          'encerrados_hoje', (select count(*) from public.atendimentos x where x.usuario_id = u.id and x.status = 'encerrado' and x.encerrado_em >= v_ini))
+        order by (case when p.visto_em is null or p.visto_em < now() - interval '3 minutes' then 2 when not u.status_online then 1 else 0 end), u.nome)
+      from public.usuarios u left join public.presencas p on p.usuario_id = u.id
+      where u.empresa_id = v_emp.id and u.ativo), '[]'::jsonb));
+end $$;
+
 -- 4.5 Ao inserir mensagem: atualiza prévia, horário e contador de não lidas do ticket
 create or replace function privado.fn_mensagem_apos_inserir()
 returns trigger language plpgsql security definer set search_path = '' as $$
@@ -1443,6 +1569,10 @@ begin
                                    then greatest(coalesce(ultima_msg_cliente_em, new.enviado_em), new.enviado_em)
                                    else ultima_msg_cliente_em end
     where id = new.atendimento_id;
+  end if;
+  -- Opt-out ("SAIR"/"VOLTAR"): responde e não segue para menu, distribuição ou aviso de fila
+  if new.remetente_tipo = 'cliente' and privado.fn_processar_optout(new.atendimento_id, new.conteudo) then
+    return new;
   end if;
   -- Menu de boas-vindas: enquanto o paciente escolhe, nada de aviso de fila nem distribuição
   if new.remetente_tipo = 'cliente' and privado.fn_processar_menu(new.atendimento_id, new.conteudo) then
@@ -2160,7 +2290,8 @@ begin
 
   -- Pesquisa de satisfação: empresa com NPS ligado, motivo que pede pesquisa e janela de 24 h aberta
   select * into v_emp from public.empresas where id = v_eu.empresa_id;
-  if v_emp.nps_ativo and v_pesquisa and v_at.ultima_msg_cliente_em > now() - interval '24 hours' then
+  if v_emp.nps_ativo and v_pesquisa and v_at.ultima_msg_cliente_em > now() - interval '24 hours'
+     and not exists (select 1 from public.contatos c where c.id = v_at.contato_id and c.opt_out_em is not null) then
     insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, conteudo, status_leitura)
     values (p_atendimento_id, 'atendente', 'Automático', v_emp.nps_pergunta, 'pendente');
     update public.atendimentos set nps_status = 'aguardando', nps_enviado_em = now() where id = p_atendimento_id;
@@ -2892,6 +3023,12 @@ begin
              order by id limit ag.por_minuto loop
       begin
         select * into v_c from public.contatos where id = d.contato_id;
+        if v_c.opt_out_em is not null then
+          update public.agendamento_destinos set status = 'ignorado', processado_em = now(),
+                 detalhe = 'O contato pediu para não receber mensagens programadas (SAIR).'
+           where id = d.id;
+          continue;
+        end if;
         v_nome := privado.fn_primeiro_nome(v_c.nome);
         select * into v_at from public.atendimentos
          where contato_id = d.contato_id and canal_id = ag.canal_id and status in ('pendente', 'ativo') for update;
@@ -3099,7 +3236,7 @@ grant update (nome, saudacao_automatica, fila_mensagem, fila_intervalo_min,
               nps_ativo, nps_pergunta, nps_agradecimento, assinar_mensagens, retencao_dias,
               confirmar_leitura, fuso, mensagem_feriado, inatividade_min, inatividade_mensagem,
               inatividade_motivo_id, menu_ativo, menu_mensagem, distribuicao_automatica,
-              alerta_espera_min) on public.empresas to authenticated;
+              alerta_espera_min, optout_mensagem, optin_mensagem) on public.empresas to authenticated;
 grant select                        on public.menu_opcoes to authenticated;
 grant select, delete                on public.feriados to authenticated;
 grant insert (data, nome, anual), update (data, nome, anual) on public.feriados to authenticated;
@@ -3204,7 +3341,7 @@ grant execute on function
   public.sinalizar_digitando(uuid),
   public.reagir_mensagem(uuid, text),
   public.criar_agendamento(timestamptz, uuid, uuid, uuid[], text, uuid, text[], text, date, int, text, text, text, bigint),
-  public.salvar_menu_opcoes(jsonb),
+  public.salvar_menu_opcoes(jsonb), public.definir_opt_out(uuid, boolean), public.painel_supervisao(),
   public.fornecedor_eu(), public.fornecedor_empresas(), public.fornecedor_criar_empresa(text, text, uuid, int),
   public.fornecedor_atualizar_empresa(uuid, text, uuid, int, date, boolean), public.fornecedor_convite_admin(uuid, text),
   public.fornecedor_planos(), public.fornecedor_salvar_plano(uuid, text, numeric, numeric, boolean), public.minha_licenca(),
