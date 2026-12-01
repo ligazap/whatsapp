@@ -565,6 +565,15 @@
           <span>minutos</span>
         </div>
         <p class="dica">Deixe vazio para desligar. A posição é contada dentro da fila da equipe.</p>
+        <hr class="border-borda" />
+        <label class="flex items-center gap-2 text-sm font-medium cursor-pointer">
+          <input id="nps-ativo" type="checkbox" class="w-4 h-4" /> Enviar pesquisa de satisfação (NPS) ao finalizar
+        </label>
+        <label class="rotulo" for="nps-pergunta">Pergunta (o cliente responde com um número de 0 a 10)</label>
+        <textarea id="nps-pergunta" rows="2" maxlength="500" class="campo resize-none"></textarea>
+        <label class="rotulo" for="nps-agradecimento">Agradecimento após a nota</label>
+        <input id="nps-agradecimento" class="campo campo-sm" maxlength="500" />
+        <p class="dica">Não é enviada nos motivos marcados como "sem pesquisa" (aba Motivos) nem com a janela de 24 h fechada.</p>
         <div class="flex justify-end"><button type="button" id="btn-salvar-saudacao" class="btn btn-primario btn-sm">Salvar mensagens automáticas</button></div>
       </div>
 

@@ -393,3 +393,35 @@ test('atendente responde citando: envio leva context.message_id', async () => {
   assert.deepEqual(chamadasMeta[0].corpo.context, { message_id: 'wamid.CLIENTE9' });
   assert.equal(chamadasMeta[0].corpo.text.body, 'Olá, tudo bem?');
 });
+
+// ---------------------------------------------------------------- NPS
+function conversaEncerradaAguardandoNps(enviadoHaMs = 60_000) {
+  db.tabelas.empresas = [{ id: EMPRESA, nps_agradecimento: 'Obrigado pela sua avaliação!' }];
+  db.tabelas.contatos = [{ id: 'ct-1', empresa_id: EMPRESA, nome: 'Maria', ddi: '55', numero_telefone: '85988887777' }];
+  db.tabelas.atendimentos = [{ id: 'at-nps', empresa_id: EMPRESA, contato_id: 'ct-1', canal_id: CANAL, status: 'encerrado',
+    nps_status: 'aguardando', nps_enviado_em: new Date(Date.now() - enviadoHaMs).toISOString() }];
+}
+
+test('NPS: nota de 0 a 10 vai para o atendimento encerrado, com agradecimento e sem conversa nova', async () => {
+  conversaEncerradaAguardandoNps();
+  await postMeta(eventoMensagem({ id: 'wamid.NOTA', texto: ' 9 ' }));
+  const at = db.tabelas.atendimentos;
+  assert.equal(at.length, 1, 'não abre conversa nova');
+  assert.deepEqual([at[0].nps_status, at[0].nps_nota], ['respondida', 9]);
+  const msgs = db.tabelas.mensagens.filter((m) => m.atendimento_id === 'at-nps');
+  assert.deepEqual(msgs.map((m) => `${m.remetente_tipo}:${m.conteudo}`), ['cliente:9', 'atendente:Obrigado pela sua avaliação!']);
+});
+
+test('NPS: resposta que não é nota abre conversa nova e marca a pesquisa como ignorada', async () => {
+  conversaEncerradaAguardandoNps();
+  await postMeta(eventoMensagem({ id: 'wamid.TXT', texto: 'Preciso remarcar' }));
+  assert.equal(db.tabelas.atendimentos.find((a) => a.id === 'at-nps').nps_status, 'ignorada');
+  assert.equal(db.tabelas.atendimentos.filter((a) => a.status === 'pendente').length, 1);
+});
+
+test('NPS: pesquisa com mais de 24 h é ignorada (conversa nova)', async () => {
+  conversaEncerradaAguardandoNps(25 * 3600_000);
+  await postMeta(eventoMensagem({ id: 'wamid.TARDE', texto: '10' }));
+  assert.equal(db.tabelas.atendimentos.find((a) => a.id === 'at-nps').nps_nota, undefined);
+  assert.equal(db.tabelas.atendimentos.filter((a) => a.status === 'pendente').length, 1);
+});

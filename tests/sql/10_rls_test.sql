@@ -584,6 +584,36 @@ select teste.falha('não cita mensagem de outro atendimento',
   format($$insert into public.mensagens (atendimento_id, conteudo, resposta_a) values (%L, 'x', %L)$$, :'tk_resp', :'msg_outro'), 'citada inválida');
 reset role;
 
+-- Avaliação (NPS) ao encerrar
+update public.empresas set nps_ativo = true where id = :'emp_a';
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+insert into public.motivos (tipo, nome, pesquisa_nps) values ('encerramento', 'Confirmação', true), ('encerramento', 'Atendimento Expirado', false);
+select id as m_conf from public.motivos where nome = 'Confirmação' \gset
+select id as m_exp from public.motivos where nome = 'Atendimento Expirado' \gset
+select public.encerrar_atendimento(:'tk_resp', :'m_conf');
+reset role;
+select teste.ok('encerrar com motivo que pede pesquisa envia a pergunta NPS',
+  (select nps_status = 'aguardando' and nps_enviado_em is not null from public.atendimentos where id = :'tk_resp')
+  and exists (select 1 from public.mensagens where atendimento_id = :'tk_resp' and remetente_nome = 'Automático' and conteudo like 'De 0 a 10%'));
+set role service_role;
+insert into public.contatos (empresa_id, nome, ddi, numero_telefone) values (:'emp_a', 'Sem NPS', '55', '85980000901');
+insert into public.atendimentos (empresa_id, contato_id, canal_id, status)
+select :'emp_a', id, :'canal_a', 'pendente' from public.contatos where numero_telefone = '85980000901' returning id as tk_exp \gset
+insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, conteudo, status_leitura, wa_message_id)
+values (:'tk_exp', 'cliente', 'Sem NPS', 'Oi', 'entregue', 'wamid.NPS0');
+reset role;
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select public.assumir_atendimento(:'tk_exp');
+select public.encerrar_atendimento(:'tk_exp', :'m_exp');
+reset role;
+select teste.ok('motivo sem pesquisa (ex.: Atendimento Expirado) não envia NPS',
+  (select nps_status is null from public.atendimentos where id = :'tk_exp')
+  and not exists (select 1 from public.mensagens where atendimento_id = :'tk_exp' and conteudo like 'De 0 a 10%'));
+delete from public.motivos where empresa_id = :'emp_a';
+update public.empresas set nps_ativo = false where id = :'emp_a';
+
 -- -----------------------------------------------------------------------------
 -- Relatório
 -- -----------------------------------------------------------------------------

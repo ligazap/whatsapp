@@ -23,7 +23,7 @@ import {
 // ---------------------------------------------------------------------------
 const CAMPOS_ATENDIMENTO = `
   id, codigo_ticket, status, contato_id, canal_id, departamento_id, usuario_id,
-  ultima_mensagem, ultima_mensagem_em, ultima_msg_cliente_em, assumido_em, primeiro_atendimento_em, variaveis, nao_lidas, criado_em, atualizado_em, encerrado_em,
+  ultima_mensagem, ultima_mensagem_em, ultima_msg_cliente_em, assumido_em, primeiro_atendimento_em, variaveis, nps_status, nps_nota, nao_lidas, criado_em, atualizado_em, encerrado_em,
   contato:contatos ( id, nome, ddi, numero_telefone, email, observacoes ),
   canal:canais ( id, nome, numero_whatsapp ),
   departamento:departamentos ( id, nome, cor_identificacao ),
@@ -973,6 +973,7 @@ function renderizarInfoTicket() {
     ['Equipe', a.departamento ? chipDepartamento(a.departamento) : 'Fila geral'],
     ['Responsável', escaparHtml(a.responsavel?.nome ?? '—')],
     ['Etiquetas', etiquetasDoContato(a.contato_id).map(htmlEtiqueta).join(' ') || 'Nenhuma'],
+    ...(a.nps_status ? [['Avaliação', a.nps_nota != null ? `⭐ ${a.nps_nota}/10` : a.nps_status === 'aguardando' ? 'aguardando nota' : 'sem resposta']] : []),
   ];
   if (a.encerrado_em) linhas.push(['Encerrado em', formatarDataHora(a.encerrado_em)]);
   $('det-info').innerHTML = linhas
@@ -1121,10 +1122,13 @@ async function abrirConfig(aba = 'respostas') {
   if (admin) carregarHorariosConfig();
   if (admin) {
     const { data } = await supabase.from('empresas')
-      .select('saudacao_automatica, fila_mensagem, fila_intervalo_min').eq('id', estado.perfil.empresa_id).maybeSingle();
+      .select('saudacao_automatica, fila_mensagem, fila_intervalo_min, nps_ativo, nps_pergunta, nps_agradecimento').eq('id', estado.perfil.empresa_id).maybeSingle();
     $('saudacao-texto').value = data?.saudacao_automatica ?? '';
     $('fila-texto').value = data?.fila_mensagem ?? '';
     $('fila-intervalo').value = data?.fila_intervalo_min ?? 10;
+    $('nps-ativo').checked = Boolean(data?.nps_ativo);
+    $('nps-pergunta').value = data?.nps_pergunta ?? '';
+    $('nps-agradecimento').value = data?.nps_agradecimento ?? '';
   }
   abrirModal($('modal-convite'));
 }
@@ -1135,7 +1139,12 @@ async function salvarSaudacao() {
   const intervalo = Math.min(240, Math.max(1, Number($('fila-intervalo').value) || 10));
   if (fila && !fila.includes('{{posicao}}')) return toast('A mensagem da fila precisa ter {{posicao}}.', 'aviso');
   const { error } = await supabase.from('empresas')
-    .update({ saudacao_automatica: texto || null, fila_mensagem: fila || null, fila_intervalo_min: intervalo })
+    .update({
+      saudacao_automatica: texto || null, fila_mensagem: fila || null, fila_intervalo_min: intervalo,
+      nps_ativo: $('nps-ativo').checked,
+      ...($('nps-pergunta').value.trim() ? { nps_pergunta: $('nps-pergunta').value.trim() } : {}),
+      nps_agradecimento: $('nps-agradecimento').value.trim() || null,
+    })
     .eq('id', estado.perfil.empresa_id);
   if (error) return toast(error.message, 'erro');
   toast('Mensagens automáticas salvas.', 'sucesso');
@@ -1145,7 +1154,7 @@ async function salvarSaudacao() {
 // Motivos (tabulação e pausa)
 // ---------------------------------------------------------------------------
 async function carregarMotivos() {
-  const { data, error } = await supabase.from('motivos').select('id, tipo, nome, ordem, ativo').order('ordem').order('nome');
+  const { data, error } = await supabase.from('motivos').select('id, tipo, nome, ordem, ativo, pesquisa_nps').order('ordem').order('nome');
   estado.motivos = error ? [] : data;
 }
 
@@ -1154,7 +1163,9 @@ function renderizarMotivosConfig() {
   for (const tipo of ['encerramento', 'pausa']) {
     const lista = estado.motivos.filter((m) => m.tipo === tipo);
     $(`lista-motivos-${tipo}`).innerHTML = lista.length
-      ? lista.map((m) => `<div class="motivo-config"><span>${escaparHtml(m.nome)}</span>
+      ? lista.map((m) => `<div class="motivo-config"><span class="flex-1">${escaparHtml(m.nome)}</span>
+          ${tipo === 'encerramento' ? `<button type="button" class="text-xs mr-3 ${m.pesquisa_nps ? 'text-destaque' : 'text-suave'}" data-nps-motivo="${m.id}"
+             ${gestor ? '' : 'disabled'} title="Enviar pesquisa de satisfação ao finalizar com este motivo">${m.pesquisa_nps ? '⭐ envia pesquisa' : '☆ sem pesquisa'}</button>` : ''}
           ${gestor ? `<button type="button" class="text-xs text-red-500" data-apagar-motivo="${m.id}">apagar</button>` : ''}</div>`).join('')
       : '<p class="text-xs text-suave px-2">Nenhum motivo.</p>';
   }
@@ -1173,6 +1184,14 @@ async function criarMotivo(ev) {
 }
 
 async function apagarMotivo(ev) {
+  const nps = ev.target.closest('[data-nps-motivo]');
+  if (nps) {
+    const m = estado.motivos.find((x) => x.id === nps.dataset.npsMotivo);
+    const { error } = await supabase.from('motivos').update({ pesquisa_nps: !m.pesquisa_nps }).eq('id', m.id);
+    if (error) return toast(error.message, 'erro');
+    await carregarMotivos();
+    return renderizarMotivosConfig();
+  }
   const b = ev.target.closest('[data-apagar-motivo]');
   if (!b) return;
   const m = estado.motivos.find((x) => x.id === b.dataset.apagarMotivo);
@@ -1539,7 +1558,7 @@ async function carregarLinhaDoTempo(ev) {
   const lista = $('historico-lista');
   lista.innerHTML = '<div class="spinner mx-auto"></div>';
   let consulta = supabase.from('atendimentos')
-    .select('id, codigo_ticket, status, criado_em, encerrado_em, primeiro_atendimento_em, ultima_mensagem, canal:canais ( nome ), responsavel:usuarios ( nome ), departamento:departamentos ( nome ), motivo:motivos ( nome )')
+    .select('id, codigo_ticket, status, criado_em, encerrado_em, primeiro_atendimento_em, ultima_mensagem, nps_status, nps_nota, canal:canais ( nome ), responsavel:usuarios ( nome ), departamento:departamentos ( nome ), motivo:motivos ( nome )')
     .eq('contato_id', a.contato_id)
     .order('criado_em', { ascending: false })
     .limit(Number($('historico-limite').value) || 10);
@@ -1571,6 +1590,7 @@ async function carregarLinhaDoTempo(ev) {
             <span>👥 Equipe: ${escaparHtml(h.departamento?.nome ?? 'Fila geral')}</span>
             ${tme ? `<span title="Tempo de espera até ser atendido">⏱ TME: ${tme}</span>` : ''}
             ${h.motivo ? `<span>🏁 Tabulação: ${escaparHtml(h.motivo.nome)}</span>` : ''}
+            ${h.nps_nota != null ? `<span>⭐ NPS: ${h.nps_nota}</span>` : h.nps_status === 'aguardando' ? '<span>⭐ NPS: aguardando</span>' : ''}
             <span class="ml-auto">${formatarDataHora(h.criado_em)}</span>
           </span>
         </span>

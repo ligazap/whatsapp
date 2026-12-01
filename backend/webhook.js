@@ -246,6 +246,7 @@ async function registrarMensagemEntrada(canal, msg, nomePerfil) {
 
   const { ddi, numero } = separarTelefone(msg.from);
   const contato = await obterOuCriarContato(canal.empresa_id, ddi, numero, nomePerfil);
+  if (await registrarRespostaNps(canal, contato, msg)) return; // era a nota da pesquisa de satisfação
   const atendimentoId = await obterOuCriarAtendimento(canal.empresa_id, contato.id, canal.id);
 
   // Cliente respondeu citando uma mensagem: liga à mensagem citada, se for deste atendimento
@@ -270,6 +271,48 @@ async function registrarMensagemEntrada(canal, msg, nomePerfil) {
   });
   // 23505 = mensagem já registrada (reentrega da Meta)
   if (error && error.code !== '23505') throw error;
+}
+
+/**
+ * Pesquisa de satisfação (NPS): se há um atendimento encerrado aguardando nota (até 24 h) e o
+ * cliente respondeu só um número de 0 a 10, grava a nota nele, agradece e NÃO abre conversa nova.
+ * Qualquer outra resposta marca a pesquisa como ignorada e segue como conversa nova.
+ */
+async function registrarRespostaNps(canal, contato, msg) {
+  const { data: at, error } = await db().from('atendimentos')
+    .select('id, empresa_id')
+    .eq('contato_id', contato.id).eq('canal_id', canal.id)
+    .eq('status', 'encerrado').eq('nps_status', 'aguardando')
+    .gt('nps_enviado_em', new Date(Date.now() - 24 * 3600_000).toISOString())
+    .order('nps_enviado_em', { ascending: false }).limit(1).maybeSingle();
+  if (error) throw error;
+  if (!at) return false;
+
+  const texto = (msg.text?.body ?? msg.interactive?.button_reply?.title ?? msg.button?.text ?? '').trim();
+  const nota = /^(10|[0-9])$/.test(texto) ? Number(texto) : null;
+  if (nota === null) {
+    await db().from('atendimentos').update({ nps_status: 'ignorada' }).eq('id', at.id);
+    return false;
+  }
+
+  const { error: erroMsg } = await db().from('mensagens').insert({
+    atendimento_id: at.id, remetente_tipo: 'cliente', remetente_nome: contato.nome, conteudo: texto,
+    tipo: msg.type ?? 'text', status_leitura: 'entregue', wa_message_id: msg.id,
+    enviado_em: msg.timestamp ? new Date(Number(msg.timestamp) * 1000).toISOString() : new Date().toISOString(),
+  });
+  if (erroMsg?.code === '23505') return true; // reentrega da Meta
+  if (erroMsg) throw erroMsg;
+  await db().from('atendimentos')
+    .update({ nps_status: 'respondida', nps_nota: nota, nps_respondida_em: new Date().toISOString() }).eq('id', at.id);
+
+  const { data: emp } = await db().from('empresas').select('nps_agradecimento').eq('id', at.empresa_id).maybeSingle();
+  if (emp?.nps_agradecimento) {
+    await db().from('mensagens').insert({
+      atendimento_id: at.id, remetente_tipo: 'atendente', remetente_nome: 'Automático',
+      conteudo: emp.nps_agradecimento, status_leitura: 'pendente',
+    });
+  }
+  return true;
 }
 
 // DDIs mais comuns, do mais longo para o mais curto (para casar o prefixo certo)

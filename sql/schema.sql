@@ -399,6 +399,21 @@ alter table public.atendimentos add column if not exists fora_expediente_avisado
 alter table public.mensagens add column if not exists resposta_a uuid references public.mensagens (id) on delete set null;
 create index if not exists mensagens_resposta_idx on public.mensagens (resposta_a) where resposta_a is not null;
 
+-- Avaliação (NPS) ao encerrar
+alter table public.empresas add column if not exists nps_ativo boolean not null default false;
+alter table public.empresas add column if not exists nps_pergunta text not null
+  default 'De 0 a 10, quanto você recomendaria o nosso atendimento? Responda apenas com o número.'
+  check (char_length(nps_pergunta) between 1 and 500);
+alter table public.empresas add column if not exists nps_agradecimento text
+  default 'Obrigado pela sua avaliação! 💙'
+  check (nps_agradecimento is null or char_length(nps_agradecimento) <= 500);
+alter table public.motivos add column if not exists pesquisa_nps boolean not null default true;
+alter table public.atendimentos add column if not exists nps_status text
+  check (nps_status in ('aguardando', 'respondida', 'ignorada'));
+alter table public.atendimentos add column if not exists nps_enviado_em timestamptz;
+alter table public.atendimentos add column if not exists nps_nota smallint check (nps_nota between 0 and 10);
+alter table public.atendimentos add column if not exists nps_respondida_em timestamptz;
+
 -- Presença real: o front envia um "batimento" a cada minuto (registrar_presenca).
 -- Online = status_online (escolha da pessoa) e visto_em recente.
 alter table public.usuarios add column if not exists visto_em timestamptz;
@@ -1124,6 +1139,7 @@ drop function if exists public.encerrar_atendimento(uuid);
 create or replace function public.encerrar_atendimento(p_atendimento_id uuid, p_motivo_id uuid default null)
 returns void language plpgsql security definer set search_path = '' as $$
 declare v_eu public.usuarios := public.fn_exigir_usuario(); v_at public.atendimentos; v_motivo text;
+        v_pesquisa boolean := true; v_emp public.empresas;
 begin
   select * into v_at from public.atendimentos
   where id = p_atendimento_id and empresa_id = v_eu.empresa_id for update;
@@ -1133,7 +1149,7 @@ begin
   end if;
   -- Tabulação: se a empresa tem motivos de encerramento, um deles é obrigatório
   if p_motivo_id is not null then
-    select nome into v_motivo from public.motivos
+    select nome, pesquisa_nps into v_motivo, v_pesquisa from public.motivos
     where id = p_motivo_id and empresa_id = v_eu.empresa_id and tipo = 'encerramento' and ativo;
     if not found then raise exception 'Motivo de encerramento inválido.' using errcode = '22023'; end if;
   elsif exists (select 1 from public.motivos where empresa_id = v_eu.empresa_id and tipo = 'encerramento' and ativo) then
@@ -1142,6 +1158,14 @@ begin
   perform public.fn_registrar_sistema(p_atendimento_id,
     'Atendimento encerrado por ' || v_eu.nome || coalesce(' · Motivo: ' || v_motivo, ''));
   update public.atendimentos set status = 'encerrado', motivo_encerramento_id = p_motivo_id where id = p_atendimento_id;
+
+  -- Pesquisa de satisfação: empresa com NPS ligado, motivo que pede pesquisa e janela de 24 h aberta
+  select * into v_emp from public.empresas where id = v_eu.empresa_id;
+  if v_emp.nps_ativo and v_pesquisa and v_at.ultima_msg_cliente_em > now() - interval '24 hours' then
+    insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, conteudo, status_leitura)
+    values (p_atendimento_id, 'atendente', 'Automático', v_emp.nps_pergunta, 'pendente');
+    update public.atendimentos set nps_status = 'aguardando', nps_enviado_em = now() where id = p_atendimento_id;
+  end if;
 end $$;
 
 -- 5.5 Reabrir (volta para quem reabriu)
@@ -1293,7 +1317,8 @@ revoke all on all functions in schema public from public, anon, authenticated;
 
 grant select                        on public.empresas to authenticated;
 grant update (nome, saudacao_automatica, fila_mensagem, fila_intervalo_min,
-              horario_inicio, horario_fim, dias_semana, mensagem_fora_expediente) on public.empresas to authenticated;
+              horario_inicio, horario_fim, dias_semana, mensagem_fora_expediente,
+              nps_ativo, nps_pergunta, nps_agradecimento) on public.empresas to authenticated;
 
 grant select, delete                on public.usuarios to authenticated;
 grant update (nome, avatar_url, status_online, funcao, ativo) on public.usuarios to authenticated;
@@ -1335,7 +1360,7 @@ grant select, delete                on public.campos_personalizados to authentic
 grant insert (rotulo, ordem, ativo), update (rotulo, ordem, ativo) on public.campos_personalizados to authenticated;
 
 grant select, delete                on public.motivos to authenticated;
-grant insert (tipo, nome, ordem, ativo), update (nome, ordem, ativo) on public.motivos to authenticated;
+grant insert (tipo, nome, ordem, ativo, pesquisa_nps), update (nome, ordem, ativo, pesquisa_nps) on public.motivos to authenticated;
 
 grant select, delete                on public.etiquetas to authenticated;
 grant insert (nome, cor_identificacao), update (nome, cor_identificacao) on public.etiquetas to authenticated;

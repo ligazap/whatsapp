@@ -55,6 +55,7 @@ export function criarSupabaseFalso(inicial = {}) {
     in(c, vs) { this.filtros.push((r) => vs.includes(r[c])); return this; }
     is(c, v) { this.filtros.push((r) => (r[c] ?? null) === v); return this; }
     lt(c, v) { this.filtros.push((r) => r[c] != null && r[c] < v); return this; }
+    gt(c, v) { this.filtros.push((r) => r[c] != null && r[c] > v); return this; }
     order(c, { ascending = true } = {}) { this.ordem = { c, ascending }; return this; }
     limit(n) { this.limite = n; return this; }
     single() { this.unico = 'single'; return this; }

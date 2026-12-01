@@ -101,8 +101,8 @@ avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy co
 
 ### Testes (rode antes de todo commit que mexa no código)
 ```bash
-tests/sql/run.sh                 # banco: 137 de segurança + 16 de integração (Postgres local do hook)
-cd backend && npm test           # webhook: 29 testes, com Supabase falso e Meta simulada
+tests/sql/run.sh                 # banco: 139 de segurança + 16 de integração (Postgres local do hook)
+cd backend && npm test           # webhook: 32 testes, com Supabase falso e Meta simulada
 ```
 O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem.
 
@@ -204,8 +204,10 @@ select jobname, schedule, active from cron.job;
   (`transferir_atendimento(id, equipe, agente, motivo)`).
 - ✅ Etapa D, parte 9: responder com citação (`mensagens.resposta_a`, só do mesmo atendimento; saída com
   `context.message_id`, entrada lê `context.id` da Meta) e "Ler mais…" em mensagens longas.
+- ✅ Etapa D, parte 10: avaliação NPS ao encerrar (`empresas.nps_*`, `motivos.pesquisa_nps` — a Liga não
+  envia em "Atendimento Expirado" nem "Sem Resposta do Ativo"); a nota 0–10 respondida em até 24 h é
+  gravada no atendimento encerrado pelo backend (`registrarRespostaNps`), sem abrir conversa nova.
 - **Roteiro (mapeado a partir da estrutura do IZ.chat, ordem de prioridade):**
-  8. Avaliação (NPS) ao encerrar.
   9. Mídias: galeria (imagens, vídeos, áudios, arquivos), download, encaminhar, áudio gravado.
   10. Contatos: em atendimento/espera, recentes, grupos de contatos, vincular contatos.
   11. Perfil do agente (codinome mostrado ao cliente, ramal); respostas rápidas em grupos.
