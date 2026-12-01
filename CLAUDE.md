@@ -101,7 +101,7 @@ avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy co
 
 ### Testes (rode antes de todo commit que mexa no código)
 ```bash
-tests/sql/run.sh                 # banco: 139 de segurança + 24 de integração (Postgres local do hook)
+tests/sql/run.sh                 # banco: 150 de segurança + 24 de integração (Postgres local do hook)
 cd backend && npm test           # webhook: 37 testes, com Supabase falso e Meta simulada
 ```
 O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem.
@@ -213,9 +213,13 @@ select jobname, schedule, active from cron.job;
   Meta, então o Chrome mostra aviso); balões com imagem/áudio/vídeo/documento por link temporário; Galeria do
   contato. O backend baixa as mídias recebidas para o bucket e envia as nossas por link assinado (1 h).
   `js/midias.js`. Trigger valida o caminho (`fn_uuid_ou_nulo`) e define `tipo` pelo mime.
+- ✅ Etapa D, parte 12: módulo Contatos (ícone de pessoas na barra lateral, `js/contatos.js`): filtros Em
+  atendimento, Em espera, Recentes (30 dias), Todos e por grupo; pesquisa; novo contato; ficha com dados,
+  etiquetas, grupos, contatos vinculados e últimos atendimentos; conversar abre o ticket em andamento ou
+  inicia um novo. Tabelas `grupos_contatos` (gestores criam), `grupo_contato_membros` e `contato_vinculos`
+  (um registro por par, menor id primeiro). "Editar contato" no painel abre a mesma ficha.
 - **Roteiro (mapeado a partir da estrutura do IZ.chat, ordem de prioridade):**
   9. Mídias: falta encaminhar mensagem/mídia para outro atendimento.
-  10. Contatos: em atendimento/espera, recentes, grupos de contatos, vincular contatos.
   11. Perfil do agente (codinome mostrado ao cliente, ramal); respostas rápidas em grupos.
   12. Relatórios (TMA, TME, volume, motivos de encerramento, NPS); acabamento comercial.
   13. Acabamento técnico: Configurações completas (canais, departamentos, equipe), mover funções

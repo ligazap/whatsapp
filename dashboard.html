@@ -229,6 +229,36 @@
         </div>
       </div>
     </aside>
+
+    <!-- ================= Módulo Contatos ================= -->
+    <section id="view-contatos" class="hidden flex-1 min-w-0 flex min-h-0">
+      <aside class="w-56 shrink-0 bg-lista border-r border-borda flex flex-col min-h-0 py-3 gap-0.5">
+        <h2 class="px-4 pb-2 text-lg font-semibold">Contatos</h2>
+        <button type="button" class="filtro-contatos" data-filtro-contatos="em_atendimento"><span data-icone="mensagem" data-icone-classe="w-4 h-4"></span><span class="flex-1">Em atendimento</span><span id="cont-em-atendimento" class="text-xs text-suave">0</span></button>
+        <button type="button" class="filtro-contatos" data-filtro-contatos="em_espera"><span data-icone="relogio" data-icone-classe="w-4 h-4"></span><span class="flex-1">Em espera</span><span id="cont-em-espera" class="text-xs text-suave">0</span></button>
+        <button type="button" class="filtro-contatos" data-filtro-contatos="recentes"><span data-icone="historico" data-icone-classe="w-4 h-4"></span><span class="flex-1">Recentes</span></button>
+        <button type="button" class="filtro-contatos" data-filtro-contatos="todos"><span data-icone="usuarios" data-icone-classe="w-4 h-4"></span><span class="flex-1">Todos os contatos</span></button>
+        <div class="flex items-center justify-between px-4 pt-4 pb-1">
+          <span class="secao-titulo">Grupos</span>
+          <button id="btn-novo-grupo" type="button" class="btn-icone" title="Novo grupo"><span data-icone="mais" data-icone-classe="w-4 h-4"></span></button>
+        </div>
+        <div id="lista-grupos-contatos" class="flex-1 overflow-y-auto space-y-0.5"></div>
+      </aside>
+      <div class="flex-1 min-w-0 flex flex-col min-h-0 bg-painel">
+        <header class="flex flex-wrap items-center gap-3 px-5 py-3 border-b border-borda">
+          <h3 id="contatos-titulo" class="text-base font-semibold mr-auto">Em atendimento</h3>
+          <label class="campo-busca w-72 max-w-full">
+            <input id="busca-contatos" type="search" placeholder="Pesquisar nome ou telefone" autocomplete="off" />
+            <span data-icone="busca" data-icone-classe="w-4 h-4 text-suave"></span>
+          </label>
+          <button id="btn-novo-contato" type="button" class="btn btn-primario btn-sm"><span data-icone="mais" data-icone-classe="w-4 h-4"></span>Novo contato</button>
+        </header>
+        <div class="flex-1 overflow-y-auto px-5 py-3">
+          <div id="tabela-contatos"></div>
+          <div class="text-center py-3"><button id="btn-mais-contatos" type="button" class="btn btn-secundario btn-sm hidden">Carregar mais</button></div>
+        </div>
+      </div>
+    </section>
   </div>
 
   <!-- ================= Modal: Iniciar conversa ================= -->
@@ -386,38 +416,85 @@
   </div>
 
   <!-- ================= Modal: Edição do contato ================= -->
-  <div id="modal-contato" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="titulo-modal-contato">
-    <div class="modal-caixa max-w-lg">
+  <div id="modal-ficha-contato" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="ficha-titulo">
+    <div class="modal-caixa max-w-2xl">
       <header class="modal-cabecalho">
-        <div>
-          <h3 id="titulo-modal-contato" class="text-base font-semibold">Edição do contato</h3>
-          <p class="text-xs text-suave mt-0.5">Telefone: <span id="contato-telefone-fixo" class="font-medium"></span> (o número não pode ser alterado)</p>
+        <div class="flex items-center gap-3 min-w-0">
+          <span id="ficha-avatar" class="avatar"></span>
+          <div class="min-w-0">
+            <h3 id="ficha-titulo" class="text-base font-semibold truncate"></h3>
+            <p class="text-xs text-suave mt-0.5"><span id="ficha-telefone"></span> (o número não pode ser alterado)</p>
+          </div>
         </div>
         <button type="button" class="btn-icone -mr-2 -mt-1" data-fechar-modal title="Fechar"><span data-icone="fechar"></span></button>
       </header>
-      <div class="modal-corpo">
-        <div>
-          <form id="form-contato" class="space-y-3">
+      <div class="modal-corpo max-h-[70vh] overflow-y-auto">
+        <form id="form-ficha" class="grid md:grid-cols-2 gap-x-5 gap-y-3">
+          <div class="space-y-3">
+            <div><label class="rotulo" for="ficha-nome">Nome</label><input id="ficha-nome" class="campo campo-sm" maxlength="120" required /></div>
+            <div><label class="rotulo" for="ficha-email">E-mail</label><input id="ficha-email" type="email" class="campo campo-sm" maxlength="160" placeholder="cliente@email.com" /></div>
+            <div><label class="rotulo" for="ficha-observacoes">Observações</label><textarea id="ficha-observacoes" rows="3" class="campo campo-sm resize-none"></textarea></div>
+            <div><span class="rotulo">Etiquetas</span><div id="ficha-etiquetas" class="flex flex-wrap gap-1.5"></div></div>
+            <div><span class="rotulo">Grupos</span><div id="ficha-grupos" class="flex flex-wrap gap-1.5"></div></div>
+          </div>
+          <div class="space-y-3 min-w-0">
             <div>
-              <label class="rotulo" for="det-nome">Nome</label>
-              <input id="det-nome" class="campo campo-sm" maxlength="120" />
+              <span class="rotulo">Contatos vinculados</span>
+              <div id="ficha-vinculos" class="space-y-1.5"></div>
+              <div class="mt-2 flex gap-1.5">
+                <input id="busca-vinculo" class="campo campo-sm flex-1" placeholder="Vincular: nome ou telefone" autocomplete="off" />
+                <input id="relacao-vinculo" class="campo campo-sm w-32" maxlength="40" placeholder="Relação (opcional)" />
+              </div>
+              <div id="resultado-vinculo" class="mt-1"></div>
+              <p class="text-[11px] text-suave mt-1">Ex.: paciente e responsável, ou dois números da mesma pessoa.</p>
             </div>
-            <div>
-              <label class="rotulo" for="det-email">E-mail</label>
-              <input id="det-email" type="email" class="campo campo-sm" maxlength="160" placeholder="cliente@email.com" />
-            </div>
-            <div>
-              <label class="rotulo" for="det-observacoes">Observações</label>
-              <textarea id="det-observacoes" rows="3" class="campo campo-sm resize-none" placeholder="Observações sobre o contato"></textarea>
-            </div>
-            <div>
-              <span class="rotulo">Etiquetas</span>
-              <div id="contato-etiquetas" class="flex flex-wrap gap-1.5"></div>
-            </div>
-            <div class="flex justify-end"><button id="btn-salvar-contato" type="submit" class="btn btn-primario">Salvar</button></div>
-          </form>
-        </div>
+            <div><span class="rotulo">Últimos atendimentos</span><div id="ficha-atendimentos" class="space-y-1"></div></div>
+          </div>
+          <div class="md:col-span-2 flex flex-wrap gap-2 justify-end pt-1">
+            <button id="btn-ficha-excluir" type="button" class="btn btn-secundario text-red-500 mr-auto">Excluir contato</button>
+            <button id="btn-ficha-conversa" type="button" class="btn btn-secundario"><span data-icone="mensagem" data-icone-classe="w-4 h-4"></span>Conversar</button>
+            <button id="btn-salvar-ficha" type="submit" class="btn btn-primario">Salvar</button>
+          </div>
+        </form>
       </div>
+    </div>
+  </div>
+
+  <div id="modal-novo-contato" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="titulo-novo-contato">
+    <div class="modal-caixa max-w-md">
+      <header class="modal-cabecalho">
+        <h3 id="titulo-novo-contato" class="text-base font-semibold">Novo contato</h3>
+        <button type="button" class="btn-icone -mr-2 -mt-1" data-fechar-modal title="Fechar"><span data-icone="fechar"></span></button>
+      </header>
+      <form id="form-novo-contato" class="modal-corpo space-y-3">
+        <div><label class="rotulo" for="novo-contato-nome">Nome</label><input id="novo-contato-nome" class="campo campo-sm" maxlength="120" required /></div>
+        <div class="flex gap-2">
+          <div class="w-20"><label class="rotulo" for="novo-contato-ddi">DDI</label><input id="novo-contato-ddi" class="campo campo-sm" value="55" maxlength="4" inputmode="numeric" /></div>
+          <div class="flex-1"><label class="rotulo" for="novo-contato-numero">DDD + número</label><input id="novo-contato-numero" class="campo campo-sm" maxlength="20" inputmode="numeric" placeholder="84933005713" required /></div>
+        </div>
+        <p id="erro-novo-contato" class="erro hidden"></p>
+        <div class="flex justify-end"><button type="submit" class="btn btn-primario">Criar contato</button></div>
+      </form>
+    </div>
+  </div>
+
+  <div id="modal-grupo" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="titulo-modal-grupo">
+    <div class="modal-caixa max-w-md">
+      <header class="modal-cabecalho">
+        <h3 id="titulo-modal-grupo" class="text-base font-semibold">Novo grupo de contatos</h3>
+        <button type="button" class="btn-icone -mr-2 -mt-1" data-fechar-modal title="Fechar"><span data-icone="fechar"></span></button>
+      </header>
+      <form id="form-grupo" class="modal-corpo space-y-3">
+        <div class="flex gap-2 items-end">
+          <div class="flex-1"><label class="rotulo" for="grupo-nome">Nome</label><input id="grupo-nome" class="campo campo-sm" maxlength="60" required /></div>
+          <div><label class="rotulo" for="grupo-cor">Cor</label><input id="grupo-cor" type="color" class="h-9 w-12 rounded border border-borda" value="#00a884" /></div>
+        </div>
+        <p id="erro-grupo" class="erro hidden"></p>
+        <div class="flex justify-end gap-2">
+          <button id="btn-apagar-grupo" type="button" class="btn btn-secundario text-red-500 mr-auto">Apagar grupo</button>
+          <button type="submit" class="btn btn-primario">Salvar</button>
+        </div>
+      </form>
     </div>
   </div>
 

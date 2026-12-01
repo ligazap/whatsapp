@@ -10,6 +10,7 @@ import { iniciarRealtime } from './realtime.js';
 import { inicializarModalAtendimento, abrirModalAtendimento } from './modal-atendimento.js';
 import { inicializarRespostas, carregarRespostas } from './respostas.js';
 import { inicializarEmojis } from './emojis.js';
+import { inicializarContatos, mostrarContatos, abrirFicha } from './contatos.js';
 import { inicializarMidias, htmlMidia, textoVisivel, hidratarMidias, abrirGaleria, limpar as limparAnexos } from './midias.js';
 import { alternarTema } from './tema.js';
 import { janelaAberta, carregarModelos, preencherSeletor, montarCampos, lerParametros, validarParametros } from './modelos.js';
@@ -914,9 +915,6 @@ function renderizarDetalhesContato() {
   const aberto = new Date(a.criado_em);
   $('det-aberto').textContent = `📅 ${aberto.toLocaleDateString('pt-BR')}   🕑 ${formatarHora(a.criado_em)}`;
   $('det-canal').textContent = a.canal ? `${a.canal.nome}${a.canal.numero_whatsapp ? ` · ${a.canal.numero_whatsapp}` : ''}` : '';
-  $('det-nome').value = c.nome ?? '';
-  $('det-email').value = c.email ?? '';
-  $('det-observacoes').value = c.observacoes ?? '';
 }
 
 // ---------------------------------------------------------------------------
@@ -986,48 +984,13 @@ function renderizarInfoTicket() {
     .join('');
 }
 
-async function salvarContato(ev) {
-  ev.preventDefault();
-  const a = atual();
-  if (!a?.contato) return;
-  const dados = {
-    nome: $('det-nome').value.trim() || a.contato.nome,
-    email: $('det-email').value.trim() || null,
-    observacoes: $('det-observacoes').value.trim() || null,
-  };
-  const botao = $('btn-salvar-contato');
-  botao.disabled = true;
-  const { error } = await supabase.from('contatos').update(dados).eq('id', a.contato.id);
-  if (error) { botao.disabled = false; return toast(`Erro ao salvar contato: ${error.message}`, 'erro'); }
-
-  // Etiquetas: aplica só a diferença
-  const antes = estado.contatoEtiquetas.get(a.contato_id) ?? new Set();
-  const depois = new Set([...document.querySelectorAll('#contato-etiquetas .marcada')].map((el) => el.dataset.etiqueta));
-  const novas = [...depois].filter((id) => !antes.has(id));
-  const removidas = [...antes].filter((id) => !depois.has(id));
-  const erros = [];
-  if (novas.length) {
-    const r = await supabase.from('contato_etiquetas').insert(novas.map((etiqueta_id) => ({ contato_id: a.contato_id, etiqueta_id })));
-    if (r.error) erros.push(r.error.message);
-  }
-  if (removidas.length) {
-    const r = await supabase.from('contato_etiquetas').delete().eq('contato_id', a.contato_id).in('etiqueta_id', removidas);
-    if (r.error) erros.push(r.error.message);
-  }
-  botao.disabled = false;
-  if (erros.length) toast(`Etiquetas: ${erros[0]}`, 'erro');
-  else estado.contatoEtiquetas.set(a.contato_id, depois);
-  fecharModal($('modal-contato'));
-  renderizarInfoTicket();
-
-  // Atualiza o contato em todos os tickets carregados
+/** Depois de salvar na ficha: atualiza o contato em todos os tickets carregados. */
+function aoAlterarContato(c) {
   for (const at of estado.atendimentos.values()) {
-    if (at.contato?.id === a.contato.id) at.contato = { ...at.contato, ...dados };
+    if (at.contato?.id === c.id) at.contato = { ...at.contato, nome: c.nome, email: c.email, observacoes: c.observacoes };
   }
   renderizarLista();
-  renderizarCabecalho();
-  renderizarDetalhesContato();
-  toast('Contato atualizado.', 'sucesso');
+  if (atual()) { renderizarCabecalho(); renderizarDetalhesContato(); renderizarInfoTicket(); }
 }
 
 // ---------------------------------------------------------------------------
@@ -1421,17 +1384,17 @@ function fecharMenus() {
 // ---------------------------------------------------------------------------
 // Edição do contato (com etiquetas)
 // ---------------------------------------------------------------------------
+/** Alterna entre os módulos Atendimentos e Contatos. */
+function trocarView(v) {
+  document.body.classList.toggle('modo-contatos', v === 'contatos');
+  $('view-contatos').classList.toggle('hidden', v !== 'contatos');
+  document.querySelectorAll('.rail-btn[data-view]').forEach((b) => b.classList.toggle('ativo', b.dataset.view === v));
+  if (v === 'contatos') mostrarContatos();
+}
+
 function abrirEdicaoContato() {
   const a = atual();
-  if (!a) return;
-  renderizarDetalhesContato();
-  $('contato-telefone-fixo').textContent = formatarTelefone(a.contato?.ddi, a.contato?.numero_telefone);
-  const marcadas = estado.contatoEtiquetas.get(a.contato_id) ?? new Set();
-  $('contato-etiquetas').innerHTML = estado.etiquetas.length
-    ? estado.etiquetas.map((e) => `<button type="button" class="etiqueta etiqueta-opcao ${marcadas.has(e.id) ? 'marcada' : ''}"
-        data-etiqueta="${e.id}" style="--etq-cor:${escaparHtml(e.cor_identificacao)}">${escaparHtml(e.nome)}</button>`).join('')
-    : `<p class="text-xs text-suave">Nenhuma etiqueta criada.${ehGestor() ? ' Crie em ⚙️ Configurações → Etiquetas.' : ''}</p>`;
-  abrirModal($('modal-contato'));
+  if (a?.contato) abrirFicha({ ...a.contato, id: a.contato_id });
 }
 
 // ---------------------------------------------------------------------------
@@ -1783,7 +1746,6 @@ function vincularEventos() {
   $('btn-voltar').addEventListener('click', fecharChat);
   $('btn-detalhes').addEventListener('click', () => { estado.detalhesAbertos = !estado.detalhesAbertos; aplicarVisibilidadeDetalhes(); });
   $('btn-fechar-detalhes').addEventListener('click', () => { estado.detalhesAbertos = false; aplicarVisibilidadeDetalhes(); });
-  $('form-contato').addEventListener('submit', salvarContato);
 
   const input = $('input-mensagem');
   $('form-mensagem').addEventListener('submit', enviarMensagem);
@@ -1797,10 +1759,25 @@ function vincularEventos() {
   $('btn-sair-mobile').addEventListener('click', logout);
 
   document.querySelectorAll('.rail-btn[data-view]').forEach((b) => b.addEventListener('click', () => {
-    if (b.dataset.view === 'atendimentos') return;
-    if (b.dataset.view === 'configuracoes' && ehGestor()) return abrirConfig();
+    const v = b.dataset.view;
+    if (v === 'atendimentos' || v === 'contatos') return trocarView(v);
+    if (v === 'configuracoes' && ehGestor()) return abrirConfig();
     toast(`O módulo "${b.title}" chega na próxima etapa do projeto.`, 'info');
   }));
+  inicializarContatos({
+    ehGestor,
+    etiquetas: () => estado.etiquetas,
+    contatoEtiquetas: () => estado.contatoEtiquetas,
+    aoAlterarContato,
+    abrirAtendimento: async (id) => {
+      trocarView('atendimentos');
+      if (!estado.atendimentos.has(id)) await recarregarAtendimento(id);
+      if (!estado.atendimentos.has(id)) return toast('Você não tem acesso a este atendimento.', 'aviso');
+      trocarAba(estado.atendimentos.get(id).status === 'encerrado' ? 'encerrados' : 'meus');
+      await selecionarAtendimento(id);
+    },
+    iniciarConversa: (preset) => { trocarView('atendimentos'); abrirModalAtendimento(preset); },
+  });
   $('form-convite').addEventListener('submit', enviarConvite);
   document.querySelectorAll('[data-config]').forEach((b) => b.addEventListener('click', () => trocarAbaConfig(b.dataset.config)));
   $('btn-salvar-saudacao').addEventListener('click', salvarSaudacao);
@@ -1835,7 +1812,6 @@ function vincularEventos() {
   $('minhas-equipes').addEventListener('click', alternarEquipe);
   $('historico-filtros').addEventListener('submit', carregarLinhaDoTempo);
   $('btn-editar-contato').addEventListener('click', abrirEdicaoContato);
-  $('contato-etiquetas').addEventListener('click', (ev) => ev.target.closest('[data-etiqueta]')?.classList.toggle('marcada'));
   $('menu-contexto').addEventListener('click', executarAcaoMenu);
   $('form-etiqueta').addEventListener('submit', criarEtiqueta);
   $('lista-etiquetas-config').addEventListener('click', apagarEtiqueta);

@@ -337,6 +337,43 @@ create table if not exists public.contato_etiquetas (
   foreign key (etiqueta_id, empresa_id) references public.etiquetas (id, empresa_id) on delete cascade
 );
 
+-- Grupos de contatos (ex.: "Pacientes em tratamento", "Fornecedores"); gestores criam, a equipe inclui contatos
+create table if not exists public.grupos_contatos (
+  id                uuid primary key default gen_random_uuid(),
+  empresa_id        uuid not null references public.empresas (id) on delete cascade,
+  nome              text not null check (char_length(btrim(nome)) between 1 and 60),
+  cor_identificacao text not null default '#00a884' check (cor_identificacao ~ '^#[0-9a-fA-F]{6}$'),
+  criado_em         timestamptz not null default now(),
+  unique (empresa_id, nome),
+  unique (id, empresa_id)
+);
+
+create table if not exists public.grupo_contato_membros (
+  grupo_id   uuid not null,
+  contato_id uuid not null,
+  empresa_id uuid not null references public.empresas (id) on delete cascade,
+  criado_em  timestamptz not null default now(),
+  primary key (grupo_id, contato_id),
+  foreign key (grupo_id, empresa_id)   references public.grupos_contatos (id, empresa_id) on delete cascade,
+  foreign key (contato_id, empresa_id) references public.contatos (id, empresa_id) on delete cascade
+);
+create index if not exists grupo_contato_membros_contato_idx on public.grupo_contato_membros (contato_id);
+
+-- Contatos vinculados (ex.: paciente e responsável, dois números da mesma pessoa).
+-- Um registro por par, com o menor id primeiro, para não duplicar o vínculo.
+create table if not exists public.contato_vinculos (
+  contato_id   uuid not null,
+  vinculado_id uuid not null,
+  empresa_id   uuid not null references public.empresas (id) on delete cascade,
+  relacao      text check (relacao is null or char_length(relacao) <= 40),
+  criado_em    timestamptz not null default now(),
+  primary key (contato_id, vinculado_id),
+  check (contato_id < vinculado_id),
+  foreign key (contato_id, empresa_id)   references public.contatos (id, empresa_id) on delete cascade,
+  foreign key (vinculado_id, empresa_id) references public.contatos (id, empresa_id) on delete cascade
+);
+create index if not exists contato_vinculos_vinculado_idx on public.contato_vinculos (vinculado_id);
+
 -- O atendente escolhe de quais equipes (departamentos) recebe a fila
 alter table public.usuario_departamentos add column if not exists recebendo boolean not null default true;
 
@@ -601,7 +638,8 @@ do $$
 declare t text;
 begin
   foreach t in array array['departamentos', 'usuario_departamentos', 'canais', 'contatos', 'respostas_rapidas',
-                           'etiquetas', 'contato_etiquetas', 'motivos', 'campos_personalizados'] loop
+                           'etiquetas', 'contato_etiquetas', 'motivos', 'campos_personalizados',
+                           'grupos_contatos', 'grupo_contato_membros', 'contato_vinculos'] loop
     execute format('drop trigger if exists trg_%s_empresa on public.%I', t, t);
     execute format('create trigger trg_%s_empresa before insert on public.%I
                     for each row execute function public.fn_forcar_empresa()', t, t);
@@ -1405,6 +1443,12 @@ grant select, delete                on public.etiquetas to authenticated;
 grant insert (nome, cor_identificacao), update (nome, cor_identificacao) on public.etiquetas to authenticated;
 grant select, delete                on public.contato_etiquetas to authenticated;
 grant insert (contato_id, etiqueta_id) on public.contato_etiquetas to authenticated;
+grant select, delete                on public.grupos_contatos to authenticated;
+grant insert (nome, cor_identificacao), update (nome, cor_identificacao) on public.grupos_contatos to authenticated;
+grant select, delete                on public.grupo_contato_membros to authenticated;
+grant insert (grupo_id, contato_id) on public.grupo_contato_membros to authenticated;
+grant select, delete                on public.contato_vinculos to authenticated;
+grant insert (contato_id, vinculado_id, relacao), update (relacao) on public.contato_vinculos to authenticated;
 grant insert (atendimento_id, texto) on public.anotacoes to authenticated;
 
 -- Modelos: só leitura (o backend sincroniza com a Meta)
@@ -1462,6 +1506,9 @@ alter table public.etiquetas             enable row level security;
 alter table public.motivos               enable row level security;
 alter table public.campos_personalizados enable row level security;
 alter table public.contato_etiquetas     enable row level security;
+alter table public.grupos_contatos       enable row level security;
+alter table public.grupo_contato_membros enable row level security;
+alter table public.contato_vinculos      enable row level security;
 
 -- Remove políticas antigas (permite reexecutar o script)
 do $$
@@ -1473,7 +1520,8 @@ begin
                                'canais_segredos','contatos','atendimentos','mensagens','convites',
                                'atendimentos_sinais','modelos_mensagem','respostas_rapidas','anotacoes',
                                'etiquetas','contato_etiquetas','motivos',
-                               'campos_personalizados')
+                               'campos_personalizados','grupos_contatos','grupo_contato_membros',
+                               'contato_vinculos')
   loop
     execute format('drop policy if exists %I on public.%I', p.policyname, p.tablename);
   end loop;
@@ -1631,6 +1679,34 @@ create policy contato_etiquetas_select on public.contato_etiquetas for select to
 create policy contato_etiquetas_insert on public.contato_etiquetas for insert to authenticated
   with check (empresa_id = (select public.fn_empresa_atual()));
 create policy contato_etiquetas_delete on public.contato_etiquetas for delete to authenticated
+  using (empresa_id = (select public.fn_empresa_atual()));
+
+-- GRUPOS DE CONTATOS: a equipe vê e inclui contatos; admin/supervisor criam, editam e apagam grupos
+create policy grupos_contatos_select on public.grupos_contatos for select to authenticated
+  using (empresa_id = (select public.fn_empresa_atual()));
+create policy grupos_contatos_insert on public.grupos_contatos for insert to authenticated
+  with check (empresa_id = (select public.fn_empresa_atual()) and (select public.fn_is_gestor()));
+create policy grupos_contatos_update on public.grupos_contatos for update to authenticated
+  using (empresa_id = (select public.fn_empresa_atual()) and (select public.fn_is_gestor()))
+  with check (empresa_id = (select public.fn_empresa_atual()));
+create policy grupos_contatos_delete on public.grupos_contatos for delete to authenticated
+  using (empresa_id = (select public.fn_empresa_atual()) and (select public.fn_is_gestor()));
+create policy grupo_contato_membros_select on public.grupo_contato_membros for select to authenticated
+  using (empresa_id = (select public.fn_empresa_atual()));
+create policy grupo_contato_membros_insert on public.grupo_contato_membros for insert to authenticated
+  with check (empresa_id = (select public.fn_empresa_atual()));
+create policy grupo_contato_membros_delete on public.grupo_contato_membros for delete to authenticated
+  using (empresa_id = (select public.fn_empresa_atual()));
+
+-- VÍNCULOS ENTRE CONTATOS: a equipe da empresa vê, cria, edita a relação e desfaz
+create policy contato_vinculos_select on public.contato_vinculos for select to authenticated
+  using (empresa_id = (select public.fn_empresa_atual()));
+create policy contato_vinculos_insert on public.contato_vinculos for insert to authenticated
+  with check (empresa_id = (select public.fn_empresa_atual()));
+create policy contato_vinculos_update on public.contato_vinculos for update to authenticated
+  using (empresa_id = (select public.fn_empresa_atual()))
+  with check (empresa_id = (select public.fn_empresa_atual()));
+create policy contato_vinculos_delete on public.contato_vinculos for delete to authenticated
   using (empresa_id = (select public.fn_empresa_atual()));
 
 -- SINAIS: toda a equipe da empresa (só id + status, sem dados do cliente)

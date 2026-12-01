@@ -418,6 +418,40 @@ select teste.falha('outra empresa não etiqueta contato de A',
   format($$insert into public.contato_etiquetas (contato_id, etiqueta_id) values (%L, %L)$$, :'ct_carla', :'etq'), 'violates');
 reset role;
 
+-- Grupos de contatos e vínculos
+select id as ct_outro from public.contatos where empresa_id = :'emp_a' and id <> :'ct_carla' order by id limit 1 \gset
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select teste.passa('gestor cria grupo de contatos', $$insert into public.grupos_contatos (nome) values ('Pacientes em tratamento')$$);
+select id as grp from public.grupos_contatos where nome = 'Pacientes em tratamento' \gset
+reset role;
+select funcao as funcao_sergio from public.usuarios where email = 'sergio@loja-a.com' \gset
+select set_config('request.jwt.claim.sub', teste.uid('sergio@loja-a.com'), false);
+update public.usuarios set funcao = 'atendente' where email = 'sergio@loja-a.com';
+set role authenticated;
+select teste.falha('atendente não cria grupo', $$insert into public.grupos_contatos (nome) values ('Meu grupo')$$, 'row-level security');
+select teste.passa('atendente inclui contato no grupo', format($$insert into public.grupo_contato_membros (grupo_id, contato_id) values (%L, %L)$$, :'grp', :'ct_carla'));
+select teste.ok('membro do grupo fica na empresa do grupo',
+  (select empresa_id = :'emp_a'::uuid from public.grupo_contato_membros where contato_id = :'ct_carla'));
+delete from public.grupos_contatos where id = :'grp';
+select teste.ok('atendente não apaga grupo', exists (select 1 from public.grupos_contatos where id = :'grp'));
+select teste.passa('atendente vincula dois contatos', format($$insert into public.contato_vinculos (contato_id, vinculado_id, relacao) values (%L, %L, 'Responsável')$$,
+  least(:'ct_carla'::uuid, :'ct_outro'::uuid), greatest(:'ct_carla'::uuid, :'ct_outro'::uuid)));
+select teste.falha('vínculo repetido na ordem inversa é recusado', format($$insert into public.contato_vinculos (contato_id, vinculado_id) values (%L, %L)$$,
+  greatest(:'ct_carla'::uuid, :'ct_outro'::uuid), least(:'ct_carla'::uuid, :'ct_outro'::uuid)), 'check');
+select teste.falha('atendente não muda a empresa do vínculo', $$update public.contato_vinculos set empresa_id = gen_random_uuid()$$, 'permission denied');
+reset role;
+update public.usuarios set funcao = :'funcao_sergio' where email = 'sergio@loja-a.com';
+select set_config('request.jwt.claim.sub', teste.uid('bruno@loja-b.com'), false);
+set role authenticated;
+select teste.ok('outra empresa não vê grupos, membros nem vínculos de A',
+  (select count(*) = 0 from public.grupos_contatos) and (select count(*) = 0 from public.grupo_contato_membros)
+  and (select count(*) = 0 from public.contato_vinculos));
+select teste.falha('outra empresa não põe contato de A no próprio grupo', format($$insert into public.grupo_contato_membros (grupo_id, contato_id) values (%L, %L)$$, :'grp', :'ct_carla'), 'violates');
+select teste.falha('outra empresa não vincula contatos de A', format($$insert into public.contato_vinculos (contato_id, vinculado_id) values (%L, %L)$$,
+  least(:'ct_carla'::uuid, :'ct_outro'::uuid), greatest(:'ct_carla'::uuid, :'ct_outro'::uuid)), 'violates');
+reset role;
+
 -- Atendente que desliga a equipe deixa de ver a fila dela
 insert into public.usuario_departamentos (empresa_id, usuario_id, departamento_id)
 select :'emp_a', u.id, d.id from public.usuarios u, public.departamentos d
