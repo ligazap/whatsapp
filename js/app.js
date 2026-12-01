@@ -1097,6 +1097,7 @@ function iniciarPresenca() {
 function trocarAbaConfig(aba) {
   document.querySelectorAll('[data-config]').forEach((b) => b.classList.toggle('ativa', b.dataset.config === aba));
   document.querySelectorAll('[data-painel-config]').forEach((p) => p.classList.toggle('hidden', p.dataset.painelConfig !== aba));
+  document.querySelector('.config-conteudo')?.scrollTo({ top: 0 });
 }
 
 async function abrirConfig(aba = 'respostas') {

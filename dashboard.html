@@ -759,42 +759,90 @@
 
   <!-- ================= Modal: Convidar pessoa (admin) ================= -->
   <div id="modal-convite" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="titulo-modal-convite">
-    <div class="modal-caixa max-w-2xl">
+    <div class="modal-caixa config-caixa">
       <header class="modal-cabecalho">
         <div>
-          <h3 id="titulo-modal-convite" class="text-base font-semibold">Configurações</h3>
-          <p class="text-xs text-suave mt-0.5">Usuários, equipes, canais, respostas, motivos, horários e mensagens automáticas.</p>
+          <h3 id="titulo-modal-convite" class="text-lg font-semibold flex items-center gap-2"><span data-icone="ajustes" data-icone-classe="w-5 h-5"></span>Configurações</h3>
+          <p class="text-xs text-suave mt-0.5">Tudo o que define como o LigaZap funciona na sua empresa. Escolha um assunto no menu à esquerda; cada seção explica o que faz e quem pode alterar.</p>
         </div>
-        <button type="button" class="btn-icone -mr-2 -mt-1" data-fechar-modal title="Fechar"><span data-icone="fechar"></span></button>
+        <button type="button" class="btn-icone -mr-2 -mt-1" data-fechar-modal title="Fechar (Esc)"><span data-icone="fechar"></span></button>
       </header>
-      <div class="abas px-3" role="tablist">
-        <button type="button" class="aba ativa" data-config="respostas">Respostas rápidas</button>
-        <button type="button" class="aba" data-config="etiquetas">Etiquetas</button>
-        <button type="button" class="aba" data-config="equipe" data-so-admin>Usuários</button>
-        <button type="button" class="aba" data-config="equipes">Equipes</button>
-        <button type="button" class="aba" data-config="canais" data-so-admin>Canais</button>
-        <button type="button" class="aba" data-config="motivos">Motivos</button>
-        <button type="button" class="aba" data-config="variaveis">Variáveis</button>
-        <button type="button" class="aba" data-config="horarios" data-so-admin>Horários</button>
-        <button type="button" class="aba" data-config="saudacao" data-so-admin>Automáticas</button>
-        <button type="button" class="aba" data-config="privacidade" data-so-admin>Privacidade</button>
-      </div>
+      <div class="config-corpo">
+        <nav class="config-nav" aria-label="Seções das configurações">
+          <p class="config-grupo">Atendimento</p>
+          <button type="button" class="config-item ativa" data-config="respostas">
+            <span class="config-item-icone" data-icone="nota" data-icone-classe="w-5 h-5"></span>
+            <span class="min-w-0"><b>Respostas rápidas</b><small>Textos prontos com "/"</small></span>
+          </button>
+          <button type="button" class="config-item" data-config="etiquetas">
+            <span class="config-item-icone" data-icone="etiqueta" data-icone-classe="w-5 h-5"></span>
+            <span class="min-w-0"><b>Etiquetas</b><small>Marcadores de contatos</small></span>
+          </button>
+          <button type="button" class="config-item" data-config="motivos">
+            <span class="config-item-icone" data-icone="check" data-icone-classe="w-5 h-5"></span>
+            <span class="min-w-0"><b>Motivos</b><small>Encerramento e pausa</small></span>
+          </button>
+          <button type="button" class="config-item" data-config="variaveis">
+            <span class="config-item-icone" data-icone="copiar" data-icone-classe="w-5 h-5"></span>
+            <span class="min-w-0"><b>Variáveis</b><small>Campos de cada atendimento</small></span>
+          </button>
+          <p class="config-grupo">Pessoas</p>
+          <button type="button" class="config-item" data-config="equipe" data-so-admin>
+            <span class="config-item-icone" data-icone="usuarios" data-icone-classe="w-5 h-5"></span>
+            <span class="min-w-0"><b>Usuários e convites</b><small>Acessos e funções</small></span>
+          </button>
+          <button type="button" class="config-item" data-config="equipes">
+            <span class="config-item-icone" data-icone="caixa" data-icone-classe="w-5 h-5"></span>
+            <span class="min-w-0"><b>Equipes (filas)</b><small>Quem atende cada fila</small></span>
+          </button>
+          <p class="config-grupo" data-so-admin>WhatsApp</p>
+          <button type="button" class="config-item" data-config="canais" data-so-admin>
+            <span class="config-item-icone" data-icone="whatsapp" data-icone-classe="w-5 h-5"></span>
+            <span class="min-w-0"><b>Canais</b><small>Números e token da Meta</small></span>
+          </button>
+          <button type="button" class="config-item" data-config="horarios" data-so-admin>
+            <span class="config-item-icone" data-icone="relogio" data-icone-classe="w-5 h-5"></span>
+            <span class="min-w-0"><b>Horário de atendimento</b><small>Expediente e aviso</small></span>
+          </button>
+          <button type="button" class="config-item" data-config="saudacao" data-so-admin>
+            <span class="config-item-icone" data-icone="enviar" data-icone-classe="w-5 h-5"></span>
+            <span class="min-w-0"><b>Mensagens automáticas</b><small>Saudação, fila, NPS</small></span>
+          </button>
+          <p class="config-grupo" data-so-admin>Segurança</p>
+          <button type="button" class="config-item" data-config="privacidade" data-so-admin>
+            <span class="config-item-icone" data-icone="cadeado" data-icone-classe="w-5 h-5"></span>
+            <span class="min-w-0"><b>Privacidade (LGPD)</b><small>Prazo de guarda e registro</small></span>
+          </button>
+        </nav>
 
-      <div data-painel-config="respostas" class="modal-corpo space-y-3">
-        <div id="lista-respostas-config" class="space-y-1 max-h-60 overflow-y-auto"></div>
-        <form id="form-resposta" class="space-y-2 border-t border-borda pt-3">
+        <div class="config-conteudo">
+        <div data-painel-config="respostas" class="config-painel">
+          <header class="config-topo">
+            <div><h4>Respostas rápidas</h4><p>Mensagens prontas para agilizar o atendimento. O atendente digita <b>/</b> no campo de mensagem (ex.: <code>/ola</code>) ou clica em "Mensagens predefinidas", no painel à direita do chat.</p></div>
+            <span class="config-quem" title="Quem pode alterar esta seção">Criam: administrador e supervisor · Usam: todos</span>
+          </header>
+          <div class="config-grade">
+          <section class="config-bloco ">
+            <div class="config-bloco-topo"><h5>Respostas cadastradas</h5><p>Clique em "Editar" para alterar. Respostas com grupo aparecem separadas por assunto.</p></div>
+            <div id="lista-respostas-config" class="space-y-1 max-h-[50vh] overflow-y-auto"></div>
+          </section>
+          <section class="config-bloco ">
+            <div class="config-bloco-topo"><h5>Nova resposta ou edição</h5><p><b>{{cliente}}</b> vira o primeiro nome do paciente e <b>{{atendente}}</b> o seu codinome.</p></div>
+            <form id="form-resposta" class="space-y-3">
           <input type="hidden" id="resposta-id" />
+          <label class="rotulo" for="resposta-atalho">Atalho (o que se digita depois da "/")</label>
           <div class="flex gap-2 items-center">
             <span class="text-suave">/</span>
             <input id="resposta-atalho" class="campo campo-sm w-40" maxlength="30" placeholder="atalho" pattern="[a-z0-9_\-]{1,30}" required />
             <span class="dica mt-0">letras minúsculas, números, - e _</span>
           </div>
           <div class="flex gap-2 items-center">
-            <label class="text-xs text-suave" for="resposta-grupo">Grupo</label>
+            <label class="text-xs text-suave w-14" for="resposta-grupo">Grupo</label>
             <input id="resposta-grupo" class="campo campo-sm flex-1" maxlength="40" list="grupos-respostas" placeholder="Ex.: Agendamento, Exames (opcional)" />
             <datalist id="grupos-respostas"></datalist>
           </div>
-          <textarea id="resposta-conteudo" rows="3" maxlength="4096" class="campo campo-sm resize-none" required
+          <label class="rotulo" for="resposta-conteudo">Texto da resposta</label>
+          <textarea id="resposta-conteudo" rows="6" maxlength="4096" class="campo campo-sm resize-y" required
             placeholder="Texto da resposta. Use {{cliente}} e {{atendente}} para preencher os nomes."></textarea>
           <p id="erro-resposta" class="erro hidden" role="alert"></p>
           <div class="flex justify-end gap-2">
@@ -802,159 +850,98 @@
             <button type="submit" class="btn btn-primario btn-sm">Salvar resposta</button>
           </div>
         </form>
-      </div>
+          </section>
+          </div>
+        </div>
 
-      <div data-painel-config="etiquetas" class="modal-corpo space-y-3 hidden">
-        <div id="lista-etiquetas-config" class="flex flex-wrap gap-2"></div>
-        <form id="form-etiqueta" class="flex gap-2 items-center border-t border-borda pt-3">
+        <div data-painel-config="etiquetas" class="config-painel hidden">
+          <header class="config-topo">
+            <div><h4>Etiquetas</h4><p>Marcadores coloridos para identificar contatos (ex.: VIP, Convênio, Retorno). Aparecem na lista de conversas, na ficha e no filtro de Contatos.</p></div>
+            <span class="config-quem" title="Quem pode alterar esta seção">Criam: administrador e supervisor · Marcam: todos</span>
+          </header>
+          <div class="config-grade">
+          <section class="config-bloco ">
+            <div class="config-bloco-topo"><h5>Etiquetas da empresa</h5><p>Clique em uma etiqueta para apagá-la (ela sai de todos os contatos).</p></div>
+            <div id="lista-etiquetas-config" class="flex flex-wrap gap-2"></div>
+          </section>
+          <section class="config-bloco ">
+            <div class="config-bloco-topo"><h5>Criar etiqueta</h5><p>Escolha um nome curto e uma cor. Para marcar um contato: ficha do contato → Etiquetas.</p></div>
+            <form id="form-etiqueta" class="flex gap-2 items-center">
           <input id="etiqueta-nome" class="campo campo-sm flex-1" maxlength="40" placeholder="Nova etiqueta (ex.: VIP, Retorno, Convênio)" required />
           <input id="etiqueta-cor" type="color" value="#53bdeb" class="w-10 h-9 rounded cursor-pointer" title="Cor" />
           <button class="btn btn-primario btn-sm">Criar</button>
         </form>
-        <p class="dica">Clique em uma etiqueta para apagá-la. A equipe marca os contatos em "Editar contato".</p>
-      </div>
+          </section>
+          </div>
+        </div>
 
-      <div data-painel-config="motivos" class="modal-corpo space-y-4 hidden">
-        <div>
-          <p class="secao-titulo mb-1">Motivos de encerramento (tabulação)</p>
-          <div id="lista-motivos-encerramento" class="space-y-1"></div>
-        </div>
-        <div>
-          <p class="secao-titulo mb-1">Motivos de pausa</p>
-          <div id="lista-motivos-pausa" class="space-y-1"></div>
-        </div>
-        <form id="form-motivo" class="flex gap-2 items-center border-t border-borda pt-3">
+        <div data-painel-config="motivos" class="config-painel hidden">
+          <header class="config-topo">
+            <div><h4>Motivos</h4><p>Listas usadas ao finalizar um atendimento (tabulação) e ao pausar. Alimentam os Relatórios.</p></div>
+            <span class="config-quem" title="Quem pode alterar esta seção">Alteram: administrador e supervisor</span>
+          </header>
+          <div class="config-grade">
+          <section class="config-bloco ">
+            <div class="config-bloco-topo"><h5>Motivos de encerramento (tabulação)</h5><p>Com pelo menos um motivo cadastrado, finalizar passa a exigir a escolha. Desmarque a pesquisa nos motivos em que o paciente não deve receber o NPS (ex.: Atendimento Expirado).</p></div>
+            <div id="lista-motivos-encerramento" class="space-y-1"></div>
+          </section>
+          <section class="config-bloco ">
+            <div class="config-bloco-topo"><h5>Motivos de pausa</h5><p>Aparecem quando o atendente clica em pausar (ex.: Almoço, Reunião). Enquanto pausado, não recebe conversas da fila.</p></div>
+            <div id="lista-motivos-pausa" class="space-y-1"></div>
+          </section>
+          </div>
+          <section class="config-bloco ">
+            <div class="config-bloco-topo"><h5>Adicionar motivo</h5><p>Escolha o tipo e escreva o nome.</p></div>
+            <form id="form-motivo" class="flex flex-wrap gap-2 items-center">
           <select id="motivo-tipo" class="campo campo-sm w-40"><option value="encerramento">Encerramento</option><option value="pausa">Pausa</option></select>
           <input id="motivo-nome" class="campo campo-sm flex-1" maxlength="80" placeholder="Novo motivo" required />
           <button class="btn btn-primario btn-sm">Adicionar</button>
         </form>
-        <p class="dica">Com pelo menos um motivo de encerramento, finalizar passa a exigir a tabulação.</p>
-      </div>
+          </section>
+        </div>
 
-      <div data-painel-config="variaveis" class="modal-corpo space-y-3 hidden">
-        <p class="text-sm text-suave">Campos preenchidos em cada atendimento e mostrados em "Variáveis" (com botão de copiar). Protocolo e telefone já aparecem sempre.</p>
-        <div id="lista-campos-config" class="space-y-1"></div>
-        <form id="form-campo" class="flex gap-2 border-t border-borda pt-3">
+        <div data-painel-config="variaveis" class="config-painel hidden">
+          <header class="config-topo">
+            <div><h4>Variáveis do atendimento</h4><p>Campos preenchidos em cada atendimento e mostrados no painel à direita do chat, com botão de copiar (ex.: Nome do Paciente, CPF). Protocolo e telefone já aparecem sempre.</p></div>
+            <span class="config-quem" title="Quem pode alterar esta seção">Alteram: administrador e supervisor</span>
+          </header>
+          <div class="config-grade">
+          <section class="config-bloco ">
+            <div class="config-bloco-topo"><h5>Variáveis cadastradas</h5><p>A ordem aqui é a ordem no painel do chat.</p></div>
+            <div id="lista-campos-config" class="space-y-1"></div>
+          </section>
+          <section class="config-bloco ">
+            <div class="config-bloco-topo"><h5>Nova variável</h5><p>O atendente preenche clicando no lápis ✎ ao lado da variável.</p></div>
+            <form id="form-campo" class="flex gap-2">
           <input id="campo-rotulo" class="campo campo-sm flex-1" maxlength="60" placeholder="Nova variável (ex.: Nome do Paciente)" required />
           <button class="btn btn-primario btn-sm">Adicionar</button>
         </form>
-      </div>
-
-      <div data-painel-config="horarios" class="modal-corpo space-y-3 hidden">
-        <p class="secao-titulo">Horário padrão da empresa</p>
-        <div class="flex flex-wrap items-center gap-2 text-sm">
-          <span>Das</span><input id="hor-inicio" type="time" class="campo campo-sm w-28" />
-          <span>às</span><input id="hor-fim" type="time" class="campo campo-sm w-28" />
-        </div>
-        <div id="hor-dias" class="flex flex-wrap gap-1.5 text-sm"></div>
-        <label class="rotulo" for="hor-mensagem">Mensagem fora do expediente (use {{inicio}} e {{fim}})</label>
-        <textarea id="hor-mensagem" rows="2" maxlength="1000" class="campo resize-none"
-          placeholder="Ex.: Olá! Nosso atendimento é das {{inicio}} às {{fim}}. Responderemos assim que possível."></textarea>
-        <p class="secao-titulo pt-2">Horário por equipe <span class="normal-case font-normal tracking-normal">(em branco = padrão da empresa)</span></p>
-        <div id="hor-equipes" class="space-y-1 max-h-48 overflow-y-auto"></div>
-        <p class="dica">Sem horário configurado, a equipe fica sempre aberta. Fuso: Nordeste (UTC−3).</p>
-        <div class="flex justify-end"><button type="button" id="btn-salvar-horarios" class="btn btn-primario btn-sm">Salvar horários</button></div>
-      </div>
-
-      <div data-painel-config="saudacao" class="modal-corpo space-y-3 hidden">
-        <label class="rotulo" for="saudacao-texto">Mensagem enviada automaticamente quando alguém assume uma conversa da fila</label>
-        <textarea id="saudacao-texto" rows="3" maxlength="1000" class="campo resize-none"
-          placeholder="Ex.: Olá {{cliente}}, meu nome é {{atendente}}. Como posso ajudar?"></textarea>
-        <p class="dica">Deixe vazio para desligar. Só é enviada se o cliente escreveu nas últimas 24 h (regra da Meta). Aparece no chat como "Automático".</p>
-        <hr class="border-borda" />
-        <label class="rotulo" for="fila-texto">Posição na fila de espera (enviada ao cliente e atualizada quando a posição melhora)</label>
-        <textarea id="fila-texto" rows="2" maxlength="500" class="campo resize-none"
-          placeholder="Ex.: Olá! Você é o número {{posicao}} na fila de espera."></textarea>
-        <div class="flex items-center gap-2 text-sm">
-          <label for="fila-intervalo">Atualizar no máximo a cada</label>
-          <input id="fila-intervalo" type="number" min="1" max="240" class="campo campo-sm w-20" value="10" />
-          <span>minutos</span>
-        </div>
-        <p class="dica">Deixe vazio para desligar. A posição é contada dentro da fila da equipe.</p>
-        <hr class="border-borda" />
-        <label class="flex items-center gap-2 text-sm font-medium cursor-pointer">
-          <input id="nps-ativo" type="checkbox" class="w-4 h-4" /> Enviar pesquisa de satisfação (NPS) ao finalizar
-        </label>
-        <label class="rotulo" for="nps-pergunta">Pergunta (o cliente responde com um número de 0 a 10)</label>
-        <textarea id="nps-pergunta" rows="2" maxlength="500" class="campo resize-none"></textarea>
-        <label class="rotulo" for="nps-agradecimento">Agradecimento após a nota</label>
-        <input id="nps-agradecimento" class="campo campo-sm" maxlength="500" />
-        <p class="dica">Não é enviada nos motivos marcados como "sem pesquisa" (aba Motivos) nem com a janela de 24 h fechada.</p>
-        <hr class="border-borda" />
-        <label class="flex items-center gap-2 text-sm font-medium cursor-pointer">
-          <input id="assinar-mensagens" type="checkbox" class="w-4 h-4" /> Assinar as mensagens com o codinome do atendente
-        </label>
-        <label class="flex items-center gap-2 text-sm font-medium cursor-pointer">
-          <input id="confirmar-leitura" type="checkbox" class="w-4 h-4" /> Mostrar ao cliente a leitura (ticks azuis) e "digitando…"
-        </label>
-        <p class="dica">Como no WhatsApp: ao abrir a conversa, o cliente vê que a mensagem foi lida; enquanto você escreve, vê "digitando…".</p>
-        <p class="dica">O cliente recebe <b>*Ana:*</b> na primeira linha (negrito no WhatsApp). Sem codinome, vai o nome. Mensagens automáticas e modelos não são assinados.</p>
-        <div class="flex justify-end"><button type="button" id="btn-salvar-saudacao" class="btn btn-primario btn-sm">Salvar mensagens automáticas</button></div>
-      </div>
-
-      <div data-painel-config="privacidade" class="modal-corpo space-y-3 hidden">
-        <p class="text-xs text-suave">Ferramentas de LGPD. Pedidos do titular (acesso ou eliminação) ficam na ficha do contato:
-          <b>Contatos → ficha → Exportar dados / Anonimizar</b>.</p>
-        <div>
-          <label class="rotulo" for="retencao-dias">Prazo de guarda das conversas encerradas</label>
-          <div class="flex gap-2">
-            <select id="retencao-dias" class="campo campo-sm flex-1">
-              <option value="">Guardar sem prazo</option>
-              <option value="90">90 dias</option><option value="180">6 meses</option>
-              <option value="365">1 ano</option><option value="730">2 anos</option><option value="1825">5 anos</option>
-            </select>
-            <button type="button" id="btn-salvar-retencao" class="btn btn-primario btn-sm">Salvar</button>
+          </section>
           </div>
-          <p class="dica">Depois do prazo, o texto e os arquivos das conversas encerradas são apagados todo dia de madrugada. Datas, protocolos,
-            motivos e notas NPS ficam (para os relatórios). Confirme o prazo com o jurídico da empresa antes de ligar.</p>
         </div>
+
+        <div data-painel-config="equipe" class="config-painel hidden">
+          <header class="config-topo">
+            <div><h4>Usuários e convites</h4><p>Quem acessa o LigaZap e com qual função. <b>Atendente</b>: as próprias conversas e a fila das suas equipes. <b>Supervisor</b>: vê todos os atendimentos. <b>Administrador</b>: acesso total, inclusive canais e privacidade.</p></div>
+            <span class="config-quem" title="Quem pode alterar esta seção">Altera: administrador</span>
+          </header>
+          <div class="config-grade">
+          <section class="config-bloco ">
+            <div class="config-bloco-topo"><h5>Usuários da empresa</h5><p>Troque a função na lista. Desmarcar "Acesso" tira a pessoa do sistema na hora (ninguém altera o próprio acesso).</p></div>
+            <div id="lista-usuarios-config" class="space-y-1 max-h-[45vh] overflow-y-auto"></div>
+          </section>
+            <div class="space-y-4">
+          <section class="config-bloco ">
+            <div class="config-bloco-topo"><h5>Convidar pessoa</h5><p>Gera um link de cadastro válido por 7 dias, de uso único, que só funciona com o e-mail informado.</p></div>
+            <form id="form-convite" class="space-y-4">
         <div>
-          <p class="rotulo">Registro de ações sobre dados pessoais</p>
-          <div id="lista-registros-lgpd" class="space-y-1 max-h-[35vh] overflow-y-auto"></div>
-        </div>
-      </div>
-
-      <div data-painel-config="equipes" class="modal-corpo space-y-3 hidden">
-        <p class="text-xs text-suave">Cada equipe tem a sua fila. O atendente vê a fila das equipes de que é membro (e pode pausar o recebimento no próprio menu).</p>
-        <div id="lista-equipes-config" class="space-y-2 max-h-[45vh] overflow-y-auto"></div>
-        <form id="form-equipe" class="flex gap-2 items-end border-t border-borda pt-3">
-          <div class="flex-1"><label class="rotulo" for="equipe-nome">Nova equipe</label>
-            <input id="equipe-nome" class="campo campo-sm" maxlength="60" required placeholder="Ex.: Agendamento" /></div>
-          <input id="equipe-cor" type="color" class="cad-cor mb-0.5" value="#00a884" title="Cor" />
-          <button class="btn btn-primario btn-sm">Criar equipe</button>
-        </form>
-      </div>
-
-      <div data-painel-config="canais" class="modal-corpo space-y-3 hidden">
-        <p class="text-xs text-suave">Os IDs ficam em WhatsApp → Configuração da API, no painel de apps da Meta. O token fica numa tabela que o painel não tem permissão de ler: depois de salvo, ninguém o vê de volta.</p>
-        <div id="lista-canais-config" class="space-y-2 max-h-[45vh] overflow-y-auto"></div>
-        <form id="form-canal" class="border-t border-borda pt-3 space-y-2">
-          <p class="rotulo">Novo canal</p>
-          <div class="grid sm:grid-cols-2 gap-2">
-            <input id="canal-nome" class="campo campo-sm" maxlength="80" required placeholder="Nome (ex.: WhatsApp Principal)" />
-            <input id="canal-numero" class="campo campo-sm" maxlength="30" required placeholder="Número (ex.: +55 84 4000-1000)" />
-            <input id="canal-phone-id" class="campo campo-sm font-mono" maxlength="40" inputmode="numeric" placeholder="Phone number ID" />
-            <input id="canal-waba" class="campo campo-sm font-mono" maxlength="40" inputmode="numeric" placeholder="ID da conta WhatsApp (WABA)" />
-          </div>
-          <div class="flex justify-end"><button class="btn btn-primario btn-sm">Criar canal</button></div>
-        </form>
-      </div>
-
-      <div data-painel-config="equipe" class="modal-corpo space-y-3 hidden">
-        <p class="rotulo">Usuários da empresa</p>
-        <div id="lista-usuarios-config" class="space-y-1 max-h-[30vh] overflow-y-auto"></div>
-        <p class="rotulo pt-2">Convites pendentes</p>
-        <div id="lista-convites-config" class="space-y-1"></div>
-        <hr class="border-borda" />
-      <form id="form-convite" class="space-y-4">
-        <div>
-          <label class="rotulo" for="convite-email">Convidar pessoa: e-mail</label>
+          <label class="rotulo" for="convite-email">E-mail da pessoa</label>
           <input id="convite-email" type="email" class="campo" required maxlength="160" placeholder="pessoa@empresa.com" />
         </div>
         <div>
           <label class="rotulo" for="convite-funcao">Função</label>
           <select id="convite-funcao" class="campo">
-            <option value="atendente">Atendente: seus atendimentos e a fila dos departamentos</option>
+            <option value="atendente">Atendente: as próprias conversas e a fila das suas equipes</option>
             <option value="supervisor">Supervisor: vê todos os atendimentos</option>
             <option value="admin">Administrador: acesso total</option>
           </select>
@@ -969,10 +956,158 @@
           <p class="dica">Envie o link só para a pessoa convidada. Ele só funciona com o e-mail informado acima.</p>
         </div>
         <footer class="flex justify-end gap-2 pt-1">
-          <button type="button" class="btn btn-secundario" data-fechar-modal>Fechar</button>
           <button id="btn-gerar-convite" type="submit" class="btn btn-primario">Gerar link</button>
         </footer>
       </form>
+          </section>
+          <section class="config-bloco ">
+            <div class="config-bloco-topo"><h5>Convites pendentes</h5><p>Revogue um convite enviado por engano.</p></div>
+            <div id="lista-convites-config" class="space-y-1"></div>
+          </section>
+            </div>
+          </div>
+        </div>
+
+        <div data-painel-config="equipes" class="config-painel hidden">
+          <header class="config-topo">
+            <div><h4>Equipes (filas)</h4><p>Cada equipe tem a sua fila de espera (ex.: Agendamento, Exames). O atendente recebe as conversas das equipes de que é membro e pode pausar uma fila no próprio menu.</p></div>
+            <span class="config-quem" title="Quem pode alterar esta seção">Criam: administrador · Membros: administrador e supervisor</span>
+          </header>
+          <section class="config-bloco ">
+            <div class="config-bloco-topo"><h5>Equipes e membros</h5><p>Clique no nome de uma pessoa para incluí-la ou tirá-la da equipe. Ao apagar uma equipe, os atendimentos dela vão para a fila geral.</p></div>
+            <div id="lista-equipes-config" class="space-y-2"></div>
+          </section>
+          <section class="config-bloco ">
+            <div class="config-bloco-topo"><h5>Criar equipe</h5></div>
+            <form id="form-equipe" class="flex gap-2 items-end">
+          <div class="flex-1"><label class="rotulo" for="equipe-nome">Nova equipe</label>
+            <input id="equipe-nome" class="campo campo-sm" maxlength="60" required placeholder="Ex.: Agendamento" /></div>
+          <input id="equipe-cor" type="color" class="cad-cor mb-0.5" value="#00a884" title="Cor" />
+          <button class="btn btn-primario btn-sm">Criar equipe</button>
+        </form>
+          </section>
+        </div>
+
+        <div data-painel-config="canais" class="config-painel hidden">
+          <header class="config-topo">
+            <div><h4>Canais (números do WhatsApp)</h4><p>Os números do WhatsApp Business conectados. Os IDs ficam no painel de apps da Meta, em WhatsApp → Configuração da API. O token fica numa tabela que o painel não consegue ler: depois de salvo, ninguém o vê de volta.</p></div>
+            <span class="config-quem" title="Quem pode alterar esta seção">Altera: administrador</span>
+          </header>
+          <section class="config-bloco ">
+            <div class="config-bloco-topo"><h5>Canais cadastrados</h5><p>As alterações são salvas ao sair de cada campo. Canal com atendimentos não pode ser apagado, só marcado como Inativo.</p></div>
+            <div id="lista-canais-config" class="space-y-2"></div>
+          </section>
+          <section class="config-bloco ">
+            <div class="config-bloco-topo"><h5>Novo canal</h5><p>Depois de criar, clique em "Configurar token" no cartão do canal.</p></div>
+            <form id="form-canal" class="space-y-2">
+          
+          <div class="grid sm:grid-cols-2 gap-2">
+            <input id="canal-nome" class="campo campo-sm" maxlength="80" required placeholder="Nome (ex.: WhatsApp Principal)" />
+            <input id="canal-numero" class="campo campo-sm" maxlength="30" required placeholder="Número (ex.: +55 84 4000-1000)" />
+            <input id="canal-phone-id" class="campo campo-sm font-mono" maxlength="40" inputmode="numeric" placeholder="Phone number ID" />
+            <input id="canal-waba" class="campo campo-sm font-mono" maxlength="40" inputmode="numeric" placeholder="ID da conta WhatsApp (WABA)" />
+          </div>
+          <div class="flex justify-end"><button class="btn btn-primario btn-sm">Criar canal</button></div>
+        </form>
+          </section>
+        </div>
+
+        <div data-painel-config="horarios" class="config-painel hidden">
+          <header class="config-topo">
+            <div><h4>Horário de atendimento</h4><p>Define o expediente. Fora dele, o paciente recebe uma mensagem automática (no máximo 1 a cada 12 h por conversa) e o aviso de posição na fila fica suspenso. Fuso: Nordeste (UTC−3).</p></div>
+            <span class="config-quem" title="Quem pode alterar esta seção">Altera: administrador</span>
+          </header>
+          <div class="config-grade">
+          <section class="config-bloco ">
+            <div class="config-bloco-topo"><h5>Horário padrão da empresa</h5><p>Marque os dias de atendimento.</p></div>
+            <div class="flex flex-wrap items-center gap-2 text-sm mb-2">
+              <span>Das</span><input id="hor-inicio" type="time" class="campo campo-sm w-28" />
+              <span>às</span><input id="hor-fim" type="time" class="campo campo-sm w-28" />
+            </div>
+            <div id="hor-dias" class="flex flex-wrap gap-1.5 text-sm mb-3"></div>
+            <label class="rotulo" for="hor-mensagem">Mensagem fora do expediente (use {{inicio}} e {{fim}})</label>
+        <textarea id="hor-mensagem" rows="2" maxlength="1000" class="campo resize-none"
+          placeholder="Ex.: Olá! Nosso atendimento é das {{inicio}} às {{fim}}. Responderemos assim que possível."></textarea>
+        
+          </section>
+          <section class="config-bloco ">
+            <div class="config-bloco-topo"><h5>Horário por equipe</h5><p>Em branco, a equipe segue o horário da empresa.</p></div>
+            <div id="hor-equipes" class="space-y-1"></div>
+          </section>
+          </div>
+          <div class="config-salvar"><button type="button" id="btn-salvar-horarios" class="btn btn-primario">Salvar horários</button></div>
+        </div>
+
+        <div data-painel-config="saudacao" class="config-painel hidden">
+          <header class="config-topo">
+            <div><h4>Mensagens automáticas</h4><p>Mensagens que o LigaZap envia sozinho ao paciente. Só saem com a janela de 24 h aberta (regra do WhatsApp) e aparecem no chat como "Automático". Deixe um texto vazio para desligar.</p></div>
+            <span class="config-quem" title="Quem pode alterar esta seção">Altera: administrador</span>
+          </header>
+          <div class="config-grade">
+          <section class="config-bloco ">
+            <div class="config-bloco-topo"><h5>Saudação ao assumir</h5><p>Enviada quando um atendente assume uma conversa da fila.</p></div>
+            <textarea id="saudacao-texto" rows="3" maxlength="1000" class="campo resize-none"
+              placeholder="Ex.: Olá {{cliente}}, meu nome é {{atendente}}. Como posso ajudar?"></textarea>
+          </section>
+          <section class="config-bloco ">
+            <div class="config-bloco-topo"><h5>Posição na fila de espera</h5><p>Avisa o paciente da posição e atualiza quando ela melhora. Use <b>{{posicao}}</b>.</p></div>
+            <textarea id="fila-texto" rows="2" maxlength="500" class="campo resize-none"
+              placeholder="Ex.: Olá! Você é o número {{posicao}} na fila de espera."></textarea>
+            <div class="flex items-center gap-2 text-sm mt-2">
+              <label for="fila-intervalo">Atualizar no máximo a cada</label>
+              <input id="fila-intervalo" type="number" min="1" max="240" class="campo campo-sm w-20" value="10" />
+              <span>minutos</span>
+            </div>
+          </section>
+          <section class="config-bloco ">
+            <div class="config-bloco-topo"><h5>Pesquisa de satisfação (NPS)</h5><p>Enviada ao finalizar; o paciente responde com uma nota de 0 a 10, que vai para os Relatórios. Não sai nos motivos marcados como "sem pesquisa".</p></div>
+            <label class="flex items-center gap-2 text-sm font-medium cursor-pointer mb-2">
+              <input id="nps-ativo" type="checkbox" class="w-4 h-4" /> Enviar a pesquisa ao finalizar
+            </label>
+            <label class="rotulo" for="nps-pergunta">Pergunta</label>
+            <textarea id="nps-pergunta" rows="2" maxlength="500" class="campo resize-none"></textarea>
+            <label class="rotulo mt-2" for="nps-agradecimento">Agradecimento após a nota</label>
+            <input id="nps-agradecimento" class="campo campo-sm" maxlength="500" />
+          </section>
+          <section class="config-bloco ">
+            <div class="config-bloco-topo"><h5>Como o paciente vê o atendimento</h5><p>Comportamentos parecidos com o WhatsApp.</p></div>
+            <label class="flex items-start gap-2 text-sm cursor-pointer mb-3">
+              <input id="confirmar-leitura" type="checkbox" class="w-4 h-4 mt-0.5" />
+              <span><b>Ticks azuis e "digitando…"</b><br /><small class="text-suave">Ao abrir a conversa, o paciente vê que a mensagem foi lida; enquanto você escreve, vê "digitando…".</small></span>
+            </label>
+            <label class="flex items-start gap-2 text-sm cursor-pointer">
+              <input id="assinar-mensagens" type="checkbox" class="w-4 h-4 mt-0.5" />
+              <span><b>Assinar as mensagens com o codinome</b><br /><small class="text-suave">O paciente recebe <b>*Ana:*</b> na primeira linha. Automáticas e modelos não são assinados.</small></span>
+            </label>
+          </section>
+          </div>
+          <div class="config-salvar"><button type="button" id="btn-salvar-saudacao" class="btn btn-primario">Salvar mensagens automáticas</button></div>
+        </div>
+
+        <div data-painel-config="privacidade" class="config-painel hidden">
+          <header class="config-topo">
+            <div><h4>Privacidade (LGPD)</h4><p>Ferramentas para a Lei Geral de Proteção de Dados. Pedidos do titular (ver ou apagar os próprios dados) são atendidos na ficha do contato: <b>Contatos → ficha → Exportar dados / Anonimizar</b>.</p></div>
+            <span class="config-quem" title="Quem pode alterar esta seção">Altera: administrador</span>
+          </header>
+          <div class="config-grade">
+          <section class="config-bloco ">
+            <div class="config-bloco-topo"><h5>Prazo de guarda das conversas</h5><p>Depois do prazo, o texto e os arquivos das conversas encerradas são apagados todo dia de madrugada. Datas, protocolos, motivos e notas NPS ficam para os relatórios. <b>Confirme o prazo com o jurídico antes de ligar.</b></p></div>
+            <div class="flex gap-2">
+              <select id="retencao-dias" class="campo campo-sm flex-1">
+                <option value="">Guardar sem prazo</option>
+                <option value="90">90 dias</option><option value="180">6 meses</option>
+                <option value="365">1 ano</option><option value="730">2 anos</option><option value="1825">5 anos</option>
+              </select>
+              <button type="button" id="btn-salvar-retencao" class="btn btn-primario btn-sm">Salvar</button>
+            </div>
+          </section>
+          <section class="config-bloco ">
+            <div class="config-bloco-topo"><h5>Registro de ações sobre dados pessoais</h5><p>Exportações, anonimizações, exclusões e aplicações do prazo, com quem fez e quando. Ninguém altera este registro.</p></div>
+            <div id="lista-registros-lgpd" class="space-y-1 max-h-[45vh] overflow-y-auto"></div>
+          </section>
+          </div>
+        </div>
+        </div>
       </div>
     </div>
   </div>
