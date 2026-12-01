@@ -130,10 +130,10 @@ se o arquivo está em dia. O `tailwind.css` vem depois do `style.css` (a mesma o
 Push na `main` → a Vercel publica sozinha. Confira com `GET /health` e pelo diário (`webhook_registros`).
 
 ### Notas no Obsidian
-O cofre do Obsidian do usuário é um **repositório privado** separado (sincronizado pelo plugin Obsidian Git).
+O cofre do Obsidian do usuário é o **repositório privado `ligazap/obsidian-cofre`** (sincronizado pelo plugin Obsidian Git;
+anexe à sessão com `add_repo` e siga o `CLAUDE.md` dele).
 Ao fim de cada etapa, atualize `Projetos/LigaZap/Roteiro.md`, `Pendências.md` e `Decisões.md` lá (leia antes
-e preserve o que o usuário editou). Nunca grave segredos nem dados de pacientes no cofre. Enquanto o
-repositório não estiver ligado à sessão, prepare as notas e avise o usuário.
+e preserve o que o usuário editou). Nunca grave segredos nem dados de pacientes no cofre.
 
 ### Commits
 Mensagens em português, assunto curto no imperativo e corpo explicando o porquê. Atualize o
