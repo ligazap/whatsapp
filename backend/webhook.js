@@ -363,6 +363,19 @@ async function baixarMidiaRecebida(canal, msg, atendimentoId) {
 }
 
 /** Legenda só quando o atendente escreveu uma (o rótulo padrão não vai para o cliente). */
+/**
+ * Assinatura "*Codinome:*" + quebra de linha, quando a empresa liga "assinar mensagens".
+ * Não assina mensagens automáticas (saudação, fila, NPS) nem modelos (o texto é o aprovado pela Meta).
+ */
+async function assinaturaDe(msg) {
+  if (!msg.remetente_usuario_id || msg.remetente_nome === 'Automático' || msg.modelo_id) return '';
+  const { data: u } = await db().from('usuarios')
+    .select('nome, codinome, empresa:empresas(assinar_mensagens)').eq('id', msg.remetente_usuario_id).maybeSingle();
+  if (!u?.empresa?.assinar_mensagens) return '';
+  const nome = (u.codinome || u.nome || '').trim();
+  return nome ? `*${nome}:*\n` : '';
+}
+
 function legendaDe(msg) {
   const padrao = { image: '📷 Imagem', video: '🎬 Vídeo', audio: '🎤 Áudio', document: `📄 ${msg.midia_nome ?? 'Documento'}` }[msg.tipo];
   return msg.conteudo && msg.conteudo !== padrao ? msg.conteudo : undefined;
@@ -599,7 +612,7 @@ async function enviarMensagemSaida(registro) {
     .eq('status_leitura', 'pendente')
     .eq('remetente_tipo', 'atendente')
     .is('wa_message_id', null)
-    .select('id, atendimento_id, conteudo, tipo, modelo_id, modelo_parametros, resposta_a, midia_caminho, midia_mime, midia_nome')
+    .select('id, atendimento_id, conteudo, tipo, modelo_id, modelo_parametros, resposta_a, midia_caminho, midia_mime, midia_nome, remetente_nome, remetente_usuario_id')
     .maybeSingle();
   if (erroReserva) throw erroReserva;
   if (!msg) return { ok: true, ignorado: 'já processada' };
@@ -624,13 +637,14 @@ async function enviarMensagemSaida(registro) {
     if (!at.canal?.phone_number_id_meta || !segredo?.token_meta) return falhar('Canal sem phone_number_id ou token configurado.');
     if (at.canal.status === 'inativo') return falhar('Canal inativo.');
 
-    let conteudoMeta = { type: 'text', text: { preview_url: true, body: msg.conteudo } };
+    const assinatura = await assinaturaDe(msg);
+    let conteudoMeta = { type: 'text', text: { preview_url: true, body: `${assinatura}${msg.conteudo}`.slice(0, 4096) } };
     // Mídia: a Meta baixa o arquivo por um link temporário (1 h) do Storage
     if (msg.midia_caminho) {
       const { data: assinado, error: erroLink } = await db().storage.from('midias').createSignedUrl(msg.midia_caminho, 3600);
       if (erroLink || !assinado?.signedUrl) return falhar('Arquivo não encontrado no armazenamento.');
       const link = assinado.signedUrl;
-      const legenda = legendaDe(msg);
+      const legenda = legendaDe(msg) ? `${assinatura}${legendaDe(msg)}`.slice(0, 1024) : undefined;
       conteudoMeta = {
         image: { type: 'image', image: { link, ...(legenda ? { caption: legenda } : {}) } },
         video: { type: 'video', video: { link, ...(legenda ? { caption: legenda } : {}) } },

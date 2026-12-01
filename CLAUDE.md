@@ -101,8 +101,8 @@ avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy co
 
 ### Testes (rode antes de todo commit que mexa no código)
 ```bash
-tests/sql/run.sh                 # banco: 150 de segurança + 24 de integração (Postgres local do hook)
-cd backend && npm test           # webhook: 37 testes, com Supabase falso e Meta simulada
+tests/sql/run.sh                 # banco: 157 de segurança + 24 de integração (Postgres local do hook)
+cd backend && npm test           # webhook: 39 testes, com Supabase falso e Meta simulada
 ```
 O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem.
 
@@ -218,9 +218,13 @@ select jobname, schedule, active from cron.job;
   etiquetas, grupos, contatos vinculados e últimos atendimentos; conversar abre o ticket em andamento ou
   inicia um novo. Tabelas `grupos_contatos` (gestores criam), `grupo_contato_membros` e `contato_vinculos`
   (um registro por par, menor id primeiro). "Editar contato" no painel abre a mesma ficha.
+- ✅ Etapa D, parte 13: perfil do agente (`usuarios.codinome`, o nome que o cliente vê, e `usuarios.ramal`,
+  editáveis em "Editar perfil"); o codinome substitui {{atendente}} na saudação e nas respostas rápidas.
+  `empresas.assinar_mensagens` (aba Automáticas, padrão desligado): o backend põe "*Codinome:*" na primeira
+  linha dos textos e legendas enviados (não assina automáticas nem modelos). Respostas rápidas em grupos
+  (`respostas_rapidas.grupo`), agrupadas no painel, nas Configurações e com o grupo nas sugestões do "/".
 - **Roteiro (mapeado a partir da estrutura do IZ.chat, ordem de prioridade):**
   9. Mídias: falta encaminhar mensagem/mídia para outro atendimento.
-  11. Perfil do agente (codinome mostrado ao cliente, ramal); respostas rápidas em grupos.
   12. Relatórios (TMA, TME, volume, motivos de encerramento, NPS); acabamento comercial.
   13. Acabamento técnico: Configurações completas (canais, departamentos, equipe), mover funções
       `fn_*` para um schema privado (aviso do advisor), índices nas FKs compostas, build do Tailwind

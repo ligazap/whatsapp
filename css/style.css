@@ -643,3 +643,10 @@ body.modo-contatos #painel-lista, body.modo-contatos #painel-chat, body.modo-con
   .contato-linha { grid-template-columns: 1fr auto; }
   .contato-linha > span:nth-child(2), .contato-linha > span:nth-child(3), .contato-linha > span:nth-child(4) { display: none; }
 }
+
+/* Respostas rápidas em grupos */
+.grupo-respostas > summary { cursor: pointer; list-style: none; font-size: .72rem; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: rgb(var(--cor-suave)); padding: .35rem .1rem; }
+.grupo-respostas > summary::-webkit-details-marker { display: none; }
+.grupo-respostas > summary::before { content: '▸ '; }
+.grupo-respostas[open] > summary::before { content: '▾ '; }
+.sugestao-grupo { font-size: .62rem; padding: 0 .4rem; border-radius: 999px; background: rgb(var(--cor-elevado)); color: rgb(var(--cor-suave)); }

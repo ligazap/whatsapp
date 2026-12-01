@@ -63,9 +63,17 @@
         <p class="secao-titulo mb-1">Opções do atendente</p>
         <button type="button" class="menu-item" id="opcao-som"><span data-icone="sino" data-icone-classe="w-4 h-4"></span><span id="texto-som">Desativar alertas sonoros</span></button>
         <button type="button" class="menu-item" id="opcao-perfil"><span data-icone="nota" data-icone-classe="w-4 h-4"></span>Editar perfil</button>
-        <form id="form-perfil" class="hidden flex gap-2 py-1">
-          <input id="perfil-novo-nome" class="campo campo-sm flex-1 min-w-0" maxlength="120" required />
-          <button class="btn btn-primario btn-sm">Salvar</button>
+        <form id="form-perfil" class="hidden space-y-2 py-2 px-1">
+          <div><label class="rotulo" for="perfil-novo-nome">Nome (a equipe vê)</label>
+            <input id="perfil-novo-nome" class="campo campo-sm" maxlength="120" required /></div>
+          <div><label class="rotulo" for="perfil-codinome">Codinome (o cliente vê)</label>
+            <input id="perfil-codinome" class="campo campo-sm" maxlength="60" placeholder="Ex.: Ana" /></div>
+          <div class="flex gap-2 items-end">
+            <div class="w-28"><label class="rotulo" for="perfil-ramal">Ramal</label>
+              <input id="perfil-ramal" class="campo campo-sm" maxlength="10" inputmode="numeric" pattern="[0-9]{1,10}" placeholder="2041" /></div>
+            <button class="btn btn-primario btn-sm ml-auto">Salvar perfil</button>
+          </div>
+          <p class="dica mt-0">O codinome substitui {{atendente}} na saudação e nas respostas rápidas e assina as mensagens, se a empresa ativar.</p>
         </form>
         <button type="button" class="menu-item" id="opcao-contato"><span data-icone="mais" data-icone-classe="w-4 h-4"></span>Adicionar contato / iniciar conversa</button>
         <button type="button" class="menu-item" id="opcao-sair"><span data-icone="sair" data-icone-classe="w-4 h-4"></span>Sair</button>
@@ -597,6 +605,11 @@
             <input id="resposta-atalho" class="campo campo-sm w-40" maxlength="30" placeholder="atalho" pattern="[a-z0-9_\-]{1,30}" required />
             <span class="dica mt-0">letras minúsculas, números, - e _</span>
           </div>
+          <div class="flex gap-2 items-center">
+            <label class="text-xs text-suave" for="resposta-grupo">Grupo</label>
+            <input id="resposta-grupo" class="campo campo-sm flex-1" maxlength="40" list="grupos-respostas" placeholder="Ex.: Agendamento, Exames (opcional)" />
+            <datalist id="grupos-respostas"></datalist>
+          </div>
           <textarea id="resposta-conteudo" rows="3" maxlength="4096" class="campo campo-sm resize-none" required
             placeholder="Texto da resposta. Use {{cliente}} e {{atendente}} para preencher os nomes."></textarea>
           <p id="erro-resposta" class="erro hidden" role="alert"></p>
@@ -683,6 +696,11 @@
         <label class="rotulo" for="nps-agradecimento">Agradecimento após a nota</label>
         <input id="nps-agradecimento" class="campo campo-sm" maxlength="500" />
         <p class="dica">Não é enviada nos motivos marcados como "sem pesquisa" (aba Motivos) nem com a janela de 24 h fechada.</p>
+        <hr class="border-borda" />
+        <label class="flex items-center gap-2 text-sm font-medium cursor-pointer">
+          <input id="assinar-mensagens" type="checkbox" class="w-4 h-4" /> Assinar as mensagens com o codinome do atendente
+        </label>
+        <p class="dica">O cliente recebe <b>*Ana:*</b> na primeira linha (negrito no WhatsApp). Sem codinome, vai o nome. Mensagens automáticas e modelos não são assinados.</p>
         <div class="flex justify-end"><button type="button" id="btn-salvar-saudacao" class="btn btn-primario btn-sm">Salvar mensagens automáticas</button></div>
       </div>
 

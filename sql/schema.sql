@@ -445,6 +445,16 @@ alter table public.empresas add column if not exists nps_agradecimento text
   default 'Obrigado pela sua avaliação! 💙'
   check (nps_agradecimento is null or char_length(nps_agradecimento) <= 500);
 alter table public.motivos add column if not exists pesquisa_nps boolean not null default true;
+
+-- Perfil do agente: codinome (nome mostrado ao cliente) e ramal interno
+alter table public.usuarios add column if not exists codinome text
+  check (codinome is null or char_length(btrim(codinome)) between 1 and 60);
+alter table public.usuarios add column if not exists ramal text check (ramal is null or ramal ~ '^[0-9]{1,10}$');
+-- Assinar as mensagens enviadas ao cliente com o codinome (ex.: "*Ana:*" na primeira linha)
+alter table public.empresas add column if not exists assinar_mensagens boolean not null default false;
+-- Respostas rápidas organizadas em grupos (ex.: "Agendamento", "Exames")
+alter table public.respostas_rapidas add column if not exists grupo text
+  check (grupo is null or char_length(btrim(grupo)) between 1 and 40);
 alter table public.atendimentos add column if not exists nps_status text
   check (nps_status in ('aguardando', 'respondida', 'ignorada'));
 alter table public.atendimentos add column if not exists nps_enviado_em timestamptz;
@@ -1139,7 +1149,7 @@ begin
 
   select nome into v_cliente from public.contatos where id = v_at.contato_id;
   v_cliente := case when v_cliente ~ '^[+0-9 ()-]+$' then '' else split_part(btrim(v_cliente), ' ', 1) end;
-  v_texto := replace(replace(v_texto, '{{atendente}}', p_eu.nome), '{{cliente}}', v_cliente);
+  v_texto := replace(replace(v_texto, '{{atendente}}', coalesce(nullif(btrim(p_eu.codinome), ''), p_eu.nome)), '{{cliente}}', v_cliente);
   v_texto := btrim(regexp_replace(v_texto, '\s+([,.!?])', '\1', 'g'));
 
   insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, remetente_usuario_id, conteudo, status_leitura)
@@ -1395,10 +1405,10 @@ revoke all on all functions in schema public from public, anon, authenticated;
 grant select                        on public.empresas to authenticated;
 grant update (nome, saudacao_automatica, fila_mensagem, fila_intervalo_min,
               horario_inicio, horario_fim, dias_semana, mensagem_fora_expediente,
-              nps_ativo, nps_pergunta, nps_agradecimento) on public.empresas to authenticated;
+              nps_ativo, nps_pergunta, nps_agradecimento, assinar_mensagens) on public.empresas to authenticated;
 
 grant select, delete                on public.usuarios to authenticated;
-grant update (nome, avatar_url, status_online, funcao, ativo) on public.usuarios to authenticated;
+grant update (nome, avatar_url, status_online, funcao, ativo, codinome, ramal) on public.usuarios to authenticated;
 
 grant select, delete                on public.departamentos to authenticated;
 grant insert (nome, cor_identificacao),
@@ -1429,7 +1439,7 @@ grant select, delete                on public.convites to authenticated;
 grant select                        on public.atendimentos_sinais to authenticated;
 
 grant select, delete                on public.respostas_rapidas to authenticated;
-grant insert (atalho, conteudo), update (atalho, conteudo) on public.respostas_rapidas to authenticated;
+grant insert (atalho, conteudo, grupo), update (atalho, conteudo, grupo) on public.respostas_rapidas to authenticated;
 
 grant select, delete                on public.anotacoes to authenticated;
 

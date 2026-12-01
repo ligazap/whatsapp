@@ -492,3 +492,37 @@ test('mídia que sumiu do Storage vira erro claro, sem chamar a Meta', async () 
   assert.equal(m.status_leitura, 'erro');
   assert.match(m.erro_detalhe, /não encontrado/);
 });
+
+// ---------------------------------------------------------------- assinatura com o codinome
+test('assinatura: com a opção ligada, texto e legenda saem com "*Codinome:*"; automáticas e modelos não', async () => {
+  db.tabelas.empresas = [{ id: EMPRESA, assinar_mensagens: true }];
+  db.tabelas.usuarios = [{ id: 'u-1', empresa_id: EMPRESA, nome: 'Ana Paula Souza', codinome: 'Ana' }];
+  const t = criarConversaComPendente({ conteudo: 'Bom dia!' });
+  Object.assign(t, { remetente_usuario_id: 'u-1', remetente_nome: 'Ana Paula Souza' });
+  await avisoEnvio(t.id);
+  assert.equal(chamadasMeta[0].corpo.text.body, '*Ana:*\nBom dia!');
+  const i = criarConversaComPendente({ conteudo: 'Seu pedido' });
+  Object.assign(i, { remetente_usuario_id: 'u-1', remetente_nome: 'Ana Paula Souza', tipo: 'image', midia_caminho: `${EMPRESA}/at-1/p.jpg`, midia_mime: 'image/jpeg' });
+  await db.storage.from('midias').upload(i.midia_caminho, Buffer.from('x'));
+  await avisoEnvio(i.id);
+  assert.equal(chamadasMeta[1].corpo.image.caption, '*Ana:*\nSeu pedido');
+  const auto = criarConversaComPendente({ conteudo: 'Olá! Você é o número 2 na fila.' });
+  Object.assign(auto, { remetente_usuario_id: 'u-1', remetente_nome: 'Automático' });
+  await avisoEnvio(auto.id);
+  assert.equal(chamadasMeta[2].corpo.text.body, 'Olá! Você é o número 2 na fila.');
+});
+
+test('assinatura: desligada (padrão) ou sem codinome usa o comportamento esperado', async () => {
+  db.tabelas.empresas = [{ id: EMPRESA, assinar_mensagens: false }];
+  db.tabelas.usuarios = [{ id: 'u-1', empresa_id: EMPRESA, nome: 'Ana Paula Souza', codinome: 'Ana' }];
+  const t = criarConversaComPendente({ conteudo: 'Oi' });
+  Object.assign(t, { remetente_usuario_id: 'u-1', remetente_nome: 'Ana Paula Souza' });
+  await avisoEnvio(t.id);
+  assert.equal(chamadasMeta[0].corpo.text.body, 'Oi');
+  db.tabelas.empresas[0].assinar_mensagens = true;
+  db.tabelas.usuarios[0].codinome = null;
+  const s = criarConversaComPendente({ conteudo: 'Oi de novo' });
+  Object.assign(s, { remetente_usuario_id: 'u-1', remetente_nome: 'Ana Paula Souza' });
+  await avisoEnvio(s.id);
+  assert.equal(chamadasMeta[1].corpo.text.body, '*Ana Paula Souza:*\nOi de novo');
+});

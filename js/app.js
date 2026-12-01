@@ -122,7 +122,7 @@ async function iniciar() {
   definirStatusOnline(true).then(() => atualizarStatusUI(true)).catch(() => {});
   iniciarPresenca();
   inicializarRespostas({
-    obterNomes: () => ({ cliente: atual()?.contato?.nome ?? '', atendente: estado.perfil.nome }),
+    obterNomes: () => ({ cliente: atual()?.contato?.nome ?? '', atendente: estado.perfil.codinome || estado.perfil.nome }),
     inserirNoCampo,
     podeGerenciar: ehGestor,
   });
@@ -151,7 +151,8 @@ function renderizarPerfil() {
   av.textContent = iniciais(p.nome);
   $('perfil-nome').textContent = p.nome;
   $('perfil-resumo').textContent =
-    `${ROTULO_FUNCAO[p.funcao] ?? p.funcao}${p.empresa?.nome ? ` · ${p.empresa.nome}` : ''}`;
+    `${ROTULO_FUNCAO[p.funcao] ?? p.funcao}${p.empresa?.nome ? ` · ${p.empresa.nome}` : ''}${p.ramal ? ` · Ramal ${p.ramal}` : ''}`;
+  $('perfil-nome').title = p.codinome ? `O cliente vê: ${p.codinome}` : '';
   atualizarStatusUI(p.status_online);
 }
 
@@ -197,7 +198,7 @@ async function atualizarModelos() {
 
 async function carregarUsuarios() {
   const { data, error } = await supabase
-    .from('usuarios').select('id, nome, email, funcao, avatar_url, status_online, visto_em, ativo, pausa_motivo').order('nome');
+    .from('usuarios').select('id, nome, codinome, ramal, email, funcao, avatar_url, status_online, visto_em, ativo, pausa_motivo').order('nome');
   if (error) throw error;
   estado.usuarios = data;
 }
@@ -768,7 +769,7 @@ function renderizarTransf() {
             <span class="status-dot ${on ? 'online' : 'offline'}"></span></span>
           <span class="flex-1 min-w-0">
             <span class="block truncate text-sm font-medium">${escaparHtml(u.nome)}</span>
-            <span class="transf-sub block truncate">${on ? 'Disponível' : (u.pausa_motivo ? `Em pausa: ${escaparHtml(u.pausa_motivo)}` : 'Indisponível')} · ${ROTULO_FUNCAO[u.funcao] ?? ''}${equipes.length ? ` · ${escaparHtml(equipes.join(', '))}` : ''}</span>
+            <span class="transf-sub block truncate">${on ? 'Disponível' : (u.pausa_motivo ? `Em pausa: ${escaparHtml(u.pausa_motivo)}` : 'Indisponível')} · ${ROTULO_FUNCAO[u.funcao] ?? ''}${u.ramal ? ` · Ramal ${escaparHtml(u.ramal)}` : ''}${equipes.length ? ` · ${escaparHtml(equipes.join(', '))}` : ''}</span>
           </span>
         </button>`;
     }).join('');
@@ -1090,11 +1091,12 @@ async function abrirConfig(aba = 'respostas') {
   if (admin) carregarHorariosConfig();
   if (admin) {
     const { data } = await supabase.from('empresas')
-      .select('saudacao_automatica, fila_mensagem, fila_intervalo_min, nps_ativo, nps_pergunta, nps_agradecimento').eq('id', estado.perfil.empresa_id).maybeSingle();
+      .select('saudacao_automatica, fila_mensagem, fila_intervalo_min, nps_ativo, nps_pergunta, nps_agradecimento, assinar_mensagens').eq('id', estado.perfil.empresa_id).maybeSingle();
     $('saudacao-texto').value = data?.saudacao_automatica ?? '';
     $('fila-texto').value = data?.fila_mensagem ?? '';
     $('fila-intervalo').value = data?.fila_intervalo_min ?? 10;
     $('nps-ativo').checked = Boolean(data?.nps_ativo);
+    $('assinar-mensagens').checked = Boolean(data?.assinar_mensagens);
     $('nps-pergunta').value = data?.nps_pergunta ?? '';
     $('nps-agradecimento').value = data?.nps_agradecimento ?? '';
   }
@@ -1110,6 +1112,7 @@ async function salvarSaudacao() {
     .update({
       saudacao_automatica: texto || null, fila_mensagem: fila || null, fila_intervalo_min: intervalo,
       nps_ativo: $('nps-ativo').checked,
+      assinar_mensagens: $('assinar-mensagens').checked,
       ...($('nps-pergunta').value.trim() ? { nps_pergunta: $('nps-pergunta').value.trim() } : {}),
       nps_agradecimento: $('nps-agradecimento').value.trim() || null,
     })
@@ -1466,10 +1469,14 @@ function alternarSom() {
 
 async function salvarPerfil(ev) {
   ev.preventDefault();
-  const nome = $('perfil-novo-nome').value.trim();
-  const { error } = await supabase.from('usuarios').update({ nome }).eq('id', estado.perfil.id);
-  if (error) return toast(error.message, 'erro');
-  estado.perfil.nome = nome;
+  const dados = {
+    nome: $('perfil-novo-nome').value.trim(),
+    codinome: $('perfil-codinome').value.trim() || null,
+    ramal: $('perfil-ramal').value.replace(/\D/g, '') || null,
+  };
+  const { error } = await supabase.from('usuarios').update(dados).eq('id', estado.perfil.id);
+  if (error) return toast(error.code === '23514' ? 'Ramal: use só números (até 10).' : error.message, 'erro');
+  Object.assign(estado.perfil, dados);
   renderizarPerfil();
   $('form-perfil').classList.add('hidden');
   toast('Perfil atualizado.', 'sucesso', 2000);
@@ -1804,6 +1811,8 @@ function vincularEventos() {
   $('opcao-som').addEventListener('click', alternarSom);
   $('opcao-perfil').addEventListener('click', () => {
     $('perfil-novo-nome').value = estado.perfil.nome;
+    $('perfil-codinome').value = estado.perfil.codinome ?? '';
+    $('perfil-ramal').value = estado.perfil.ramal ?? '';
     $('form-perfil').classList.toggle('hidden');
   });
   $('form-perfil').addEventListener('submit', salvarPerfil);

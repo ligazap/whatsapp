@@ -418,6 +418,27 @@ select teste.falha('outra empresa não etiqueta contato de A',
   format($$insert into public.contato_etiquetas (contato_id, etiqueta_id) values (%L, %L)$$, :'ct_carla', :'etq'), 'violates');
 reset role;
 
+-- Perfil do agente e respostas em grupos
+select funcao as funcao_sergio0 from public.usuarios where email = 'sergio@loja-a.com' \gset
+select set_config('request.jwt.claim.sub', teste.uid('sergio@loja-a.com'), false);
+update public.usuarios set funcao = 'atendente' where email = 'sergio@loja-a.com';
+set role authenticated;
+select teste.passa('atendente define o próprio codinome e ramal', $$update public.usuarios set codinome = 'Sérgio', ramal = '2041' where email = 'sergio@loja-a.com'$$);
+select teste.falha('ramal só com números', $$update public.usuarios set ramal = '20a' where email = 'sergio@loja-a.com'$$, 'check');
+update public.usuarios set codinome = 'Hackeado' where email = 'ana@loja-a.com';
+reset role;
+update public.usuarios set funcao = :'funcao_sergio0' where email = 'sergio@loja-a.com';
+select teste.ok('atendente não muda o codinome de outra pessoa',
+  (select codinome is null from public.usuarios where email = 'ana@loja-a.com'));
+select teste.ok('codinome e ramal gravados', (select codinome = 'Sérgio' and ramal = '2041' from public.usuarios where email = 'sergio@loja-a.com'));
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select teste.passa('gestor cria resposta rápida num grupo', $$insert into public.respostas_rapidas (atalho, conteudo, grupo) values ('preparo', 'Jejum de 8 horas.', 'Exames')$$);
+select teste.passa('gestor liga a assinatura das mensagens', format($$update public.empresas set assinar_mensagens = true where id = %L$$, :'emp_a'));
+reset role;
+select teste.ok('resposta ficou no grupo', (select grupo = 'Exames' from public.respostas_rapidas where atalho = 'preparo' and empresa_id = :'emp_a'));
+update public.empresas set assinar_mensagens = false where id = :'emp_a';
+
 -- Grupos de contatos e vínculos
 select id as ct_outro from public.contatos where empresa_id = :'emp_a' and id <> :'ct_carla' order by id limit 1 \gset
 select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
