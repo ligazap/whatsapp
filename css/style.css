@@ -1267,3 +1267,6 @@ body.modo-relatorios #painel-lista, body.modo-relatorios #painel-chat, body.modo
 .item-menu { opacity: 0; transition: opacity .15s ease; }
 .item-atendimento:hover .item-menu, .item-atendimento.selecionado .item-menu, .item-menu:focus-visible { opacity: 1; }
 @media (hover: none) { .item-menu { opacity: .8; } }
+/* Horário (HH:MM) da última mensagem no canto do cartão; verde quando há mensagens não lidas */
+.item-atendimento .item-hora { flex-shrink: 0; font-size: .72rem; font-variant-numeric: tabular-nums; color: rgb(var(--cor-suave)); }
+.item-atendimento.nao-lida .item-hora { color: rgb(var(--cor-destaque-forte)); font-weight: 600; }

@@ -392,7 +392,7 @@ select jobname, schedule, active from cron.job;
   mídia gravados nas mensagens ("📷 Imagem" etc.) são dados: na lista aparecem como ícone por `comIconeDeMidia`.
 - ✅ Iniciar conversa **só com modelo aprovado** (sem texto livre): o modal tem só as categorias Autenticação/Utilidade/
   Marketing e `criar_atendimento` recusa chamada sem `p_modelo_id` (`p_mensagem` ficou só por compatibilidade).
-- ✅ Cartões da lista sem data: no canto vai o protocolo (ou o tempo de espera, na fila), equipe com a cor dela
+- ✅ Cartões da lista sem data: no canto vai o horário (HH:MM) da última mensagem; o tempo de espera (fila) fica no rodapé; equipe com a cor dela
   (`departamentos.cor_identificacao`), selo do WhatsApp no avatar e barra de destaque à esquerda (selecionada/não lida).
 - ✅ Revisão de textos (dez/2026): ortografia, regência e coerência da interface e das mensagens de erro do banco
   ("equipe" no lugar de "departamento" na interface; "automaticamente" no lugar de "sozinho").

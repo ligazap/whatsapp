@@ -451,9 +451,7 @@ function htmlItemLista(a, grupo) {
       <div class="flex-1 min-w-0">
         <div class="item-linha">
           <span class="item-nome truncate">${escaparHtml(nome)}</span>
-          ${desde
-            ? `<span class="item-espera" title="Tempo de espera">${icone('relogio', 'w-3 h-3')}<span data-desde="${escaparHtml(desde)}"></span></span>`
-            : `<span class="item-protocolo" title="Protocolo">${escaparHtml(a.codigo_ticket)}</span>`}
+          <span class="item-hora" title="Horário da última mensagem">${escaparHtml(formatarHora(a.ultima_mensagem_em || a.criado_em))}</span>
         </div>
         <div class="item-linha mt-0.5">
           <span class="item-previa truncate ${a.nao_lidas ? '' : 'lida'}">${htmlTickPrevia(a)}${comIconeDeMidia(escaparHtml(a.ultima_mensagem ?? 'Sem mensagens'))}</span>
@@ -466,7 +464,8 @@ function htmlItemLista(a, grupo) {
           <span class="item-equipe" ${cor ? `style="--equipe-cor:${cor}"` : ''}><i></i><span class="truncate">${escaparHtml(a.departamento?.nome ?? 'Fila geral')}</span></span>
           ${grupo === 'outros' && a.responsavel ? `<span class="item-responsavel truncate">${icone('usuario', 'w-3 h-3')}${escaparHtml(a.responsavel.nome)}</span>` : ''}
           ${etiquetas.slice(0, 2).map(htmlEtiqueta).join('')}${etiquetas.length > 2 ? `<span class="item-mais">+${etiquetas.length - 2}</span>` : ''}
-          <span class="item-menu ml-auto" role="button" tabindex="0" data-menu="${a.id}" title="Ações">•••</span>
+          ${desde ? `<span class="item-espera ml-auto" title="Tempo de espera">${icone('relogio', 'w-3 h-3')}<span data-desde="${escaparHtml(desde)}"></span></span>` : ''}
+          <span class="item-menu ${desde ? '' : 'ml-auto'}" role="button" tabindex="0" data-menu="${a.id}" title="Ações">•••</span>
         </div>
       </div>
     </button>`;
