@@ -15,6 +15,7 @@ Caixa de entrada compartilhada para equipes atenderem os números de WhatsApp da
 ```
 ligazap/
 ├── index.html               # Login, cadastro (empresa ou convite) e recuperação de senha
+├── fornecedor.html          # Painel do fornecedor (empresas clientes, planos, convites)
 ├── dashboard.html           # Painel de atendimento
 ├── .nojekyll                # Faz o GitHub Pages servir os arquivos como estão
 ├── css/style.css            # Temas claro/escuro e componentes (+ css/tailwind.css gerado por npm run css)
@@ -61,15 +62,18 @@ ligazap/
 
 O LigaZap é vendido por **licença**: **não existe auto-cadastro**. Todo acesso nasce de um convite.
 
-- **Nova empresa cliente (fornecedor):** no SQL Editor do Supabase, rode
-  `select privado.fn_criar_empresa_cliente('Nome da Empresa', 'admin@cliente.com');`
-  O resultado é o token do convite do **primeiro administrador** (vale 14 dias). Envie a ele o link
-  `https://ligazap.github.io/whatsapp/index.html?convite=TOKEN&email=admin@cliente.com`.
-  (Um painel do fornecedor substituirá esse passo na etapa de planos e licenças.)
+- **Nova empresa cliente (fornecedor):** pelo **Painel do fornecedor** (`fornecedor.html`, atalho no menu do atendente
+  para quem é fornecedor). Ele cria a empresa com o plano e mostra o link do convite do **primeiro administrador**
+  (vale 14 dias), no formato `https://ligazap.github.io/whatsapp/index.html?convite=TOKEN&email=admin@cliente.com`.
+  O painel também troca nome e plano, suspende ou reativa o acesso e gera um novo convite de administrador.
+  Ele mostra só dados de cadastro e números agregados, nunca conversas ou pacientes, e registra cada ação.
+- **Quem é fornecedor:** uma lista fora da API, que só o dono do banco altera (SQL Editor do Supabase):
+  `insert into privado.fornecedores (auth_user_id) select id from auth.users where email = 'voce@exemplo.com';`
+  Sem o painel, o mesmo passo de criar empresa é `select privado.fn_criar_empresa_cliente('Nome', 'admin@cliente.com');`.
 - **Convite da equipe:** o admin abre ⚙️ **Configurações → Usuários e convites**, informa o e-mail e a função e recebe um **link**.
   O link vale por **7 dias**, é de **uso único** e só funciona com o **mesmo e-mail** do convite. O banco guarda apenas o *hash* do token.
 - **Desligar alguém:** Configurações → Usuários e convites → desmarcar **Acesso**. A pessoa perde o acesso na hora.
-- **Suspender um cliente:** `update empresas set ativa = false where id = '…';`. Ninguém da empresa acessa mais nada.
+- **Suspender um cliente:** Painel do fornecedor → Gerenciar → desmarcar **Acesso liberado**. Ninguém da empresa acessa mais nada e as automações dela param; os dados ficam guardados.
 
 ---
 
@@ -251,4 +255,5 @@ Os dois rodam automaticamente no GitHub Actions a cada push.
 - **Etapa 1 – Configurações otimizadas** ✅ seção Empresa (nome e fuso), feriados com sugestões de Natal/RN, histórico de alterações, aviso de alterações não salvas, busca e carregamento por seção
 - **Etapa 2 – Agendamentos 2.0** ✅ repetição (diária, dias úteis, semanal, mensal), edição, ritmo de envio, arquivo anexo e importação de contatos por CSV
 - **Etapa 3 – Automações** ✅ menu de boas-vindas, distribuição automática, encerramento por inatividade e alerta de demora
-- **Próximas:** atendimento inteligente (IA) · planos, licenças e painel do fornecedor
+- **Painel do fornecedor** ✅ empresas clientes, plano, suspender/reativar, convites de administrador e registro das ações
+- **Próximas:** atendimento inteligente (IA) · licenças e cobrança

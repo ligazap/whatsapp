@@ -1529,6 +1529,145 @@ begin
   return v_token;
 end $$;
 
+-- 4.6c Painel do fornecedor (quem vende o LigaZap) -----------------------------------
+-- Quem é fornecedor fica numa lista FORA da API (schema privado), gravada só pelo dono do banco:
+--   insert into privado.fornecedores (auth_user_id) select id from auth.users where email = '...';
+-- O painel vê só dados de cadastro e números agregados das empresas, nunca conversas nem pacientes.
+create table if not exists privado.fornecedores (
+  auth_user_id uuid primary key references auth.users (id) on delete cascade,
+  criado_em    timestamptz not null default now()
+);
+create table if not exists privado.fornecedor_registros (
+  id           bigserial primary key,
+  auth_user_id uuid,
+  email        text,
+  acao         text not null,
+  empresa_id   uuid,
+  detalhe      jsonb not null default '{}'::jsonb,
+  criado_em    timestamptz not null default now()
+);
+create index if not exists fornecedor_registros_em_idx on privado.fornecedor_registros (criado_em desc);
+revoke all on privado.fornecedores, privado.fornecedor_registros from public, anon, authenticated;
+revoke all on sequence privado.fornecedor_registros_id_seq from public, anon, authenticated;
+
+create or replace function privado.fn_is_fornecedor()
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from privado.fornecedores where auth_user_id = auth.uid())
+$$;
+
+create or replace function privado.fn_exigir_fornecedor()
+returns void language plpgsql stable security definer set search_path = '' as $$
+begin
+  if not privado.fn_is_fornecedor() then
+    raise exception 'Acesso restrito ao fornecedor do LigaZap.' using errcode = '42501';
+  end if;
+end $$;
+
+create or replace function privado.fn_registrar_fornecedor(p_acao text, p_empresa_id uuid, p_detalhe jsonb default '{}')
+returns void language sql security definer set search_path = '' as $$
+  insert into privado.fornecedor_registros (auth_user_id, email, acao, empresa_id, detalhe)
+  values (auth.uid(), (select email from auth.users where id = auth.uid()), p_acao, p_empresa_id, coalesce(p_detalhe, '{}'));
+$$;
+
+create or replace function public.fornecedor_eu()
+returns boolean language sql stable security definer set search_path = '' as $$
+  select privado.fn_is_fornecedor()
+$$;
+
+create or replace function public.fornecedor_empresas()
+returns table (id uuid, nome text, plano text, ativa boolean, criado_em timestamptz, usuarios int, admins int,
+               convites_pendentes int, canais int, atendimentos_30d int, ultimo_acesso timestamptz, minha boolean)
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  perform privado.fn_exigir_fornecedor();
+  return query
+  select e.id, e.nome, e.plano, e.ativa, e.criado_em,
+         (select count(*)::int from public.usuarios u where u.empresa_id = e.id and u.ativo),
+         (select count(*)::int from public.usuarios u where u.empresa_id = e.id and u.ativo and u.funcao = 'admin'),
+         (select count(*)::int from public.convites c where c.empresa_id = e.id and c.usado_em is null and c.expira_em > now()),
+         (select count(*)::int from public.canais c where c.empresa_id = e.id and c.status <> 'inativo'),
+         (select count(*)::int from public.atendimentos a where a.empresa_id = e.id and a.criado_em > now() - interval '30 days'),
+         (select max(p.visto_em) from public.presencas p where p.empresa_id = e.id),
+         exists (select 1 from public.usuarios u where u.empresa_id = e.id and u.supabase_auth_id = auth.uid())
+  from public.empresas e
+  order by e.criado_em desc;
+end $$;
+
+-- Nova empresa cliente: devolve o id e o convite do 1º administrador (14 dias)
+create or replace function public.fornecedor_criar_empresa(p_nome text, p_email_admin text, p_plano text default 'teste')
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_token text; v_emp uuid;
+begin
+  perform privado.fn_exigir_fornecedor();
+  if char_length(btrim(coalesce(p_plano, ''))) not between 1 and 40 then
+    raise exception 'Plano inválido.' using errcode = '22023';
+  end if;
+  v_token := privado.fn_criar_empresa_cliente(p_nome, p_email_admin);
+  select c.empresa_id into v_emp from public.convites c
+   where c.token_hash = encode(sha256(convert_to(v_token, 'UTF8')), 'hex');
+  update public.empresas set plano = btrim(p_plano) where id = v_emp;
+  perform privado.fn_registrar_fornecedor('criou_empresa', v_emp,
+    jsonb_build_object('nome', btrim(p_nome), 'email_admin', lower(btrim(p_email_admin)), 'plano', btrim(p_plano)));
+  return jsonb_build_object('empresa_id', v_emp, 'token', v_token);
+end $$;
+
+-- Nome, plano e situação (suspender tira o acesso de toda a empresa na hora)
+create or replace function public.fornecedor_atualizar_empresa(p_empresa_id uuid, p_nome text, p_plano text, p_ativa boolean)
+returns void language plpgsql security definer set search_path = '' as $$
+declare v_antes public.empresas;
+begin
+  perform privado.fn_exigir_fornecedor();
+  select * into v_antes from public.empresas where id = p_empresa_id for update;
+  if not found then raise exception 'Empresa não encontrada.' using errcode = '22023'; end if;
+  if char_length(btrim(coalesce(p_nome, ''))) not between 1 and 120 then raise exception 'Nome da empresa inválido.' using errcode = '22023'; end if;
+  if char_length(btrim(coalesce(p_plano, ''))) not between 1 and 40 then raise exception 'Plano inválido.' using errcode = '22023'; end if;
+  if not p_ativa and exists (select 1 from public.usuarios u where u.empresa_id = p_empresa_id and u.supabase_auth_id = auth.uid()) then
+    raise exception 'Você não pode suspender a empresa em que você mesmo trabalha.' using errcode = '22023';
+  end if;
+  update public.empresas set nome = btrim(p_nome), plano = btrim(p_plano), ativa = coalesce(p_ativa, ativa) where id = p_empresa_id;
+  perform privado.fn_registrar_fornecedor(
+    case when v_antes.ativa and not p_ativa then 'suspendeu_empresa'
+         when not v_antes.ativa and p_ativa then 'reativou_empresa' else 'alterou_empresa' end,
+    p_empresa_id,
+    jsonb_strip_nulls(jsonb_build_object(
+      'nome', case when v_antes.nome is distinct from btrim(p_nome) then jsonb_build_object('de', v_antes.nome, 'para', btrim(p_nome)) end,
+      'plano', case when v_antes.plano is distinct from btrim(p_plano) then jsonb_build_object('de', v_antes.plano, 'para', btrim(p_plano)) end)));
+end $$;
+
+-- Novo convite de administrador (ex.: o primeiro venceu ou o cliente trocou de responsável)
+create or replace function public.fornecedor_convite_admin(p_empresa_id uuid, p_email text)
+returns text language plpgsql security definer set search_path = '' as $$
+declare
+  v_email text := lower(btrim(coalesce(p_email, '')));
+  v_token text := replace(gen_random_uuid()::text, '-', '') || replace(gen_random_uuid()::text, '-', '');
+begin
+  perform privado.fn_exigir_fornecedor();
+  if not exists (select 1 from public.empresas where id = p_empresa_id) then
+    raise exception 'Empresa não encontrada.' using errcode = '22023';
+  end if;
+  if v_email !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' then raise exception 'E-mail inválido.' using errcode = '22023'; end if;
+  if exists (select 1 from public.usuarios where email = v_email) then
+    raise exception 'Este e-mail já possui uma conta no LigaZap.' using errcode = '23505';
+  end if;
+  -- Convite anterior para o mesmo e-mail nesta empresa deixa de valer
+  delete from public.convites where empresa_id = p_empresa_id and email = v_email and usado_em is null;
+  insert into public.convites (empresa_id, email, funcao, token_hash, expira_em)
+  values (p_empresa_id, v_email, 'admin', encode(sha256(convert_to(v_token, 'UTF8')), 'hex'), now() + interval '14 days');
+  perform privado.fn_registrar_fornecedor('convidou_admin', p_empresa_id, jsonb_build_object('email', v_email));
+  return v_token;
+end $$;
+
+create or replace function public.fornecedor_registros(p_limite int default 100)
+returns table (criado_em timestamptz, email text, acao text, empresa_id uuid, empresa_nome text, detalhe jsonb)
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  perform privado.fn_exigir_fornecedor();
+  return query
+  select r.criado_em, r.email, r.acao, r.empresa_id, e.nome, r.detalhe
+  from privado.fornecedor_registros r left join public.empresas e on e.id = r.empresa_id
+  order by r.id desc limit least(greatest(coalesce(p_limite, 100), 1), 500);
+end $$;
+
 drop trigger if exists trg_auth_novo_usuario on auth.users;
 create trigger trg_auth_novo_usuario
   after insert on auth.users
@@ -2908,6 +3047,9 @@ grant execute on function
   public.reagir_mensagem(uuid, text),
   public.criar_agendamento(timestamptz, uuid, uuid, uuid[], text, uuid, text[], text, date, int, text, text, text, bigint),
   public.salvar_menu_opcoes(jsonb),
+  public.fornecedor_eu(), public.fornecedor_empresas(), public.fornecedor_criar_empresa(text, text, text),
+  public.fornecedor_atualizar_empresa(uuid, text, text, boolean), public.fornecedor_convite_admin(uuid, text),
+  public.fornecedor_registros(int),
   public.editar_agendamento(uuid, timestamptz, uuid, uuid, uuid[], text, uuid, text[], text, date, int, text, text, text, bigint),
   public.cancelar_agendamento(uuid),
   public.anonimizar_contato(uuid)

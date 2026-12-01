@@ -16,7 +16,7 @@ também ficam em português.
 
 | Camada | Onde | Detalhes |
 |---|---|---|
-| Front-end | GitHub Pages: https://ligazap.github.io/whatsapp/ | HTML + Tailwind (gerado em `css/tailwind.css` por `npm run css`, config em `tailwind.config.cjs`) + ES Modules em `js/`. Publicado pelo workflow `.github/workflows/ci-pages.yml` (só `index.html`, `dashboard.html`, `css/`, `js/`, `img/`, `.nojekyll`; ícone em `img/ligazap.svg`) |
+| Front-end | GitHub Pages: https://ligazap.github.io/whatsapp/ | HTML + Tailwind (gerado em `css/tailwind.css` por `npm run css`, config em `tailwind.config.cjs`) + ES Modules em `js/`. Publicado pelo workflow `.github/workflows/ci-pages.yml` (só `index.html`, `dashboard.html`, `fornecedor.html`, `css/`, `js/`, `img/`, `.nojekyll`; ícone em `img/ligazap.svg`) |
 | Banco / Auth / Realtime | Supabase, projeto **"Liga WhatsApp"**, ref **`lcrypjoyqcjriplgoawh`** (sa-east-1) | `sql/schema.sql` + `sql/integracao.sql` |
 | Backend do webhook | Vercel, projeto **`whatsapp`**: https://whatsapp-ligazap.vercel.app/api/webhook | `backend/` (Root Directory = `backend`). Deploy automático a cada push na `main` |
 | WhatsApp | Meta Cloud API, app **Ligazap** (nome no painel da Meta; id `1646875792967465`) | Produção: WABA `1626804632516847`, número **+55 84 93300-5713** (phone_number_id `1543979222121419`) |
@@ -107,7 +107,7 @@ avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy co
 
 ### Testes (rode antes de todo commit que mexa no código)
 ```bash
-tests/sql/run.sh                 # banco: 244 de segurança + 98 de integração (Postgres local do hook)
+tests/sql/run.sh                 # banco: 264 de segurança + 98 de integração (Postgres local do hook)
 cd backend && npm test           # webhook: 47 testes, com Supabase falso e Meta simulada
 ```
 O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem.
@@ -326,3 +326,9 @@ select jobname, schedule, active from cron.job;
   membro com `recebendo`; menos conversas ativas primeiro; só no expediente) e alerta de demora para gestores
   (`empresas.alerta_espera_min`, `js/demora.js`, só o nome do paciente). pg_cron `ligazap-automacoes` (a cada minuto) chama
   `privado.fn_automacoes`.
+- ✅ Painel do fornecedor (`fornecedor.html` + `js/fornecedor.js`; atalho no menu do atendente só para fornecedor): lista
+  privada `privado.fornecedores` (só o dono do banco grava) e registro `privado.fornecedor_registros` (fora da API). RPCs
+  `fornecedor_eu`, `fornecedor_empresas` (cadastro + números agregados, nunca conversas), `fornecedor_criar_empresa`
+  (usa `fn_criar_empresa_cliente` + plano), `fornecedor_atualizar_empresa` (nome, plano, suspender/reativar; não suspende
+  a própria empresa), `fornecedor_convite_admin` (14 dias) e `fornecedor_registros`; todas checam `privado.fn_exigir_fornecedor`.
+  Página nova = incluir no `cp` do `ci-pages.yml` e no `content` do `tailwind.config.cjs`.

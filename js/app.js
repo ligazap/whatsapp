@@ -137,6 +137,8 @@ async function iniciar() {
 
   definirStatusOnline(true).then(() => atualizarStatusUI(true)).catch(() => {});
   iniciarPresenca();
+  // Só quem está na lista privada de fornecedores vê o atalho (o banco confere de novo em cada ação)
+  supabase.rpc('fornecedor_eu').then(({ data }) => $('opcao-fornecedor')?.classList.toggle('hidden', data !== true));
   iniciarAlertaDemora({
     limiteMin: () => estado.perfil.empresa?.alerta_espera_min ?? null,
     ehGestor,

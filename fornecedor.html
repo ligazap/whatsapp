@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <!-- Mesma CSP do painel. Ao trocar de projeto Supabase, atualize connect-src (ver README). -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https://lcrypjoyqcjriplgoawh.supabase.co wss://lcrypjoyqcjriplgoawh.supabase.co; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta name="referrer" content="same-origin" />
+  <meta name="robots" content="noindex" />
+  <title>LigaZap · Fornecedor</title>
+  <link rel="icon" type="image/svg+xml" href="img/ligazap.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script src="js/tema-inicial.js"></script>
+  <link rel="stylesheet" href="css/style.css" />
+  <link rel="stylesheet" href="css/tailwind.css" />
+</head>
+<body class="min-h-screen bg-app text-texto font-sans antialiased">
+  <header class="forn-topo flex-wrap">
+    <div class="flex items-center gap-3 min-w-0">
+      <img src="img/ligazap.svg" alt="" width="34" height="34" />
+      <div class="min-w-0"><h1 class="text-lg font-semibold leading-tight">Painel do fornecedor</h1>
+        <p class="text-xs text-suave truncate">Empresas clientes do LigaZap · <span id="forn-quem"></span></p></div>
+    </div>
+    <div class="flex items-center gap-2">
+      <a href="dashboard.html" class="btn btn-secundario btn-sm">Voltar ao atendimento</a>
+    </div>
+  </header>
+
+  <main class="forn-corpo">
+    <div id="forn-carregando" class="flex justify-center py-16"><div class="spinner"></div></div>
+
+    <section id="forn-restrito" class="config-bloco max-w-lg mx-auto text-center hidden">
+      <h2 class="text-base font-semibold mb-1">Acesso restrito</h2>
+      <p class="text-sm text-suave">Esta página é só para o fornecedor do LigaZap. Se você deveria ter acesso, peça para incluir o seu login na lista de fornecedores.</p>
+      <a href="dashboard.html" class="btn btn-primario btn-sm mt-3">Ir para o atendimento</a>
+    </section>
+
+    <div id="forn-conteudo" class="hidden space-y-4">
+      <div id="forn-indicadores" class="forn-indicadores"></div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_22rem] gap-4 items-start">
+        <section class="config-bloco min-w-0">
+          <div class="config-bloco-topo flex flex-wrap items-end justify-between gap-2">
+            <div><h5>Empresas clientes</h5><p>Dados de cadastro e números de uso. Conversas e pacientes nunca aparecem aqui.</p></div>
+            <input id="forn-busca" type="search" class="campo campo-sm w-full sm:w-56" placeholder="Buscar empresa" aria-label="Buscar empresa" />
+          </div>
+          <div class="overflow-x-auto">
+            <table class="forn-tabela">
+              <thead><tr><th>Empresa</th><th>Plano</th><th class="num">Usuários</th><th class="num">Atend. 30 dias</th><th>Último acesso</th><th>Situação</th><th></th></tr></thead>
+              <tbody id="forn-lista"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <div class="space-y-4">
+          <section class="config-bloco">
+            <div class="config-bloco-topo"><h5>Nova empresa cliente</h5><p>Cria a empresa e o convite do primeiro administrador, válido por 14 dias. Envie o link a ele.</p></div>
+            <form id="form-forn-empresa" class="space-y-2">
+              <div><label class="rotulo" for="forn-nome">Nome da empresa</label><input id="forn-nome" class="campo campo-sm" maxlength="120" required /></div>
+              <div><label class="rotulo" for="forn-email">E-mail do administrador</label><input id="forn-email" type="email" class="campo campo-sm" maxlength="200" required /></div>
+              <div><label class="rotulo" for="forn-plano">Plano</label><input id="forn-plano" class="campo campo-sm" maxlength="40" list="forn-planos" value="teste" required /></div>
+              <p id="erro-forn" class="erro hidden" role="alert"></p>
+              <button class="btn btn-primario btn-sm w-full">Criar empresa e convite</button>
+            </form>
+            <div id="forn-convite" class="forn-convite hidden">
+              <p class="text-sm font-semibold">Convite criado</p>
+              <p class="text-xs text-suave">Envie este link ao administrador. Ele só funciona com o e-mail informado e não aparece de novo.</p>
+              <div class="flex gap-2 mt-2"><input id="forn-link" class="campo campo-sm font-mono text-xs" readonly aria-label="Link do convite" />
+                <button type="button" id="btn-forn-copiar" class="btn btn-secundario btn-sm">Copiar</button></div>
+            </div>
+          </section>
+          <section class="config-bloco">
+            <div class="config-bloco-topo"><h5>Últimas ações</h5><p>Registro do que foi feito neste painel.</p></div>
+            <div id="forn-registros" class="space-y-1 max-h-[40vh] overflow-y-auto"></div>
+          </section>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <datalist id="forn-planos"><option value="teste"></option><option value="basico"></option><option value="profissional"></option><option value="empresarial"></option></datalist>
+
+  <!-- Editar empresa -->
+  <div id="modal-forn-editar" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="titulo-forn-editar">
+    <div class="modal-caixa max-w-md">
+      <header class="modal-cabecalho">
+        <h3 id="titulo-forn-editar" class="text-base font-semibold">Empresa</h3>
+        <button type="button" class="btn-icone -mr-2 -mt-1" data-fechar-modal title="Fechar"><span data-icone="fechar"></span></button>
+      </header>
+      <form id="form-forn-editar" class="modal-corpo space-y-3">
+        <div><label class="rotulo" for="forn-ed-nome">Nome</label><input id="forn-ed-nome" class="campo campo-sm" maxlength="120" required /></div>
+        <div><label class="rotulo" for="forn-ed-plano">Plano</label><input id="forn-ed-plano" class="campo campo-sm" maxlength="40" list="forn-planos" required /></div>
+        <label class="flex items-start gap-2 text-sm cursor-pointer">
+          <input id="forn-ed-ativa" type="checkbox" class="w-4 h-4 mt-0.5" />
+          <span><b>Acesso liberado</b><br /><small class="text-suave">Desmarcado, ninguém da empresa entra no LigaZap e as automações dela param. Os dados ficam guardados.</small></span>
+        </label>
+        <div class="border-t border-borda pt-3">
+          <label class="rotulo" for="forn-ed-convite">Novo convite de administrador</label>
+          <div class="flex gap-2"><input id="forn-ed-convite" type="email" class="campo campo-sm" placeholder="email@cliente.com" />
+            <button type="button" id="btn-forn-convidar" class="btn btn-secundario btn-sm whitespace-nowrap">Gerar link</button></div>
+          <p class="dica">Para quando o primeiro convite venceu ou o cliente trocou de responsável.</p>
+        </div>
+        <p id="erro-forn-editar" class="erro hidden" role="alert"></p>
+        <div class="flex justify-end gap-2">
+          <button type="button" class="btn btn-secundario" data-fechar-modal>Cancelar</button>
+          <button class="btn btn-primario">Salvar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="toasts" aria-live="polite"></div>
+  <script type="module" src="js/fornecedor.js"></script>
+</body>
+</html>

@@ -836,6 +836,23 @@ body.modo-relatorios #painel-lista, body.modo-relatorios #painel-chat, body.modo
 .config-bloco-topo p { font-size: .78rem; color: rgb(var(--cor-suave)); margin-top: .2rem; line-height: 1.45; }
 .config-salvar { display: flex; justify-content: flex-end; position: sticky; bottom: -2rem; padding: .8rem 0 .2rem;
   background: linear-gradient(to top, rgb(var(--cor-painel)) 70%, transparent); }
+/* Painel do fornecedor */
+.forn-topo { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; justify-content: space-between; gap: 1rem;
+  padding: .8rem 1.25rem; background: rgb(var(--cor-painel)); border-bottom: 1px solid rgb(var(--cor-borda)); }
+.forn-corpo { max-width: 1280px; margin: 0 auto; padding: 1.25rem; }
+.forn-indicadores { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: .75rem; }
+.forn-indicador { border: 1px solid rgb(var(--cor-borda)); border-radius: 12px; padding: .8rem 1rem; background: rgb(var(--cor-painel)); }
+.forn-indicador small { display: block; font-size: .72rem; color: rgb(var(--cor-suave)); }
+.forn-indicador b { display: block; font-size: 1.5rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.forn-indicador span { font-size: .72rem; color: rgb(var(--cor-suave)); }
+.forn-tabela { width: 100%; font-size: .84rem; border-collapse: collapse; }
+.forn-tabela th { text-align: left; font-size: .7rem; font-weight: 600; text-transform: uppercase; letter-spacing: .04em;
+  color: rgb(var(--cor-suave)); padding: .4rem .5rem; border-bottom: 1px solid rgb(var(--cor-borda)); white-space: nowrap; }
+.forn-tabela td { padding: .55rem .5rem; border-bottom: 1px solid rgb(var(--cor-borda)); vertical-align: middle; }
+.forn-tabela .num { text-align: right; font-variant-numeric: tabular-nums; }
+.forn-convite { margin-top: .9rem; padding: .75rem; border-radius: 10px; background: rgb(var(--cor-destaque) / .1); }
+.selo-online { font-size: .7rem; font-weight: 600; color: rgb(var(--cor-destaque-forte)); }
+
 /* Etapa 3: automações */
 .desligado { opacity: .5; }
 .menu-opcao { display: grid; grid-template-columns: 2rem minmax(0, 1fr) minmax(0, 12rem) auto; gap: .5rem; align-items: center; }

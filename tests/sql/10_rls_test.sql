@@ -1000,6 +1000,62 @@ update public.empresas set mensagem_feriado = null where id = :'emp_a';
 update public.usuarios set funcao = :'funcao_sergio' where email = 'sergio@loja-a.com';
 delete from public.feriados where empresa_id = :'emp_a';
 
+-- Painel do fornecedor
+select empresa_id as emp_b_forn from public.usuarios where email = 'bruno@loja-b.com' \gset
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select teste.ok('admin de cliente não é fornecedor', not public.fornecedor_eu());
+select teste.falha('admin de cliente não lista as empresas do LigaZap', $$select * from public.fornecedor_empresas()$$, 'restrito ao fornecedor');
+select teste.falha('admin de cliente não cria empresa', $$select public.fornecedor_criar_empresa('X', 'x@x.com')$$, 'restrito ao fornecedor');
+select teste.falha('ninguém se coloca na lista de fornecedores pelo painel', format($$insert into privado.fornecedores (auth_user_id) values (%L)$$, teste.uid('ana@loja-a.com')), 'permission denied');
+select teste.falha('ninguém lê o registro do fornecedor direto', $$select * from privado.fornecedor_registros$$, 'permission denied');
+reset role;
+set role anon;
+select teste.falha('anônimo não usa o painel do fornecedor', $$select public.fornecedor_eu()$$, 'permission denied');
+reset role;
+insert into privado.fornecedores (auth_user_id) values (teste.uid('ana@loja-a.com')::uuid);
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select teste.ok('fornecedor reconhecido', public.fornecedor_eu());
+select teste.ok('fornecedor lista todas as empresas, com a própria marcada',
+  (select count(*) >= 2 and bool_or(minha and nome = 'Loja A') and bool_or(not minha and nome = 'Loja B') from public.fornecedor_empresas()));
+select public.fornecedor_criar_empresa('Clínica Nova', 'Dono@Nova.com', 'profissional') as nova \gset
+reset role;
+select teste.ok('fornecedor cria empresa com plano e convite do 1º administrador (14 dias)',
+  (select plano = 'profissional' and ativa from public.empresas where id = (:'nova'::jsonb ->> 'empresa_id')::uuid)
+  and (select count(*) = 1 from public.convites where empresa_id = (:'nova'::jsonb ->> 'empresa_id')::uuid and email = 'dono@nova.com'
+       and funcao = 'admin' and expira_em > now() + interval '13 days'
+       and token_hash = encode(sha256(convert_to(:'nova'::jsonb ->> 'token', 'UTF8')), 'hex')));
+set role authenticated;
+select teste.ok('o fornecedor continua sem ler as tabelas de outra empresa (só pelo painel)',
+  (select count(*) = 0 from public.empresas where id = (:'nova'::jsonb ->> 'empresa_id')::uuid)
+  and (select count(*) = 0 from public.atendimentos where empresa_id = :'emp_b_forn'::uuid));
+select teste.falha('e-mail que já tem conta não vira admin de outra empresa', $$select public.fornecedor_criar_empresa('Outra', 'bruno@loja-b.com')$$, 'já possui');
+select teste.falha('fornecedor não suspende a própria empresa',
+  format($$select public.fornecedor_atualizar_empresa(%L, 'Loja A', 'teste', false)$$, :'emp_a'), 'você mesmo trabalha');
+select teste.passa('fornecedor suspende uma empresa cliente', format($$select public.fornecedor_atualizar_empresa(%L, 'Loja B', 'basico', false)$$, :'emp_b_forn'));
+reset role;
+select set_config('request.jwt.claim.sub', teste.uid('bruno@loja-b.com'), false);
+set role authenticated;
+select teste.ok('empresa suspensa perde o acesso na hora', privado.fn_empresa_atual() is null and (select count(*) = 0 from public.atendimentos));
+select teste.falha('cliente não usa o painel do fornecedor', $$select public.fornecedor_atualizar_empresa(gen_random_uuid(), 'x', 'x', true)$$, 'restrito ao fornecedor');
+reset role;
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select teste.passa('fornecedor reativa a empresa', format($$select public.fornecedor_atualizar_empresa(%L, 'Loja B', 'basico', true)$$, :'emp_b_forn'));
+select public.fornecedor_convite_admin(:'emp_b_forn', 'novo.admin@loja-b.com') as tk_adm \gset
+select teste.ok('novo convite de administrador gerado', exists (select 1 from public.fornecedor_empresas() where id = :'emp_b_forn'::uuid and convites_pendentes >= 1));
+select teste.ok('registro do fornecedor guarda criação, suspensão, reativação e convite',
+  (select array_agg(acao order by criado_em) @> array['criou_empresa', 'suspendeu_empresa', 'reativou_empresa', 'convidou_admin'] from public.fornecedor_registros()));
+select teste.ok('registro guarda a troca de plano', exists (select 1 from public.fornecedor_registros() where acao = 'suspendeu_empresa' and detalhe -> 'plano' ->> 'para' = 'basico'));
+reset role;
+select set_config('request.jwt.claim.sub', teste.uid('bruno@loja-b.com'), false);
+set role authenticated;
+select teste.ok('empresa reativada volta a acessar', privado.fn_empresa_atual() = :'emp_b_forn'::uuid);
+reset role;
+delete from privado.fornecedores;
+update public.empresas set plano = 'teste' where id = :'emp_b_forn';
+
 -- Acabamento técnico: funções internas fora da API e FKs indexadas
 select teste.ok('nenhuma função interna (fn_*) no schema public exposto pela API',
   not exists (select 1 from pg_proc where pronamespace = 'public'::regnamespace and proname like 'fn\_%'));
