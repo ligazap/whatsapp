@@ -914,6 +914,10 @@
             <span class="config-item-icone" data-icone="enviar" data-icone-classe="w-5 h-5"></span>
             <span class="min-w-0"><b>Mensagens automáticas</b><small>Saudação, fila, NPS</small></span>
           </button>
+          <button type="button" class="config-item" data-config="automacoes" data-so-admin>
+            <span class="config-item-icone" data-icone="assumir" data-icone-classe="w-5 h-5"></span>
+            <span class="min-w-0"><b>Automações</b><small>Menu, distribuição, inatividade</small></span>
+          </button>
           <p class="config-grupo" data-so-admin>Segurança</p>
           <button type="button" class="config-item" data-config="privacidade" data-so-admin>
             <span class="config-item-icone" data-icone="cadeado" data-icone-classe="w-5 h-5"></span>
@@ -1323,6 +1327,60 @@
             <div id="lista-historico" class="space-y-2"></div>
             <div class="flex justify-center mt-3"><button type="button" id="btn-historico-mais" class="btn btn-secundario btn-sm hidden">Carregar mais</button></div>
           </section>
+        </div>
+
+        <div data-painel-config="automacoes" class="config-painel hidden" data-salvavel>
+          <header class="config-topo">
+            <div><h4>Automações</h4><p>Regras que o LigaZap aplica sozinho, a qualquer hora, mesmo com o painel fechado. As mensagens automáticas só saem com a janela de 24 h do WhatsApp aberta e aparecem no chat como "Automático".</p></div>
+            <span class="config-quem" title="Quem pode alterar esta seção">Altera: administrador</span>
+          </header>
+          <div class="config-grade">
+          <section class="config-bloco">
+            <div class="config-bloco-topo"><label class="flex items-center gap-2 cursor-pointer"><input id="auto-inat-ativo" type="checkbox" class="w-4 h-4" />
+              <h5>Encerrar por falta de resposta</h5></label>
+              <p>Quando a última mensagem é da equipe e o paciente não responde no tempo escolhido, o atendimento é encerrado com a mensagem e o motivo abaixo. Se quem espera é o paciente, nunca encerra sozinho.</p></div>
+            <div id="auto-inat-campos" class="space-y-2">
+              <div class="flex items-center gap-2 text-sm"><span>Encerrar depois de</span>
+                <input id="auto-inat-min" type="number" min="5" max="1440" class="campo campo-sm w-20" value="10" aria-label="Minutos sem resposta" />
+                <span>minutos sem resposta</span></div>
+              <label class="rotulo" for="auto-inat-msg">Mensagem de encerramento por inatividade</label>
+              <textarea id="auto-inat-msg" rows="2" maxlength="1000" class="campo resize-none"
+                placeholder="Ex.: Como não tivemos retorno, estamos encerrando este atendimento. Se precisar, é só chamar!"></textarea>
+              <label class="rotulo" for="auto-inat-motivo">Motivo registrado (tabulação)</label>
+              <select id="auto-inat-motivo" class="campo campo-sm"></select>
+              <p class="dica">A pesquisa NPS só é enviada se o motivo escolhido pedir pesquisa (Configurações → Motivos de encerramento).</p>
+            </div>
+          </section>
+          <section class="config-bloco">
+            <div class="config-bloco-topo"><label class="flex items-center gap-2 cursor-pointer"><input id="auto-distribuir" type="checkbox" class="w-4 h-4" />
+              <h5>Distribuição automática</h5></label>
+              <p>Conversas da fila vão direto para um atendente disponível da equipe: online, sem pausa e com a fila da equipe ligada no próprio menu. Vai sempre para quem tem menos conversas em andamento, sem limite por pessoa. Fora do expediente, as conversas esperam na fila.</p></div>
+            <div class="config-bloco-topo mt-4"><h5>Alerta de demora</h5>
+              <p>Administradores e supervisores recebem um aviso quando um paciente espera na fila, ou espera resposta da equipe, por mais tempo que o escolhido. O aviso mostra só o nome do paciente.</p></div>
+            <select id="auto-alerta" class="campo campo-sm">
+              <option value="">Desligado</option><option value="5">Depois de 5 minutos</option><option value="10">Depois de 10 minutos</option>
+              <option value="15">Depois de 15 minutos</option><option value="30">Depois de 30 minutos</option><option value="60">Depois de 1 hora</option>
+            </select>
+          </section>
+          </div>
+          <section class="config-bloco">
+            <div class="config-bloco-topo"><label class="flex items-center gap-2 cursor-pointer"><input id="auto-menu-ativo" type="checkbox" class="w-4 h-4" />
+              <h5>Menu de boas-vindas</h5></label>
+              <p>Na primeira mensagem de uma conversa nova, o paciente recebe o menu e responde com o número (ou o nome) da opção; a conversa vai para a equipe escolhida. Se não acertar depois de 2 tentativas, fica na fila geral. Fora do expediente vale a mensagem de fora do expediente.</p></div>
+            <p id="auto-sem-equipes" class="config-alerta hidden mb-3">⚠️ Crie as equipes primeiro em <b>Pessoas → Equipes (filas)</b>: cada opção do menu leva a uma equipe.</p>
+            <div id="auto-menu-campos" class="grid lg:grid-cols-[minmax(0,1fr)_18rem] gap-4">
+              <div class="space-y-2">
+                <label class="rotulo" for="auto-menu-msg">Mensagem antes das opções</label>
+                <textarea id="auto-menu-msg" rows="2" maxlength="1000" class="campo resize-none"></textarea>
+                <span class="rotulo">Opções (até 9)</span>
+                <div id="auto-menu-opcoes" class="space-y-2"></div>
+                <button type="button" id="btn-auto-menu-add" class="btn btn-secundario btn-sm">+ Adicionar opção</button>
+              </div>
+              <div><span class="rotulo">Como o paciente vê</span>
+                <div class="previa-modelo whitespace-pre-wrap text-sm min-h-[6rem]" id="auto-menu-previa"></div></div>
+            </div>
+          </section>
+          <div class="config-salvar"><button type="button" id="btn-salvar-automacoes" class="btn btn-primario">Salvar automações</button></div>
         </div>
         <div data-painel-config="privacidade" class="config-painel hidden">
           <header class="config-topo">

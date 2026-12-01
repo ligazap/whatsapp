@@ -836,6 +836,14 @@ body.modo-relatorios #painel-lista, body.modo-relatorios #painel-chat, body.modo
 .config-bloco-topo p { font-size: .78rem; color: rgb(var(--cor-suave)); margin-top: .2rem; line-height: 1.45; }
 .config-salvar { display: flex; justify-content: flex-end; position: sticky; bottom: -2rem; padding: .8rem 0 .2rem;
   background: linear-gradient(to top, rgb(var(--cor-painel)) 70%, transparent); }
+/* Etapa 3: automações */
+.desligado { opacity: .5; }
+.menu-opcao { display: grid; grid-template-columns: 2rem minmax(0, 1fr) minmax(0, 12rem) auto; gap: .5rem; align-items: center; }
+.menu-opcao .menu-resposta { grid-column: 2 / 4; }
+.menu-numero { width: 2rem; height: 2rem; border-radius: 999px; display: grid; place-items: center; font-weight: 700; font-size: .85rem;
+  background: rgb(var(--cor-destaque)); color: rgb(var(--texto-no-destaque)); }
+@media (max-width: 640px) { .menu-opcao { grid-template-columns: 2rem minmax(0, 1fr) auto; } .menu-opcao select, .menu-opcao .menu-resposta { grid-column: 2 / 3; } }
+
 /* Etapa 1: busca no menu, aviso de alterações não salvas, feriados e histórico */
 .config-busca { display: flex; align-items: center; gap: .45rem; margin: 0 .1rem .4rem; padding: .45rem .65rem; border-radius: 10px;
   background: rgb(var(--cor-elevado)); color: rgb(var(--cor-suave)); }

@@ -107,7 +107,7 @@ avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy co
 
 ### Testes (rode antes de todo commit que mexa no código)
 ```bash
-tests/sql/run.sh                 # banco: 244 de segurança + 78 de integração (Postgres local do hook)
+tests/sql/run.sh                 # banco: 244 de segurança + 98 de integração (Postgres local do hook)
 cd backend && npm test           # webhook: 47 testes, com Supabase falso e Meta simulada
 ```
 O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem.
@@ -317,3 +317,12 @@ select jobname, schedule, active from cron.job;
   (mesmos parâmetros + id; só antes de o envio começar; troca os contatos) e validação comum em
   `privado.fn_validar_agendamento`. Importação de contatos por CSV no front (`js/agendamentos-csv.js`: ";" ou ",", com ou sem
   cabeçalho, acha contato existente com ou sem o 9 e cadastra os novos).
+- ✅ Etapa 3 (Automações, Configurações → Automações, `js/config/automacoes.js`): encerramento por inatividade
+  (`empresas.inatividade_min`/`_mensagem`/`_motivo_id`; `privado.fn_encerrar_inativos`: ativo + última mensagem da equipe há
+  N min; NPS só se o motivo pedir), menu de boas-vindas (`empresas.menu_ativo`/`menu_mensagem`, tabela `menu_opcoes` gravada só
+  pela RPC `salvar_menu_opcoes`; `privado.fn_processar_menu` no trigger da mensagem do cliente: conversa nova na fila geral e no
+  expediente → menu; aceita número ou nome; 2 repetições e depois fica na fila geral; `atendimentos.menu_status`), distribuição
+  automática (`empresas.distribuicao_automatica`; `privado.fn_distribuir`: online há < 3 min em `presencas`, `status_online`,
+  membro com `recebendo`; menos conversas ativas primeiro; só no expediente) e alerta de demora para gestores
+  (`empresas.alerta_espera_min`, `js/demora.js`, só o nome do paciente). pg_cron `ligazap-automacoes` (a cada minuto) chama
+  `privado.fn_automacoes`.

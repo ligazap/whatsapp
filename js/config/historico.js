@@ -18,7 +18,7 @@ export const SECOES = {
   empresas: 'Empresa e mensagens automáticas', departamentos: 'Equipes', usuario_departamentos: 'Membros das equipes',
   canais: 'Canais', usuarios: 'Usuários', convites: 'Convites', respostas_rapidas: 'Respostas rápidas',
   etiquetas: 'Etiquetas', motivos: 'Motivos e pausas', campos_personalizados: 'Variáveis', feriados: 'Feriados',
-  pausas_escala: 'Escala de pausas',
+  pausas_escala: 'Escala de pausas', menu_opcoes: 'Menu de boas-vindas',
 };
 
 const CAMPOS = {
@@ -32,7 +32,9 @@ const CAMPOS = {
   pesquisa_nps: 'Envia NPS', duracao_max_min: 'Duração máxima (min)', rotulo: 'Nome', data: 'Data', anual: 'Repete todo ano',
   horario: 'Horário', duracao_min: 'Duração (min)', dias: 'Dias', numero_whatsapp: 'Número', phone_number_id_meta: 'Phone number ID',
   waba_id_meta: 'WABA', status: 'Situação', token: 'Token da Meta', email: 'E-mail', recebendo: 'Recebendo conversas', cor: 'Cor',
-  saudacao: 'Saudação', usuario_id: 'Pessoa', departamento_id: 'Equipe', motivo_id: 'Pausa',
+  saudacao: 'Saudação', inatividade_min: 'Encerrar após (min sem resposta)', inatividade_mensagem: 'Mensagem de inatividade',
+  inatividade_motivo_id: 'Motivo da inatividade', menu_ativo: 'Menu de boas-vindas', menu_mensagem: 'Mensagem do menu',
+  distribuicao_automatica: 'Distribuição automática', alerta_espera_min: 'Alerta de demora (min)', numero: 'Número', resposta: 'Resposta', usuario_id: 'Pessoa', departamento_id: 'Equipe', motivo_id: 'Pausa',
 };
 const DIAS = ['', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
 const ACOES = { criou: 'criou', alterou: 'alterou', apagou: 'apagou' };

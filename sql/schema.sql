@@ -678,6 +678,48 @@ create table if not exists public.config_registros (
 );
 create index if not exists config_registros_empresa_idx on public.config_registros (empresa_id, criado_em desc);
 
+-- Automações (Etapa 3) -------------------------------------------------------
+-- Encerramento por inatividade: atendimento em andamento cuja última mensagem é da equipe e o paciente
+-- não respondeu em inatividade_min minutos (nulo = desligado). Envia a mensagem e encerra com o motivo.
+alter table public.empresas add column if not exists inatividade_min int
+  check (inatividade_min is null or inatividade_min between 5 and 1440);
+alter table public.empresas add column if not exists inatividade_mensagem text
+  check (inatividade_mensagem is null or char_length(inatividade_mensagem) <= 1000);
+alter table public.empresas add column if not exists inatividade_motivo_id uuid;
+do $$ begin
+  alter table public.empresas add constraint empresas_inatividade_motivo_fk
+    foreign key (inatividade_motivo_id, id) references public.motivos (id, empresa_id) on delete set null (inatividade_motivo_id);
+exception when duplicate_object then null; end $$;
+create index if not exists empresas_inatividade_motivo_idx on public.empresas (inatividade_motivo_id, id);
+-- Menu de boas-vindas: no 1º contato o paciente escolhe a equipe pelo número
+alter table public.empresas add column if not exists menu_ativo boolean not null default false;
+alter table public.empresas add column if not exists menu_mensagem text not null
+  default 'Olá! Bem-vindo(a) ao nosso atendimento. Responda com o número da opção desejada:'
+  check (char_length(menu_mensagem) between 1 and 1000);
+-- Distribuição automática da fila entre quem está disponível; alerta de demora para os gestores
+alter table public.empresas add column if not exists distribuicao_automatica boolean not null default false;
+alter table public.empresas add column if not exists alerta_espera_min int
+  check (alerta_espera_min is null or alerta_espera_min between 1 and 240);
+
+create table if not exists public.menu_opcoes (
+  id              uuid primary key default gen_random_uuid(),
+  empresa_id      uuid not null references public.empresas (id) on delete cascade,
+  numero          smallint not null check (numero between 1 and 9),
+  rotulo          text not null check (char_length(rotulo) between 1 and 60),
+  departamento_id uuid not null,
+  resposta        text check (resposta is null or char_length(resposta) <= 500),
+  criado_em       timestamptz not null default now(),
+  unique (empresa_id, numero),
+  foreign key (departamento_id, empresa_id) references public.departamentos (id, empresa_id) on delete cascade
+);
+create index if not exists menu_opcoes_departamento_idx on public.menu_opcoes (departamento_id, empresa_id);
+
+alter table public.atendimentos add column if not exists menu_status text
+  check (menu_status is null or menu_status in ('aguardando', 'escolhido', 'desistiu'));
+alter table public.atendimentos add column if not exists menu_tentativas smallint not null default 0;
+create index if not exists atendimentos_inatividade_idx on public.atendimentos (ultima_mensagem_em)
+  where status = 'ativo' and ultima_remetente = 'atendente';
+
 -- Resposta com citação: a mensagem que esta responde (sempre do mesmo atendimento)
 alter table public.mensagens add column if not exists resposta_a uuid references public.mensagens (id) on delete set null;
 create index if not exists mensagens_resposta_idx on public.mensagens (resposta_a) where resposta_a is not null;
@@ -974,7 +1016,7 @@ begin
   for r in select * from (values
       ('empresas', '*'), ('departamentos', '*'), ('usuario_departamentos', '*'), ('canais', '*'),
       ('usuarios', 'nome,funcao,ativo,codinome,ramal'), ('respostas_rapidas', '*'), ('etiquetas', '*'),
-      ('motivos', '*'), ('campos_personalizados', '*'), ('feriados', '*'), ('pausas_escala', '*'),
+      ('motivos', '*'), ('campos_personalizados', '*'), ('feriados', '*'), ('pausas_escala', '*'), ('menu_opcoes', '*'),
       ('convites', 'email,funcao')) as t(tabela, campos)
   loop
     execute format('drop trigger if exists trg_%s_registrar_config on public.%I', r.tabela, r.tabela);
@@ -1140,6 +1182,7 @@ begin
       from public.atendimentos a
       join public.empresas e on e.id = a.empresa_id
       where a.status = 'pendente' and coalesce(btrim(e.fila_mensagem), '') <> ''
+        and a.menu_status is distinct from 'aguardando'                -- ainda escolhendo no menu
         and privado.fn_em_expediente(a.empresa_id, a.departamento_id)   -- fora do horário vale o aviso de expediente
     )
     select * from fila
@@ -1188,6 +1231,184 @@ begin
   update public.atendimentos set fora_expediente_avisado_em = now() where id = p_atendimento_id;
 end $$;
 
+-- 4.4e Menu de boas-vindas ----------------------------------------------------
+create or replace function privado.fn_texto_menu(p_empresa_id uuid)
+returns text language sql stable security definer set search_path = '' as $$
+  select e.menu_mensagem || E'\n\n' || string_agg('*' || o.numero || '* - ' || o.rotulo, E'\n' order by o.numero)
+  from public.empresas e join public.menu_opcoes o on o.empresa_id = e.id
+  where e.id = p_empresa_id
+  group by e.menu_mensagem
+$$;
+
+-- Chamado a cada mensagem do paciente. true = o menu cuidou da mensagem (enviou o menu ou pediu de novo).
+-- Só vale para conversa nova na fila geral, dentro do expediente e com a empresa usando o menu.
+create or replace function privado.fn_processar_menu(p_atendimento_id uuid, p_texto text)
+returns boolean language plpgsql security definer set search_path = '' as $$
+declare
+  v_at    public.atendimentos;
+  v_menu  text;
+  v_op    public.menu_opcoes;
+  v_dep   text;
+  v_txt   text := lower(btrim(coalesce(p_texto, '')));
+begin
+  select * into v_at from public.atendimentos where id = p_atendimento_id for update;
+  if v_at.status <> 'pendente' or v_at.departamento_id is not null
+     or v_at.menu_status in ('escolhido', 'desistiu')
+     or not (select menu_ativo from public.empresas where id = v_at.empresa_id) then
+    return false;
+  end if;
+  v_menu := privado.fn_texto_menu(v_at.empresa_id);
+  if v_menu is null then return false; end if;                         -- menu ligado sem opções
+  if v_at.menu_status is null then
+    if not privado.fn_em_expediente(v_at.empresa_id, null) then return false; end if;  -- vale o aviso de expediente
+    insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, conteudo, status_leitura)
+    values (p_atendimento_id, 'atendente', 'Automático', v_menu, 'pendente');
+    update public.atendimentos set menu_status = 'aguardando', menu_tentativas = 0 where id = p_atendimento_id;
+    return true;
+  end if;
+
+  -- Aguardando a escolha: aceita "2", "2.", "2)", "opção 2" ou o nome da opção
+  select o.* into v_op from public.menu_opcoes o
+   where o.empresa_id = v_at.empresa_id
+     and (substring(v_txt from '^(?:op[cç][aã]o\s*)?(\d)\s*[.)-]?$')::smallint = o.numero
+          or v_txt = lower(o.rotulo))
+   limit 1;
+  if found then
+    select nome into v_dep from public.departamentos where id = v_op.departamento_id;
+    perform privado.fn_registrar_sistema(p_atendimento_id, 'Paciente escolheu "' || v_op.rotulo || '" no menu → ' || v_dep);
+    update public.atendimentos set departamento_id = v_op.departamento_id, menu_status = 'escolhido' where id = p_atendimento_id;
+    insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, conteudo, status_leitura)
+    values (p_atendimento_id, 'atendente', 'Automático',
+            coalesce(nullif(btrim(replace(coalesce(v_op.resposta, ''), '{{equipe}}', v_dep)), ''),
+                     'Certo! Você será atendido(a) pela equipe ' || v_dep || '. Aguarde um momento.'), 'pendente');
+    return false;   -- segue o fluxo normal: distribuição e aviso de fila da equipe escolhida
+  end if;
+
+  if v_at.menu_tentativas >= 2 then
+    perform privado.fn_registrar_sistema(p_atendimento_id, 'Paciente não escolheu uma opção do menu; ficou na fila geral');
+    update public.atendimentos set menu_status = 'desistiu' where id = p_atendimento_id;
+    return false;
+  end if;
+  update public.atendimentos set menu_tentativas = menu_tentativas + 1 where id = p_atendimento_id;
+  insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, conteudo, status_leitura)
+  values (p_atendimento_id, 'atendente', 'Automático', 'Não entendi. Responda só com o número da opção:' || E'\n\n' ||
+          (select string_agg('*' || numero || '* - ' || rotulo, E'\n' order by numero) from public.menu_opcoes where empresa_id = v_at.empresa_id),
+          'pendente');
+  return true;
+end $$;
+
+-- 4.4f Distribuição automática -------------------------------------------------
+-- Entrega conversas da fila a quem está disponível (online há menos de 3 min, sem pausa e recebendo a
+-- equipe), sempre para quem tem menos conversas em andamento. Sem limite de conversas por pessoa.
+-- p_atendimento_id nulo = toda a fila (pg_cron); só dentro do expediente.
+create or replace function privado.fn_distribuir(p_atendimento_id uuid default null)
+returns integer language plpgsql security definer set search_path = '' as $$
+declare
+  r     record;
+  v_u   public.usuarios;
+  v_n   integer := 0;
+begin
+  for r in
+    select a.id, a.empresa_id, a.departamento_id from public.atendimentos a
+    join public.empresas e on e.id = a.empresa_id
+    where a.status = 'pendente' and e.distribuicao_automatica and e.ativa
+      and (p_atendimento_id is null or a.id = p_atendimento_id)
+      and a.menu_status is distinct from 'aguardando'
+      and privado.fn_em_expediente(a.empresa_id, a.departamento_id)
+    order by coalesce(a.entrou_fila_em, a.criado_em)
+    limit 100
+    for update of a skip locked
+  loop
+    select u.* into v_u from public.usuarios u
+    join public.presencas p on p.usuario_id = u.id
+    where u.empresa_id = r.empresa_id and u.ativo and u.status_online and p.visto_em > now() - interval '3 minutes'
+      and exists (select 1 from public.usuario_departamentos ud
+                   where ud.usuario_id = u.id and ud.recebendo
+                     and (r.departamento_id is null or ud.departamento_id = r.departamento_id))
+    order by (select count(*) from public.atendimentos x where x.usuario_id = u.id and x.status = 'ativo'),
+             (select max(x.assumido_em) from public.atendimentos x where x.usuario_id = u.id) nulls first,
+             u.id
+    limit 1;
+    continue when v_u.id is null;
+    update public.atendimentos set usuario_id = v_u.id, status = 'ativo' where id = r.id and status = 'pendente';
+    perform privado.fn_registrar_sistema(r.id, 'Distribuído automaticamente para ' || v_u.nome);
+    perform privado.fn_enviar_saudacao(r.id, v_u);
+    v_n := v_n + 1;
+  end loop;
+  return v_n;
+end $$;
+
+-- 4.4g Encerramento por inatividade (pg_cron, a cada minuto) --------------------
+create or replace function privado.fn_encerrar_inativos()
+returns integer language plpgsql security definer set search_path = '' as $$
+declare
+  r        record;
+  v_n      integer := 0;
+  v_motivo public.motivos;
+begin
+  for r in
+    select a.*, e.inatividade_min, e.inatividade_mensagem, e.inatividade_motivo_id, e.nps_ativo, e.nps_pergunta
+    from public.atendimentos a
+    join public.empresas e on e.id = a.empresa_id
+    where a.status = 'ativo' and a.ultima_remetente = 'atendente' and e.inatividade_min is not null and e.ativa
+      and a.ultima_mensagem_em < now() - make_interval(mins => e.inatividade_min)
+    order by a.ultima_mensagem_em
+    limit 200
+    for update of a skip locked
+  loop
+    v_motivo := null;
+    if r.inatividade_motivo_id is not null then
+      select * into v_motivo from public.motivos where id = r.inatividade_motivo_id and ativo;
+    end if;
+    if coalesce(btrim(r.inatividade_mensagem), '') <> '' and r.ultima_msg_cliente_em > now() - interval '24 hours' then
+      insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, conteudo, status_leitura)
+      values (r.id, 'atendente', 'Automático', r.inatividade_mensagem, 'pendente');
+    end if;
+    perform privado.fn_registrar_sistema(r.id, 'Atendimento encerrado automaticamente após ' || r.inatividade_min
+      || ' min sem resposta do paciente' || coalesce(' · Motivo: ' || v_motivo.nome, ''));
+    update public.atendimentos set status = 'encerrado', motivo_encerramento_id = v_motivo.id where id = r.id;
+    -- Pesquisa só se o motivo pedir (a Liga desliga em "Sem resposta")
+    if r.nps_ativo and coalesce(v_motivo.pesquisa_nps, false) and r.ultima_msg_cliente_em > now() - interval '24 hours' then
+      insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, conteudo, status_leitura)
+      values (r.id, 'atendente', 'Automático', r.nps_pergunta, 'pendente');
+      update public.atendimentos set nps_status = 'aguardando', nps_enviado_em = now() where id = r.id;
+    end if;
+    v_n := v_n + 1;
+  end loop;
+  return v_n;
+end $$;
+
+-- Rotina do pg_cron: as duas automações que dependem do relógio
+create or replace function privado.fn_automacoes()
+returns void language plpgsql security definer set search_path = '' as $$
+begin
+  perform privado.fn_encerrar_inativos();
+  perform privado.fn_distribuir(null);
+end $$;
+
+-- Menu de boas-vindas pelo painel (admin): substitui todas as opções de uma vez
+create or replace function public.salvar_menu_opcoes(p_opcoes jsonb)
+returns void language plpgsql security definer set search_path = '' as $$
+declare v_eu public.usuarios := privado.fn_exigir_usuario(); v_n int;
+begin
+  if v_eu.funcao <> 'admin' then
+    raise exception 'Apenas administradores alteram o menu de boas-vindas.' using errcode = '42501';
+  end if;
+  if jsonb_typeof(coalesce(p_opcoes, '[]')) <> 'array' or jsonb_array_length(coalesce(p_opcoes, '[]')) > 9 then
+    raise exception 'O menu tem no máximo 9 opções.' using errcode = '22023';
+  end if;
+  select count(*) into v_n from jsonb_array_elements(coalesce(p_opcoes, '[]')) o
+   where not exists (select 1 from public.departamentos d
+                     where d.id = privado.fn_uuid_ou_nulo(o ->> 'departamento_id') and d.empresa_id = v_eu.empresa_id)
+      or char_length(btrim(coalesce(o ->> 'rotulo', ''))) not between 1 and 60;
+  if v_n > 0 then raise exception 'Cada opção precisa de um nome (até 60 caracteres) e de uma equipe.' using errcode = '22023'; end if;
+  delete from public.menu_opcoes where empresa_id = v_eu.empresa_id;
+  insert into public.menu_opcoes (empresa_id, numero, rotulo, departamento_id, resposta)
+  select v_eu.empresa_id, o.ord::smallint, btrim(o.v ->> 'rotulo'), (o.v ->> 'departamento_id')::uuid,
+         nullif(btrim(coalesce(o.v ->> 'resposta', '')), '')
+  from jsonb_array_elements(coalesce(p_opcoes, '[]')) with ordinality as o(v, ord);
+end $$;
+
 -- 4.5 Ao inserir mensagem: atualiza prévia, horário e contador de não lidas do ticket
 create or replace function privado.fn_mensagem_apos_inserir()
 returns trigger language plpgsql security definer set search_path = '' as $$
@@ -1207,9 +1428,17 @@ begin
                                    else ultima_msg_cliente_em end
     where id = new.atendimento_id;
   end if;
+  -- Menu de boas-vindas: enquanto o paciente escolhe, nada de aviso de fila nem distribuição
+  if new.remetente_tipo = 'cliente' and privado.fn_processar_menu(new.atendimento_id, new.conteudo) then
+    return new;
+  end if;
   -- Fora do expediente: avisa o cliente (no máximo uma vez a cada 12 h por ticket)
   if new.remetente_tipo = 'cliente' then
     perform privado.fn_avisar_fora_expediente(new.atendimento_id);
+  end if;
+  -- Distribuição automática: entrega a conversa da fila a quem está disponível
+  if new.remetente_tipo = 'cliente' then
+    perform privado.fn_distribuir(new.atendimento_id);
   end if;
   -- Cliente escreveu e está na fila sem aviso de posição: avisa na hora
   if new.remetente_tipo = 'cliente' and exists (
@@ -2571,7 +2800,10 @@ grant select                        on public.empresas to authenticated;
 grant update (nome, saudacao_automatica, fila_mensagem, fila_intervalo_min,
               horario_inicio, horario_fim, dias_semana, mensagem_fora_expediente,
               nps_ativo, nps_pergunta, nps_agradecimento, assinar_mensagens, retencao_dias,
-              confirmar_leitura, fuso, mensagem_feriado) on public.empresas to authenticated;
+              confirmar_leitura, fuso, mensagem_feriado, inatividade_min, inatividade_mensagem,
+              inatividade_motivo_id, menu_ativo, menu_mensagem, distribuicao_automatica,
+              alerta_espera_min) on public.empresas to authenticated;
+grant select                        on public.menu_opcoes to authenticated;
 grant select, delete                on public.feriados to authenticated;
 grant insert (data, nome, anual), update (data, nome, anual) on public.feriados to authenticated;
 grant select                        on public.config_registros to authenticated;
@@ -2675,6 +2907,7 @@ grant execute on function
   public.sinalizar_digitando(uuid),
   public.reagir_mensagem(uuid, text),
   public.criar_agendamento(timestamptz, uuid, uuid, uuid[], text, uuid, text[], text, date, int, text, text, text, bigint),
+  public.salvar_menu_opcoes(jsonb),
   public.editar_agendamento(uuid, timestamptz, uuid, uuid, uuid[], text, uuid, text[], text, date, int, text, text, text, bigint),
   public.cancelar_agendamento(uuid),
   public.anonimizar_contato(uuid)
@@ -2732,6 +2965,7 @@ alter table public.grupos_contatos       enable row level security;
 alter table public.grupo_contato_membros enable row level security;
 alter table public.contato_vinculos      enable row level security;
 alter table public.feriados              enable row level security;
+alter table public.menu_opcoes           enable row level security;
 alter table public.config_registros      enable row level security;
 
 -- Remove políticas antigas (permite reexecutar o script)
@@ -2747,7 +2981,7 @@ begin
                                'campos_personalizados','grupos_contatos','grupo_contato_membros',
                                'contato_vinculos','registros_lgpd','mensagens_favoritas','agendamentos',
                                'agendamento_destinos','pausas_registro','pausas_escala','presencas',
-                               'feriados','config_registros')
+                               'feriados','config_registros','menu_opcoes')
   loop
     execute format('drop policy if exists %I on public.%I', p.policyname, p.tablename);
   end loop;
@@ -2954,6 +3188,10 @@ create policy feriados_update on public.feriados for update to authenticated
   with check (empresa_id = (select privado.fn_empresa_atual()));
 create policy feriados_delete on public.feriados for delete to authenticated
   using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_admin()));
+
+-- MENU DE BOAS-VINDAS: a empresa lê; gravação só pela RPC salvar_menu_opcoes (admin)
+create policy menu_opcoes_select on public.menu_opcoes for select to authenticated
+  using (empresa_id = (select privado.fn_empresa_atual()));
 
 -- HISTÓRICO DAS CONFIGURAÇÕES: só administradores leem; ninguém grava pelo painel
 create policy config_registros_select on public.config_registros for select to authenticated

@@ -154,6 +154,13 @@ select cron.schedule(
   $$ select privado.fn_processar_agendamentos() $$
 );
 
+-- Automações: encerramento por inatividade e distribuição automática da fila, a cada minuto
+select cron.schedule(
+  'ligazap-automacoes',
+  '* * * * *',
+  $$ select privado.fn_automacoes() $$
+);
+
 -- LGPD: prazo de guarda das conversas encerradas (empresas.retencao_dias), todo dia de madrugada
 select cron.schedule(
   'ligazap-prazo-guarda',

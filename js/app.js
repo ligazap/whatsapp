@@ -26,6 +26,7 @@ import { inicializarRelatorios, mostrarRelatorios } from './relatorios.js';
 import { inicializarContatos, mostrarContatos, abrirFicha } from './contatos.js';
 import { inicializarMidias, htmlMidia, textoVisivel, hidratarMidias, abrirGaleria, limpar as limparAnexos } from './midias.js';
 import { alternarTema } from './tema.js';
+import { iniciarAlertaDemora } from './demora.js';
 import { janelaAberta, carregarModelos, preencherSeletor, montarCampos, lerParametros, validarParametros } from './modelos.js';
 import {
   escaparHtml, iniciais, corAvatar, formatarTelefone, formatarHora, formatarHoraLista,
@@ -38,7 +39,7 @@ import {
 // ---------------------------------------------------------------------------
 const CAMPOS_ATENDIMENTO = `
   id, codigo_ticket, status, contato_id, canal_id, departamento_id, usuario_id,
-  ultima_mensagem, ultima_mensagem_em, ultima_msg_cliente_em, ultima_remetente, ultima_status, ultima_mensagem_id, assumido_em, primeiro_atendimento_em, variaveis, nps_status, nps_nota, nao_lidas, criado_em, atualizado_em, encerrado_em,
+  ultima_mensagem, ultima_mensagem_em, ultima_msg_cliente_em, entrou_fila_em, ultima_remetente, ultima_status, ultima_mensagem_id, assumido_em, primeiro_atendimento_em, variaveis, nps_status, nps_nota, nao_lidas, criado_em, atualizado_em, encerrado_em,
   contato:contatos ( id, nome, ddi, numero_telefone, email, observacoes ),
   canal:canais ( id, nome, numero_whatsapp ),
   departamento:departamentos ( id, nome, cor_identificacao ),
@@ -136,6 +137,12 @@ async function iniciar() {
 
   definirStatusOnline(true).then(() => atualizarStatusUI(true)).catch(() => {});
   iniciarPresenca();
+  iniciarAlertaDemora({
+    limiteMin: () => estado.perfil.empresa?.alerta_espera_min ?? null,
+    ehGestor,
+    atendimentos: () => estado.atendimentos.values(),
+    abrir: (id) => { trocarView('atendimentos'); abrirAtendimentoPorId(id); },
+  });
   inicializarRespostas({
     obterNomes: () => ({ cliente: atual()?.contato?.nome ?? '', atendente: estado.perfil.codinome || estado.perfil.nome }),
     inserirNoCampo,
@@ -1138,7 +1145,8 @@ let cadastrosPromessa = null;
 const carregarCadastrosUmaVez = () => (cadastrosPromessa ??= carregarCadastros());
 const ctxConfig = {
   perfil: () => estado.perfil,
-  aoMudarEmpresa: ({ nome }) => { if (estado.perfil.empresa) estado.perfil.empresa.nome = nome; renderizarPerfil(); },
+  aoMudarEmpresa: (dados) => { if (estado.perfil.empresa) Object.assign(estado.perfil.empresa, dados); renderizarPerfil(); },
+  departamentos: () => estado.departamentos,
 };
 const CARREGAR_CONFIG = {
   respostas: () => carregarRespostas(),
@@ -1152,6 +1160,7 @@ const CARREGAR_CONFIG = {
   pausas: () => carregarPausasConfig(),
   horarios: () => carregarHorariosConfig(),
   saudacao: () => carregarSaudacaoConfig(),
+  automacoes: () => import('./config/automacoes.js').then((m) => m.carregar(ctxConfig)),
   empresa: () => import('./config/empresa.js').then((m) => m.carregar(ctxConfig)),
   feriados: () => import('./config/feriados.js').then((m) => m.carregar(ctxConfig)),
   historico: () => import('./config/historico.js').then((m) => m.carregar(ctxConfig)),

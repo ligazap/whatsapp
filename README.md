@@ -34,6 +34,7 @@ ligazap/
 │   ├── anotacoes.js         # Anotações do paciente (tipos, fixar, lembrete)
 │   ├── agendamentos.js      # Mensagens agendadas (repetição, ritmo, arquivo, edição)
 │   ├── agendamentos-csv.js  # Importação de contatos por planilha CSV
+│   ├── demora.js            # Alerta de demora para administradores e supervisores
 │   ├── conversa-extras.js   # Reações, busca, encaminhar, favoritas, dados da mensagem
 │   ├── midias.js            # Fotos, áudios, vídeos, documentos e galeria
 │   ├── alertas.js / notificacoes.js # Alertas na tela e notificações do navegador
@@ -249,4 +250,5 @@ Os dois rodam automaticamente no GitHub Actions a cada push.
 - **Etapa D – Comercial** ✅ templates, mídias, contatos, relatórios, configurações completas, LGPD, funções do WhatsApp, agendamentos, pausas com escala
 - **Etapa 1 – Configurações otimizadas** ✅ seção Empresa (nome e fuso), feriados com sugestões de Natal/RN, histórico de alterações, aviso de alterações não salvas, busca e carregamento por seção
 - **Etapa 2 – Agendamentos 2.0** ✅ repetição (diária, dias úteis, semanal, mensal), edição, ritmo de envio, arquivo anexo e importação de contatos por CSV
-- **Próximas:** automações (menu de boas-vindas, encerramento por inatividade, distribuição) · atendimento inteligente (IA) · planos, licenças e painel do fornecedor
+- **Etapa 3 – Automações** ✅ menu de boas-vindas, distribuição automática, encerramento por inatividade e alerta de demora
+- **Próximas:** atendimento inteligente (IA) · planos, licenças e painel do fornecedor

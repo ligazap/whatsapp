@@ -330,6 +330,117 @@ set role authenticated;
 select teste.ok('quem agendou lê o arquivo do agendamento', (select count(*) = 1 from storage.objects where name = :'arq'));
 reset role;
 
+-- Etapa 3: menu de boas-vindas, distribuição automática e encerramento por inatividade
+select id as u_ana from public.usuarios where email = 'ana@loja-a.com' \gset
+select id as u_sergio from public.usuarios where email = 'sergio@loja-a.com' \gset
+set role service_role;
+insert into public.departamentos (empresa_id, nome) values (:'emp', 'Agendamento Menu') returning id as d_ag \gset
+insert into public.departamentos (empresa_id, nome) values (:'emp', 'Exames Menu') returning id as d_ex \gset
+insert into public.usuario_departamentos (usuario_id, departamento_id, empresa_id) values (:'u_sergio', :'d_ex', :'emp');
+reset role;
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select teste.passa('admin monta o menu de boas-vindas', format($$select public.salvar_menu_opcoes(%L::jsonb)$$,
+  json_build_array(json_build_object('rotulo', 'Agendamento', 'departamento_id', :'d_ag'),
+                   json_build_object('rotulo', 'Exames', 'departamento_id', :'d_ex', 'resposta', 'Ok, a equipe {{equipe}} já vai te atender!'))::text));
+select teste.ok('opções numeradas na ordem', (select string_agg(numero || ':' || rotulo, ',' order by numero) = '1:Agendamento,2:Exames' from public.menu_opcoes));
+select teste.falha('opção sem equipe válida é recusada', $$select public.salvar_menu_opcoes('[{"rotulo": "X", "departamento_id": "00000000-0000-0000-0000-000000000000"}]')$$, 'equipe');
+select teste.falha('ninguém grava opções do menu direto na tabela', format($$insert into public.menu_opcoes (empresa_id, numero, rotulo, departamento_id) values (%L, 5, 'x', %L)$$, :'emp', :'d_ag'), 'permission denied');
+select teste.passa('admin liga menu, distribuição e inatividade', format($$update public.empresas set menu_ativo = true, distribuicao_automatica = true,
+  inatividade_min = 10, inatividade_mensagem = 'Encerramos por falta de resposta. Se precisar, é só chamar!' where id = %L$$, :'emp'));
+reset role;
+update public.usuarios set funcao = 'atendente' where email = 'sergio@loja-a.com';
+select set_config('request.jwt.claim.sub', teste.uid('sergio@loja-a.com'), false);
+set role authenticated;
+select teste.falha('atendente não altera o menu', $$select public.salvar_menu_opcoes('[]')$$, 'administradores');
+reset role;
+
+-- Sérgio está online e recebe a equipe Exames
+update public.usuarios set status_online = true where id = :'u_sergio';
+insert into public.presencas (usuario_id, empresa_id, visto_em) values (:'u_sergio', :'emp', now())
+on conflict (usuario_id) do update set visto_em = now();
+set role service_role;
+insert into public.contatos (empresa_id, nome, ddi, numero_telefone) values (:'emp', 'Paciente Menu', '55', '84911110010') returning id as c_menu \gset
+insert into public.atendimentos (empresa_id, contato_id, canal_id, status) values (:'emp', :'c_menu', :'canal', 'pendente') returning id as t_menu \gset
+insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, conteudo, status_leitura, wa_message_id) values (:'t_menu', 'cliente', 'Paciente Menu', 'Oi, bom dia', 'entregue', 'wamid.MENU1');
+reset role;
+select teste.ok('primeira mensagem: paciente recebe o menu com as opções',
+  (select count(*) = 1 from public.mensagens where atendimento_id = :'t_menu' and remetente_nome = 'Automático'
+     and conteudo like 'Olá! Bem-vindo(a)%' and conteudo like '%*1* - Agendamento%*2* - Exames%')
+  and (select menu_status = 'aguardando' and status = 'pendente' from public.atendimentos where id = :'t_menu'));
+set role service_role;
+insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, conteudo, status_leitura, wa_message_id) values (:'t_menu', 'cliente', 'Paciente Menu', 'quero marcar', 'entregue', 'wamid.MENU2');
+reset role;
+select teste.ok('resposta fora das opções: menu repetido, sem distribuir',
+  (select count(*) = 1 from public.mensagens where atendimento_id = :'t_menu' and conteudo like 'Não entendi.%*2* - Exames%')
+  and (select menu_tentativas = 1 and status = 'pendente' from public.atendimentos where id = :'t_menu'));
+set role service_role;
+insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, conteudo, status_leitura, wa_message_id) values (:'t_menu', 'cliente', 'Paciente Menu', ' 2) ', 'entregue', 'wamid.MENU3');
+reset role;
+select teste.ok('escolheu "2": vai para a equipe Exames, com a resposta da opção',
+  (select departamento_id = :'d_ex'::uuid and menu_status = 'escolhido' from public.atendimentos where id = :'t_menu')
+  and exists (select 1 from public.mensagens where atendimento_id = :'t_menu' and conteudo = 'Ok, a equipe Exames Menu já vai te atender!'));
+select teste.ok('distribuição automática: conversa entregue a quem está online na equipe',
+  (select status = 'ativo' and usuario_id = :'u_sergio'::uuid from public.atendimentos where id = :'t_menu')
+  and exists (select 1 from public.mensagens where atendimento_id = :'t_menu' and remetente_tipo = 'sistema' and conteudo = 'Distribuído automaticamente para ' || (select nome from public.usuarios where id = :'u_sergio')));
+
+-- Três respostas inválidas: desiste do menu e fica na fila geral; pausa impede a distribuição
+update public.usuarios set status_online = false where id = :'u_sergio';
+set role service_role;
+insert into public.contatos (empresa_id, nome, ddi, numero_telefone) values (:'emp', 'Paciente Confuso', '55', '84911110011') returning id as c_conf \gset
+insert into public.atendimentos (empresa_id, contato_id, canal_id, status) values (:'emp', :'c_conf', :'canal', 'pendente') returning id as t_conf \gset
+insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, conteudo, status_leitura, wa_message_id) values
+  (:'t_conf', 'cliente', 'Paciente Confuso', 'oi', 'entregue', 'wamid.CONF0'),
+  (:'t_conf', 'cliente', 'Paciente Confuso', 'hã?', 'entregue', 'wamid.CONF1'),
+  (:'t_conf', 'cliente', 'Paciente Confuso', 'não sei', 'entregue', 'wamid.CONF2'),
+  (:'t_conf', 'cliente', 'Paciente Confuso', 'me ajuda', 'entregue', 'wamid.CONF3');
+insert into public.contatos (empresa_id, nome, ddi, numero_telefone) values (:'emp', 'Paciente Nome', '55', '84911110012') returning id as c_nome \gset
+insert into public.atendimentos (empresa_id, contato_id, canal_id, status) values (:'emp', :'c_nome', :'canal', 'pendente') returning id as t_nome \gset
+insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, conteudo, status_leitura, wa_message_id) values
+  (:'t_nome', 'cliente', 'Paciente Nome', 'olá', 'entregue', 'wamid.NOME0'),
+  (:'t_nome', 'cliente', 'Paciente Nome', 'exames', 'entregue', 'wamid.NOME1');
+reset role;
+select teste.ok('depois de 2 repetições sem resposta válida, o paciente fica na fila geral',
+  (select menu_status = 'desistiu' and departamento_id is null and status = 'pendente' from public.atendimentos where id = :'t_conf')
+  and (select count(*) = 2 from public.mensagens where atendimento_id = :'t_conf' and conteudo like 'Não entendi.%'));
+select teste.ok('escrever o nome da opção também vale', (select departamento_id = :'d_ex'::uuid from public.atendimentos where id = :'t_nome'));
+select teste.ok('atendente em pausa não recebe conversas', (select status = 'pendente' from public.atendimentos where id = :'t_nome'));
+update public.usuarios set status_online = true where id = :'u_sergio';
+update public.usuario_departamentos set recebendo = false where usuario_id = :'u_sergio' and departamento_id = :'d_ex';
+select privado.fn_automacoes();
+select teste.ok('com a fila da equipe desligada no menu do atendente, ele não recebe', (select status = 'pendente' from public.atendimentos where id = :'t_nome'));
+update public.usuario_departamentos set recebendo = true where usuario_id = :'u_sergio' and departamento_id = :'d_ex';
+update public.presencas set visto_em = now() - interval '10 minutes' where usuario_id = :'u_sergio';
+select privado.fn_automacoes();
+select teste.ok('quem fechou o navegador (sem presença recente) não recebe', (select status = 'pendente' from public.atendimentos where id = :'t_nome'));
+update public.presencas set visto_em = now() where usuario_id = :'u_sergio';
+select privado.fn_automacoes();
+select teste.ok('a rotina do minuto distribui quem estava esperando', (select status = 'ativo' and usuario_id = :'u_sergio'::uuid from public.atendimentos where id = :'t_nome'));
+select teste.ok('fila geral (sem equipe) vai para quem recebe alguma equipe', (select status = 'ativo' and usuario_id = :'u_sergio'::uuid from public.atendimentos where id = :'t_conf'));
+
+-- Encerramento por inatividade (10 min), com motivo sem pesquisa
+set role service_role;
+insert into public.motivos (empresa_id, tipo, nome, pesquisa_nps) values (:'emp', 'encerramento', 'Sem resposta do paciente', false) returning id as mot_inat \gset
+reset role;
+update public.empresas set inatividade_motivo_id = :'mot_inat', nps_ativo = true where id = :'emp';
+set role service_role;
+insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, remetente_usuario_id, conteudo, status_leitura, enviado_em)
+values (:'t_menu', 'atendente', 'Sérgio', :'u_sergio', 'Qual exame você precisa?', 'entregue', now() - interval '11 minutes');
+insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, remetente_usuario_id, conteudo, status_leitura, enviado_em)
+values (:'t_nome', 'atendente', 'Sérgio', :'u_sergio', 'Pode me mandar o pedido?', 'entregue', now() - interval '4 minutes');
+insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, conteudo, status_leitura, enviado_em, wa_message_id)
+values (:'t_conf', 'cliente', 'Paciente Confuso', 'Alô?', 'entregue', now() - interval '30 minutes', 'wamid.CONF4');
+reset role;
+select privado.fn_encerrar_inativos();
+select teste.ok('sem resposta do paciente há 11 min: encerra com a mensagem e o motivo, sem pesquisa',
+  (select status = 'encerrado' and motivo_encerramento_id = :'mot_inat'::uuid and nps_status is null from public.atendimentos where id = :'t_menu')
+  and exists (select 1 from public.mensagens where atendimento_id = :'t_menu' and conteudo like 'Encerramos por falta de resposta.%')
+  and exists (select 1 from public.mensagens where atendimento_id = :'t_menu' and remetente_tipo = 'sistema' and conteudo like 'Atendimento encerrado automaticamente após 10 min%Sem resposta do paciente'));
+select teste.ok('última mensagem da equipe há só 4 min: continua aberto', (select status = 'ativo' from public.atendimentos where id = :'t_nome'));
+select teste.ok('quem espera resposta é a equipe (última do paciente): nunca encerra sozinho', (select status = 'ativo' from public.atendimentos where id = :'t_conf'));
+update public.empresas set menu_ativo = false, distribuicao_automatica = false, inatividade_min = null, inatividade_motivo_id = null, nps_ativo = false where id = :'emp';
+update public.usuarios set funcao = 'admin', status_online = false where id = :'u_sergio';
+
 -- Favoritas, encaminhada e horários de entrega
 select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
 set role authenticated;
