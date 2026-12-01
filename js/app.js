@@ -10,6 +10,7 @@ import { iniciarRealtime } from './realtime.js';
 import { inicializarModalAtendimento, abrirModalAtendimento } from './modal-atendimento.js';
 import { inicializarRespostas, carregarRespostas } from './respostas.js';
 import { inicializarEmojis } from './emojis.js';
+import { inicializarCadastros, carregarCadastros, carregarConvites } from './config-cadastros.js';
 import { inicializarRelatorios, mostrarRelatorios } from './relatorios.js';
 import { inicializarContatos, mostrarContatos, abrirFicha } from './contatos.js';
 import { inicializarMidias, htmlMidia, textoVisivel, hidratarMidias, abrirGaleria, limpar as limparAnexos } from './midias.js';
@@ -1090,6 +1091,7 @@ async function abrirConfig(aba = 'respostas') {
   carregarMotivos().then(renderizarMotivosConfig);
   carregarCampos().then(renderizarCamposConfig);
   if (admin) carregarHorariosConfig();
+  carregarCadastros();
   if (admin) {
     const { data } = await supabase.from('empresas')
       .select('saudacao_automatica, fila_mensagem, fila_intervalo_min, nps_ativo, nps_pergunta, nps_agradecimento, assinar_mensagens').eq('id', estado.perfil.empresa_id).maybeSingle();
@@ -1621,6 +1623,7 @@ async function enviarConvite(ev) {
   $('convite-link').value = `${urlBase()}index.html?${params}`;
   $('convite-resultado').classList.remove('hidden');
   $('convite-link').select();
+  carregarConvites();
 }
 
 async function copiarConvite() {
@@ -1775,6 +1778,13 @@ function vincularEventos() {
     if (v === 'configuracoes' && ehGestor()) return abrirConfig();
     toast(`O módulo "${b.title}" chega na próxima etapa do projeto.`, 'info');
   }));
+  inicializarCadastros({
+    perfil: () => estado.perfil,
+    aoMudar: async () => {
+      await Promise.all([carregarDepartamentos(), carregarCanais(), carregarUsuarios()]);
+      renderizarLista();
+    },
+  });
   inicializarRelatorios({
     ehGestor,
     departamentos: () => estado.departamentos,

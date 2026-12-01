@@ -1,0 +1,305 @@
+/**
+ * config-cadastros.js
+ * Abas das Configurações para os cadastros da empresa:
+ *   • Equipe (admin): usuários (função, acesso ativo/desativado) e convites pendentes;
+ *   • Equipes (admin cria/edita/apaga; admin e supervisor escolhem os membros);
+ *   • Canais (admin): números do WhatsApp, IDs da Meta, situação e troca do token.
+ * O token da Meta nunca volta para o navegador: só se sabe SE existe e quando mudou.
+ */
+import { supabase } from './supabase-client.js';
+import { escaparHtml, toast, formatarDataHora } from './utils.js';
+
+const $ = (id) => document.getElementById(id);
+const FUNCOES = { atendente: 'Atendente', supervisor: 'Supervisor', admin: 'Administrador' };
+let ctx = null;
+let usuarios = [];
+let departamentos = [];
+let membros = []; // { usuario_id, departamento_id }
+let canais = [];
+
+/**
+ * @param {object} opcoes
+ * @param {() => object} opcoes.perfil
+ * @param {() => Promise<void>} opcoes.aoMudar  recarrega equipes, canais e usuários no painel
+ */
+export function inicializarCadastros(opcoes) {
+  ctx = opcoes;
+  $('lista-usuarios-config').addEventListener('change', mudarUsuario);
+  $('lista-convites-config').addEventListener('click', revogarConvite);
+  $('form-equipe').addEventListener('submit', criarEquipe);
+  $('lista-equipes-config').addEventListener('click', cliqueEquipes);
+  $('lista-equipes-config').addEventListener('change', mudarEquipe);
+  $('form-canal').addEventListener('submit', criarCanal);
+  $('lista-canais-config').addEventListener('click', cliqueCanais);
+  $('lista-canais-config').addEventListener('change', mudarCanal);
+}
+
+const admin = () => ctx.perfil().funcao === 'admin';
+
+/** Carrega e desenha as três abas (chamado ao abrir as Configurações). */
+export async function carregarCadastros() {
+  const [u, d, m, c] = await Promise.all([
+    supabase.from('usuarios').select('id, nome, email, funcao, ativo, status_online').order('nome'),
+    supabase.from('departamentos').select('id, nome, cor_identificacao').order('nome'),
+    supabase.from('usuario_departamentos').select('usuario_id, departamento_id'),
+    supabase.from('canais').select('id, nome, numero_whatsapp, phone_number_id_meta, waba_id_meta, status').order('nome'),
+  ]);
+  usuarios = u.data ?? [];
+  departamentos = d.data ?? [];
+  membros = m.data ?? [];
+  canais = c.data ?? [];
+  renderizarEquipes();
+  if (admin()) {
+    renderizarUsuarios();
+    await Promise.all([carregarConvites(), renderizarCanais()]);
+  }
+}
+
+// ---------------------------------------------------------------- usuários
+function renderizarUsuarios() {
+  const eu = ctx.perfil().id;
+  $('lista-usuarios-config').innerHTML = usuarios.map((u) => `
+    <div class="cad-linha ${u.ativo ? '' : 'opacity-60'}">
+      <span class="min-w-0 flex-1">
+        <b class="block truncate text-sm">${escaparHtml(u.nome)}${u.id === eu ? ' <small class="text-suave font-normal">(você)</small>' : ''}</b>
+        <small class="text-suave truncate block">${escaparHtml(u.email)}</small>
+      </span>
+      <select class="campo campo-sm w-auto" data-funcao="${u.id}" ${u.id === eu ? 'disabled title="Você não pode mudar a sua própria função"' : ''}>
+        ${Object.entries(FUNCOES).map(([v, r]) => `<option value="${v}" ${u.funcao === v ? 'selected' : ''}>${r}</option>`).join('')}
+      </select>
+      <label class="flex items-center gap-1.5 text-xs shrink-0 ${u.id === eu ? 'invisible' : ''}" title="Desativado não entra mais no sistema">
+        <input type="checkbox" data-ativo="${u.id}" ${u.ativo ? 'checked' : ''} ${u.id === eu ? 'disabled' : ''} /> Acesso
+      </label>
+    </div>`).join('');
+}
+
+async function mudarUsuario(ev) {
+  const sel = ev.target.closest('[data-funcao]');
+  const chk = ev.target.closest('[data-ativo]');
+  const id = sel?.dataset.funcao ?? chk?.dataset.ativo;
+  if (!id) return;
+  const u = usuarios.find((x) => x.id === id);
+  const dados = sel ? { funcao: sel.value } : { ativo: chk.checked };
+  if (chk && !chk.checked && !confirm(`Desativar o acesso de ${u.nome}? A pessoa sai do sistema e deixa de receber atendimentos. Os atendimentos em andamento continuam com ela até serem transferidos.`)) {
+    chk.checked = true;
+    return;
+  }
+  const { error } = await supabase.from('usuarios').update(dados).eq('id', id);
+  if (error) { toast(error.message, 'erro'); return carregarCadastros(); }
+  Object.assign(u, dados);
+  renderizarUsuarios();
+  toast(sel ? `${u.nome} agora é ${FUNCOES[dados.funcao]}.` : (dados.ativo ? `Acesso de ${u.nome} reativado.` : `Acesso de ${u.nome} desativado.`), 'sucesso', 2500);
+  await ctx.aoMudar();
+}
+
+// ---------------------------------------------------------------- convites
+export async function carregarConvites() {
+  const { data } = await supabase.from('convites').select('id, email, funcao, criado_em, expira_em, usado_em')
+    .is('usado_em', null).order('criado_em', { ascending: false });
+  const agora = Date.now();
+  const lista = (data ?? []);
+  $('lista-convites-config').innerHTML = lista.length
+    ? lista.map((c) => {
+      const vencido = new Date(c.expira_em).getTime() < agora;
+      return `
+      <div class="cad-linha">
+        <span class="min-w-0 flex-1"><b class="block truncate text-sm">${escaparHtml(c.email)}</b>
+          <small class="text-suave">${FUNCOES[c.funcao]} · ${vencido ? '<span class="text-red-500">vencido</span>' : `vale até ${formatarDataHora(c.expira_em)}`}</small></span>
+        <button type="button" class="text-xs text-red-500" data-revogar="${c.id}">${vencido ? 'Remover' : 'Revogar'}</button>
+      </div>`;
+    }).join('')
+    : '<p class="text-xs text-suave">Nenhum convite pendente.</p>';
+}
+
+async function revogarConvite(ev) {
+  const b = ev.target.closest('[data-revogar]');
+  if (!b || !confirm('Revogar este convite? O link deixa de funcionar.')) return;
+  const { error } = await supabase.from('convites').delete().eq('id', b.dataset.revogar);
+  if (error) return toast(error.message, 'erro');
+  await carregarConvites();
+}
+
+// ---------------------------------------------------------------- equipes (departamentos)
+function renderizarEquipes() {
+  const podeEditar = admin();
+  $('form-equipe').classList.toggle('hidden', !podeEditar);
+  const ativos = usuarios.filter((u) => u.ativo);
+  $('lista-equipes-config').innerHTML = departamentos.length
+    ? departamentos.map((d) => {
+      const doDep = new Set(membros.filter((m) => m.departamento_id === d.id).map((m) => m.usuario_id));
+      return `
+      <div class="cad-cartao" data-equipe-id="${d.id}">
+        <div class="flex items-center gap-2">
+          ${podeEditar
+    ? `<input type="color" class="cad-cor" value="${escaparHtml(d.cor_identificacao ?? '#00a884')}" data-cor-equipe="${d.id}" title="Cor" />
+             <input class="campo campo-sm flex-1" maxlength="60" value="${escaparHtml(d.nome)}" data-nome-equipe="${d.id}" aria-label="Nome da equipe" />
+             <button type="button" class="text-xs text-red-500 shrink-0" data-apagar-equipe="${d.id}">Apagar</button>`
+    : `<span class="grupo-cor" style="background:${escaparHtml(d.cor_identificacao ?? '#00a884')}"></span><b class="text-sm flex-1">${escaparHtml(d.nome)}</b>`}
+        </div>
+        <p class="text-[11px] text-suave mt-2 mb-1">Membros (${doDep.size}) — clique para incluir ou tirar</p>
+        <div class="flex flex-wrap gap-1.5">
+          ${ativos.map((u) => `<button type="button" class="etiqueta etiqueta-opcao ${doDep.has(u.id) ? 'marcada' : ''}"
+              style="--etq-cor:${escaparHtml(d.cor_identificacao ?? '#00a884')}" data-membro="${u.id}" data-dep="${d.id}">${escaparHtml(u.nome)}</button>`).join('')
+            || '<span class="text-xs text-suave">Ninguém na equipe ainda.</span>'}
+        </div>
+      </div>`;
+    }).join('')
+    : '<p class="text-sm text-suave">Nenhuma equipe. Sem equipes, todos os atendimentos ficam na fila geral.</p>';
+}
+
+async function criarEquipe(ev) {
+  ev.preventDefault();
+  const nome = $('equipe-nome').value.trim();
+  const { error } = await supabase.from('departamentos').insert({ nome, cor_identificacao: $('equipe-cor').value });
+  if (error) return toast(error.code === '23505' ? 'Já existe uma equipe com esse nome.' : error.message, 'erro');
+  $('form-equipe').reset();
+  toast('Equipe criada. Agora escolha os membros.', 'sucesso', 2500);
+  await carregarCadastros();
+  await ctx.aoMudar();
+}
+
+async function cliqueEquipes(ev) {
+  const membro = ev.target.closest('[data-membro]');
+  const apagar = ev.target.closest('[data-apagar-equipe]');
+  if (membro) {
+    const { membro: usuario_id, dep: departamento_id } = membro.dataset;
+    const ja = membro.classList.contains('marcada');
+    const { error } = ja
+      ? await supabase.from('usuario_departamentos').delete().eq('usuario_id', usuario_id).eq('departamento_id', departamento_id)
+      : await supabase.from('usuario_departamentos').insert({ usuario_id, departamento_id });
+    if (error) return toast(error.message, 'erro');
+    membros = ja ? membros.filter((m) => !(m.usuario_id === usuario_id && m.departamento_id === departamento_id))
+      : [...membros, { usuario_id, departamento_id }];
+    renderizarEquipes();
+    await ctx.aoMudar();
+  } else if (apagar) {
+    const d = departamentos.find((x) => x.id === apagar.dataset.apagarEquipe);
+    if (!confirm(`Apagar a equipe "${d.nome}"? Os atendimentos dela vão para a fila geral.`)) return;
+    const { error } = await supabase.from('departamentos').delete().eq('id', d.id);
+    if (error) return toast(error.message, 'erro');
+    await carregarCadastros();
+    await ctx.aoMudar();
+  }
+}
+
+async function mudarEquipe(ev) {
+  const nome = ev.target.closest('[data-nome-equipe]');
+  const cor = ev.target.closest('[data-cor-equipe]');
+  if (!nome && !cor) return;
+  const id = nome?.dataset.nomeEquipe ?? cor.dataset.corEquipe;
+  const dados = nome ? { nome: nome.value.trim() } : { cor_identificacao: cor.value };
+  if (nome && !dados.nome) return carregarCadastros();
+  const { error } = await supabase.from('departamentos').update(dados).eq('id', id);
+  if (error) { toast(error.code === '23505' ? 'Já existe uma equipe com esse nome.' : error.message, 'erro'); return carregarCadastros(); }
+  toast('Equipe atualizada.', 'sucesso', 1500);
+  if (cor) await carregarCadastros();
+  await ctx.aoMudar();
+}
+
+// ---------------------------------------------------------------- canais
+async function renderizarCanais() {
+  const { data: tokens } = await supabase.rpc('situacao_tokens_canais');
+  const tokenDe = new Map((tokens ?? []).map((t) => [t.canal_id, t.token_atualizado_em]));
+  $('lista-canais-config').innerHTML = canais.length
+    ? canais.map((c) => {
+      const token = tokenDe.get(c.id);
+      return `
+      <div class="cad-cartao" data-canal-id="${c.id}">
+        <div class="grid sm:grid-cols-2 gap-2">
+          <label class="text-xs text-suave">Nome<input class="campo campo-sm mt-0.5" maxlength="80" value="${escaparHtml(c.nome)}" data-campo-canal="nome" /></label>
+          <label class="text-xs text-suave">Número do WhatsApp<input class="campo campo-sm mt-0.5" maxlength="30" value="${escaparHtml(c.numero_whatsapp)}" data-campo-canal="numero_whatsapp" /></label>
+          <label class="text-xs text-suave">Phone number ID (Meta)<input class="campo campo-sm mt-0.5 font-mono" maxlength="40" inputmode="numeric" value="${escaparHtml(c.phone_number_id_meta ?? '')}" data-campo-canal="phone_number_id_meta" /></label>
+          <label class="text-xs text-suave">ID da conta WhatsApp (WABA)<input class="campo campo-sm mt-0.5 font-mono" maxlength="40" inputmode="numeric" value="${escaparHtml(c.waba_id_meta ?? '')}" data-campo-canal="waba_id_meta" /></label>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 mt-2">
+          <select class="campo campo-sm w-auto" data-campo-canal="status" aria-label="Situação do canal">
+            <option value="ativo" ${c.status === 'ativo' ? 'selected' : ''}>Ativo</option>
+            <option value="inativo" ${c.status === 'inativo' ? 'selected' : ''}>Inativo (não envia)</option>
+            <option value="desconectado" ${c.status === 'desconectado' ? 'selected' : ''}>Desconectado</option>
+          </select>
+          <span class="text-xs ${token ? 'text-destaque-forte' : 'text-red-500'}">${token ? `🔒 Token configurado (${formatarDataHora(token)})` : '⚠ Sem token: o canal não envia mensagens'}</span>
+          <span class="flex-1"></span>
+          <button type="button" class="link text-xs" data-trocar-token="${c.id}">${token ? 'Trocar token' : 'Configurar token'}</button>
+          <button type="button" class="text-xs text-red-500" data-apagar-canal="${c.id}">Apagar</button>
+        </div>
+        <form class="hidden mt-2 flex gap-2" data-form-token="${c.id}" autocomplete="off">
+          <input type="password" class="campo campo-sm flex-1 font-mono" placeholder="Cole o token permanente (System User) da Meta" minlength="20" required autocomplete="new-password" />
+          <button class="btn btn-primario btn-sm">Salvar token</button>
+        </form>
+      </div>`;
+    }).join('')
+    : '<p class="text-sm text-suave">Nenhum canal. Cadastre o número do WhatsApp abaixo.</p>';
+  document.querySelectorAll('[data-form-token]').forEach((f) => f.addEventListener('submit', salvarToken));
+}
+
+async function salvarToken(ev) {
+  ev.preventDefault();
+  const form = ev.target;
+  const campo = form.querySelector('input');
+  const { error } = await supabase.rpc('definir_token_canal', { p_canal_id: form.dataset.formToken, p_token: campo.value });
+  campo.value = ''; // o token não fica na tela
+  if (error) return toast(error.message, 'erro');
+  toast('Token salvo com segurança. Ele não pode ser lido de volta pelo painel.', 'sucesso', 4000);
+  await renderizarCanais();
+}
+
+function cliqueCanais(ev) {
+  const trocar = ev.target.closest('[data-trocar-token]');
+  const apagar = ev.target.closest('[data-apagar-canal]');
+  if (trocar) {
+    const f = document.querySelector(`[data-form-token="${trocar.dataset.trocarToken}"]`);
+    f.classList.toggle('hidden');
+    f.querySelector('input').focus();
+  } else if (apagar) {
+    apagarCanal(apagar.dataset.apagarCanal);
+  }
+}
+
+async function apagarCanal(id) {
+  const c = canais.find((x) => x.id === id);
+  if (!confirm(`Apagar o canal "${c.nome}"? Os modelos e o token dele também serão apagados.`)) return;
+  const { error } = await supabase.from('canais').delete().eq('id', id);
+  if (error) {
+    return toast(error.code === '23503'
+      ? 'Este canal já tem atendimentos e não pode ser apagado. Marque-o como "Inativo".'
+      : error.message, 'erro', 7000);
+  }
+  toast('Canal apagado.', 'sucesso', 2000);
+  await carregarCadastros();
+  await ctx.aoMudar();
+}
+
+async function mudarCanal(ev) {
+  const campo = ev.target.closest('[data-campo-canal]');
+  if (!campo) return;
+  const id = campo.closest('[data-canal-id]').dataset.canalId;
+  const nomeCampo = campo.dataset.campoCanal;
+  let valor = campo.value.trim();
+  if (['phone_number_id_meta', 'waba_id_meta'].includes(nomeCampo)) valor = valor.replace(/\D/g, '') || null;
+  if (['nome', 'numero_whatsapp'].includes(nomeCampo) && !valor) return carregarCadastros();
+  const { error } = await supabase.from('canais').update({ [nomeCampo]: valor }).eq('id', id);
+  if (error) {
+    toast(error.code === '23505' ? 'Esse Phone number ID já está em outro canal.' : error.message, 'erro');
+    return carregarCadastros();
+  }
+  Object.assign(canais.find((x) => x.id === id), { [nomeCampo]: valor });
+  campo.value = valor ?? '';
+  toast('Canal atualizado.', 'sucesso', 1500);
+  await ctx.aoMudar();
+}
+
+async function criarCanal(ev) {
+  ev.preventDefault();
+  const dados = {
+    nome: $('canal-nome').value.trim(),
+    numero_whatsapp: $('canal-numero').value.trim(),
+    phone_number_id_meta: $('canal-phone-id').value.replace(/\D/g, '') || null,
+    waba_id_meta: $('canal-waba').value.replace(/\D/g, '') || null,
+  };
+  const { error } = await supabase.from('canais').insert(dados);
+  if (error) return toast(error.code === '23505' ? 'Esse Phone number ID já está em outro canal.' : error.message, 'erro');
+  $('form-canal').reset();
+  toast('Canal criado. Configure o token para ele enviar mensagens.', 'sucesso', 4000);
+  await carregarCadastros();
+  await ctx.aoMudar();
+}

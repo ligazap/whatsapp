@@ -166,7 +166,8 @@ select.campo option { background: rgb(var(--cor-painel)); }
 .status-dot-inline.alerta { background: rgb(var(--cor-alerta)); animation: pulsar 1.4s ease-in-out infinite; }
 
 /* ---------------------------------------------------------------- Abas */
-.abas { display: flex; gap: .125rem; border-bottom: 1px solid rgb(var(--cor-borda)); }
+.abas { display: flex; gap: .125rem; border-bottom: 1px solid rgb(var(--cor-borda)); overflow-x: auto; scrollbar-width: thin; }
+.abas > .aba { white-space: nowrap; flex-shrink: 0; }
 .aba {
   flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: .35rem;
   padding: .65rem .25rem; margin-bottom: -1px;
@@ -684,3 +685,9 @@ body.modo-relatorios #painel-lista, body.modo-relatorios #painel-chat, body.modo
 .rel-vazio { font-size: .8rem; color: rgb(var(--cor-suave)); padding: 1.5rem 0; text-align: center; }
 .rel-dica { position: fixed; left: 0; top: 0; z-index: 60; pointer-events: none; background: rgb(var(--cor-texto)); color: rgb(var(--cor-painel)); font-size: .75rem; line-height: 1.35; padding: .4rem .6rem; border-radius: 6px; box-shadow: 0 4px 14px rgb(0 0 0 / .2); }
 #rel-conteudo.carregando { opacity: .55; transition: opacity .15s; }
+
+/* Configurações: cadastros */
+.cad-linha { display: flex; align-items: center; gap: .6rem; padding: .45rem .5rem; border-radius: 8px; }
+.cad-linha:hover { background: rgb(var(--cor-elevado)); }
+.cad-cartao { border: 1px solid rgb(var(--cor-borda)); border-radius: 10px; padding: .7rem; }
+.cad-cor { width: 36px; height: 32px; border-radius: 6px; border: 1px solid rgb(var(--cor-borda)); padding: 2px; background: transparent; cursor: pointer; flex-shrink: 0; }

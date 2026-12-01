@@ -104,7 +104,7 @@ avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy co
 
 ### Testes (rode antes de todo commit que mexa no código)
 ```bash
-tests/sql/run.sh                 # banco: 167 de segurança + 24 de integração (Postgres local do hook)
+tests/sql/run.sh                 # banco: 174 de segurança + 24 de integração (Postgres local do hook)
 cd backend && npm test           # webhook: 39 testes, com Supabase falso e Meta simulada
 ```
 O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem.
@@ -170,7 +170,7 @@ select jobname, schedule, active from cron.job;
 - ⏳ **Teste ponta a ponta pendente:** falta um segundo número de WhatsApp para fazer o papel de cliente.
 - ⏳ Meta: adicionar **forma de pagamento** (necessária para a empresa iniciar conversas) e fazer a
   **verificação da empresa**.
-- ⏳ Recomendado: girar o token permanente da Meta (foi colado no chat) e gravá-lo pelo SQL Editor.
+- ⏳ Recomendado: girar o token permanente da Meta (foi colado no chat) e gravá-lo em Configurações → Canais.
 - ✅ Etapa D, parte 1: modelos de mensagem (templates), janela de 24 h no painel e erros da Meta
   em português; diário guarda o conteúdo de `account_update`.
 - ✅ Etapa D, parte 2: respostas rápidas ("/" no campo e lista no painel), notas internas,
@@ -234,7 +234,12 @@ select jobname, schedule, active from cron.job;
   motivos e NPS, tabelas por atendente e equipe, exportação CSV (";" e BOM para o Excel).
 - **Roteiro (mapeado a partir da estrutura do IZ.chat, ordem de prioridade):**
   9. Mídias: falta encaminhar mensagem/mídia para outro atendimento.
-  13. Acabamento técnico: Configurações completas (canais, departamentos, equipe), planos e cobrança, LGPD.
+  13. Acabamento técnico: planos e cobrança, LGPD.
 - ✅ Acabamento técnico, parte 1: funções `fn_*` no schema `privado` (fora da API), índices em todas as FKs
   e Tailwind gerado estaticamente (sem o CDN de desenvolvimento; CSP sem `cdn.tailwindcss.com`).
+- ✅ Acabamento técnico, parte 2: Configurações completas (`js/config-cadastros.js`). Usuários (admin): função,
+  acesso ativo/desativado (não pode em si mesmo) e convites pendentes com revogar. Equipes: admin cria, renomeia,
+  muda cor e apaga; admin e supervisor escolhem os membros. Canais (admin): nome, número, Phone number ID, WABA
+  (`canais.waba_id_meta`), situação, apagar (só sem atendimentos) e **troca do token** pela RPC
+  `definir_token_canal`; a RPC `situacao_tokens_canais` diz só se há token e quando mudou (nunca o valor).
   Fora do escopo por enquanto: outros canais (Instagram, Telegram etc.) e ligações.

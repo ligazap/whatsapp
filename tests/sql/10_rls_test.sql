@@ -706,6 +706,30 @@ set role authenticated;
 select teste.falha('sem login não há relatório', format($$select public.relatorio_atendimentos(%L::date, %L::date)$$, :'hoje', :'hoje'), '');
 reset role;
 
+-- Configurações: canais (WABA e situação do token) e equipe
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select teste.passa('admin informa o WABA do canal', format($$update public.canais set waba_id_meta = '123456789' where id = %L$$, :'canal_a'));
+select teste.passa('admin grava o token do canal', format($$select public.definir_token_canal(%L, 'EAAG-token-de-teste-com-mais-de-20')$$, :'canal_a'));
+select teste.ok('situação do token mostra só a data, para o canal da empresa',
+  (select count(*) = 1 and bool_and(token_atualizado_em is not null) from public.situacao_tokens_canais() where canal_id = :'canal_a'));
+select teste.ok('a situação do token não traz o valor do token',
+  not exists (select 1 from information_schema.routines r join information_schema.parameters p using (specific_name)
+              where r.routine_name = 'situacao_tokens_canais' and p.parameter_name ilike '%token_meta%'));
+reset role;
+select funcao as funcao_sergio2 from public.usuarios where email = 'sergio@loja-a.com' \gset
+update public.usuarios set funcao = 'supervisor' where email = 'sergio@loja-a.com';
+select set_config('request.jwt.claim.sub', teste.uid('sergio@loja-a.com'), false);
+set role authenticated;
+select teste.falha('supervisor não vê a situação dos tokens', $$select * from public.situacao_tokens_canais()$$, 'administradores');
+select teste.falha('supervisor não muda função de ninguém', $$update public.usuarios set funcao = 'admin' where email = 'sergio@loja-a.com'$$, 'administradores');
+reset role;
+update public.usuarios set funcao = :'funcao_sergio2' where email = 'sergio@loja-a.com';
+select set_config('request.jwt.claim.sub', teste.uid('bruno@loja-b.com'), false);
+set role authenticated;
+select teste.ok('outra empresa não vê o token de A', not exists (select 1 from public.situacao_tokens_canais() where canal_id = :'canal_a'));
+reset role;
+
 -- Acabamento técnico: funções internas fora da API e FKs indexadas
 select teste.ok('nenhuma função interna (fn_*) no schema public exposto pela API',
   not exists (select 1 from pg_proc where pronamespace = 'public'::regnamespace and proname like 'fn\_%'));

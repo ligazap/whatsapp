@@ -613,18 +613,20 @@
 
   <!-- ================= Modal: Convidar pessoa (admin) ================= -->
   <div id="modal-convite" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="titulo-modal-convite">
-    <div class="modal-caixa max-w-md">
+    <div class="modal-caixa max-w-2xl">
       <header class="modal-cabecalho">
         <div>
           <h3 id="titulo-modal-convite" class="text-base font-semibold">Configurações</h3>
-          <p class="text-xs text-suave mt-0.5">Equipe, respostas rápidas e saudação automática.</p>
+          <p class="text-xs text-suave mt-0.5">Usuários, equipes, canais, respostas, motivos, horários e mensagens automáticas.</p>
         </div>
         <button type="button" class="btn-icone -mr-2 -mt-1" data-fechar-modal title="Fechar"><span data-icone="fechar"></span></button>
       </header>
       <div class="abas px-3" role="tablist">
         <button type="button" class="aba ativa" data-config="respostas">Respostas rápidas</button>
         <button type="button" class="aba" data-config="etiquetas">Etiquetas</button>
-        <button type="button" class="aba" data-config="equipe" data-so-admin>Equipe</button>
+        <button type="button" class="aba" data-config="equipe" data-so-admin>Usuários</button>
+        <button type="button" class="aba" data-config="equipes">Equipes</button>
+        <button type="button" class="aba" data-config="canais" data-so-admin>Canais</button>
         <button type="button" class="aba" data-config="motivos">Motivos</button>
         <button type="button" class="aba" data-config="variaveis">Variáveis</button>
         <button type="button" class="aba" data-config="horarios" data-so-admin>Horários</button>
@@ -739,9 +741,41 @@
         <div class="flex justify-end"><button type="button" id="btn-salvar-saudacao" class="btn btn-primario btn-sm">Salvar mensagens automáticas</button></div>
       </div>
 
-      <form id="form-convite" data-painel-config="equipe" class="modal-corpo space-y-4 hidden">
+      <div data-painel-config="equipes" class="modal-corpo space-y-3 hidden">
+        <p class="text-xs text-suave">Cada equipe tem a sua fila. O atendente vê a fila das equipes de que é membro (e pode pausar o recebimento no próprio menu).</p>
+        <div id="lista-equipes-config" class="space-y-2 max-h-[45vh] overflow-y-auto"></div>
+        <form id="form-equipe" class="flex gap-2 items-end border-t border-borda pt-3">
+          <div class="flex-1"><label class="rotulo" for="equipe-nome">Nova equipe</label>
+            <input id="equipe-nome" class="campo campo-sm" maxlength="60" required placeholder="Ex.: Agendamento" /></div>
+          <input id="equipe-cor" type="color" class="cad-cor mb-0.5" value="#00a884" title="Cor" />
+          <button class="btn btn-primario btn-sm">Criar equipe</button>
+        </form>
+      </div>
+
+      <div data-painel-config="canais" class="modal-corpo space-y-3 hidden">
+        <p class="text-xs text-suave">Os IDs ficam em WhatsApp → Configuração da API, no painel de apps da Meta. O token fica numa tabela que o painel não tem permissão de ler: depois de salvo, ninguém o vê de volta.</p>
+        <div id="lista-canais-config" class="space-y-2 max-h-[45vh] overflow-y-auto"></div>
+        <form id="form-canal" class="border-t border-borda pt-3 space-y-2">
+          <p class="rotulo">Novo canal</p>
+          <div class="grid sm:grid-cols-2 gap-2">
+            <input id="canal-nome" class="campo campo-sm" maxlength="80" required placeholder="Nome (ex.: WhatsApp Principal)" />
+            <input id="canal-numero" class="campo campo-sm" maxlength="30" required placeholder="Número (ex.: +55 84 4000-1000)" />
+            <input id="canal-phone-id" class="campo campo-sm font-mono" maxlength="40" inputmode="numeric" placeholder="Phone number ID" />
+            <input id="canal-waba" class="campo campo-sm font-mono" maxlength="40" inputmode="numeric" placeholder="ID da conta WhatsApp (WABA)" />
+          </div>
+          <div class="flex justify-end"><button class="btn btn-primario btn-sm">Criar canal</button></div>
+        </form>
+      </div>
+
+      <div data-painel-config="equipe" class="modal-corpo space-y-3 hidden">
+        <p class="rotulo">Usuários da empresa</p>
+        <div id="lista-usuarios-config" class="space-y-1 max-h-[30vh] overflow-y-auto"></div>
+        <p class="rotulo pt-2">Convites pendentes</p>
+        <div id="lista-convites-config" class="space-y-1"></div>
+        <hr class="border-borda" />
+      <form id="form-convite" class="space-y-4">
         <div>
-          <label class="rotulo" for="convite-email">E-mail da pessoa</label>
+          <label class="rotulo" for="convite-email">Convidar pessoa: e-mail</label>
           <input id="convite-email" type="email" class="campo" required maxlength="160" placeholder="pessoa@empresa.com" />
         </div>
         <div>
@@ -766,6 +800,7 @@
           <button id="btn-gerar-convite" type="submit" class="btn btn-primario">Gerar link</button>
         </footer>
       </form>
+      </div>
     </div>
   </div>
 

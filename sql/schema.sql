@@ -1337,6 +1337,21 @@ begin
   on conflict (canal_id) do update set token_meta = excluded.token_meta, atualizado_em = now();
 end $$;
 
+-- 5.8b Situação do token de cada canal (admin): só diz SE existe e quando mudou, nunca o valor
+create or replace function public.situacao_tokens_canais()
+returns table (canal_id uuid, token_atualizado_em timestamptz)
+language plpgsql stable security definer set search_path = '' as $$
+declare v_eu public.usuarios := privado.fn_exigir_usuario();
+begin
+  if v_eu.funcao <> 'admin' then
+    raise exception 'Apenas administradores podem ver a configuração dos canais.' using errcode = '42501';
+  end if;
+  return query
+    select s.canal_id, s.atualizado_em
+    from public.canais_segredos s join public.canais c on c.id = s.canal_id
+    where c.empresa_id = v_eu.empresa_id;
+end $$;
+
 -- 5.9 Presença: batimento a cada minuto enquanto o painel está aberto
 create or replace function public.registrar_presenca()
 returns void language sql security definer set search_path = '' as $$
@@ -1549,8 +1564,8 @@ grant select, delete                on public.usuario_departamentos to authentic
 grant insert (usuario_id, departamento_id) on public.usuario_departamentos to authenticated;
 
 grant select, delete                on public.canais to authenticated;
-grant insert (nome, numero_whatsapp, phone_number_id_meta, status),
-      update (nome, numero_whatsapp, phone_number_id_meta, status) on public.canais to authenticated;
+grant insert (nome, numero_whatsapp, phone_number_id_meta, waba_id_meta, status),
+      update (nome, numero_whatsapp, phone_number_id_meta, waba_id_meta, status) on public.canais to authenticated;
 -- canais_segredos: NENHUM privilégio para o front-end (de propósito)
 
 grant select, delete                on public.contatos to authenticated;
@@ -1615,6 +1630,7 @@ grant execute on function
   public.marcar_como_lido(uuid),
   public.criar_convite(text, public.funcao_usuario),
   public.definir_token_canal(uuid, text),
+  public.situacao_tokens_canais(),
   public.registrar_presenca(),
   public.definir_recebimento_equipe(uuid, boolean),
   public.janela_contato(text, text, uuid),
