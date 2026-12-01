@@ -38,7 +38,7 @@ function caixa() {
  * @param {boolean} [a.som]
  * @param {boolean} [a.desktop]  também como notificação do navegador
  */
-export function mostrarAlerta({ id, titulo, texto = '', tipo = 'info', acao, som = true, desktop = true }) {
+export function mostrarAlerta({ id, titulo, texto = '', tipo = 'info', acao, som = true, desktop = true, corpoDesktop }) {
   fecharAlerta(id);
   const icone = { info: 'ℹ️', aviso: '⏰', perigo: '⚠️', sucesso: '✅' }[tipo] ?? 'ℹ️';
   if (acao) acoes.set(id, acao.fn);
@@ -53,7 +53,8 @@ export function mostrarAlerta({ id, titulo, texto = '', tipo = 'info', acao, som
       <button type="button" class="alerta-fechar" data-fechar-alerta title="Fechar">✕</button>
     </div>`);
   if (som) tocarNotificacao();
-  if (desktop) notificar({ titulo, corpo: texto, tag: id, aoClicar: acao?.fn, forcar: true });
+  // Na área de trabalho, quem chama pode trocar o texto (ex.: não expor o conteúdo de uma anotação)
+  if (desktop) notificar({ titulo, corpo: corpoDesktop ?? texto, tag: id, aoClicar: acao?.fn, forcar: true });
 }
 
 export function fecharAlerta(id) {

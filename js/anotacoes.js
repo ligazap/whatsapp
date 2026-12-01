@@ -214,6 +214,7 @@ async function verificarLembretes() {
       tipo: 'aviso',
       titulo: `Lembrete: ${n.contato?.nome ?? 'contato'}`,
       texto: n.texto,
+      corpoDesktop: 'Você tem um lembrete de anotação. Abra o LigaZap para ver.',
       acao: { rotulo: 'Abrir conversa', fn: () => ctx.abrirAtendimento(n.atendimento_id) },
     });
     await supabase.from('anotacoes').update({ lembrete_avisado_em: new Date().toISOString() }).eq('id', n.id);
