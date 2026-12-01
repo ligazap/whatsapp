@@ -9,7 +9,9 @@
   <meta name="referrer" content="same-origin" />
   <meta name="theme-color" content="#f0f2f5" />
   <title>Atendimentos</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💬</text></svg>" />
+  <link rel="icon" type="image/svg+xml" href="img/ligazap.svg" />
+  <link rel="icon" type="image/png" sizes="32x32" href="img/ligazap-32.png" />
+  <link rel="apple-touch-icon" href="img/ligazap-180.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -23,7 +25,7 @@
   <!-- Tela de carregamento -->
   <div id="carregamento" class="fixed inset-0 z-50 flex items-center justify-center bg-app">
     <div class="flex flex-col items-center gap-4">
-      <div class="logo-marca">💬</div>
+      <img class="logo-marca" src="img/ligazap.svg" alt="LigaZap" width="40" height="40" />
       <div class="spinner"></div>
     </div>
   </div>
@@ -32,7 +34,7 @@
 
     <!-- ================= Barra lateral (módulos) ================= -->
     <nav id="rail" class="w-[60px] shrink-0 bg-rail border-r border-borda flex flex-col items-center py-3 gap-1.5">
-      <div class="logo-marca mb-3" title="Ligazap">💬</div>
+      <img class="logo-marca mb-3" src="img/ligazap.svg" alt="LigaZap" title="LigaZap" width="40" height="40" />
       <button class="rail-btn ativo" data-view="atendimentos" title="Atendimentos"><span data-icone="mensagem"></span></button>
       <button class="rail-btn" data-view="contatos" title="Contatos"><span data-icone="usuarios"></span></button>
       <button class="rail-btn" data-view="relatorios" title="Relatórios"><span data-icone="grafico"></span></button>

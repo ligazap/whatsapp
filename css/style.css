@@ -61,11 +61,8 @@ code { font-size: .85em; background: rgb(var(--cor-elevado)); padding: .1rem .3r
 
 /* ---------------------------------------------------------------- Marca */
 .logo-marca {
-  width: 40px; height: 40px; border-radius: 12px;
-  display: flex; align-items: center; justify-content: center; font-size: 1.15rem;
-  background: linear-gradient(135deg, rgb(var(--cor-destaque)), rgb(var(--cor-destaque-forte)));
-  box-shadow: 0 6px 20px -6px rgb(var(--cor-destaque) / .6);
-  flex-shrink: 0;
+  width: 40px; height: 40px; flex-shrink: 0; display: block; object-fit: contain;
+  filter: drop-shadow(0 4px 10px rgb(209 74 81 / .35));
 }
 
 /* ---------------------------------------------------------------- Botões */
