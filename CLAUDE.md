@@ -107,8 +107,8 @@ avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy co
 
 ### Testes (rode antes de todo commit que mexa no código)
 ```bash
-tests/sql/run.sh                 # banco: 277 de segurança + 98 de integração (Postgres local do hook)
-cd backend && npm test           # webhook: 47 testes, com Supabase falso e Meta simulada
+tests/sql/run.sh                 # banco: 278 de segurança + 98 de integração (Postgres local do hook)
+cd backend && npm test           # webhook: 48 testes, com Supabase falso e Meta simulada
 ```
 O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem.
 **Mudou classes do Tailwind no HTML/JS?** Rode `npm run css` e versione `css/tailwind.css`: o CI confere
@@ -339,3 +339,7 @@ select jobname, schedule, active from cron.job;
   usuário além do contratado e `criar_convite` conta ativos + convites pendentes. `fornecedor_criar_empresa(nome, email,
   plano_id, licencas)` e `fornecedor_atualizar_empresa(id, nome, plano_id, licencas, licenca_ate, ativa)` (não reduz abaixo do
   uso). O admin do cliente vê plano, uso e valor em Configurações → Usuários (RPC `minha_licenca`). Cobrança/boletos: depois.
+- ✅ Revisão geral (dez/2026): 34 RPCs do painel conferem o login; nenhuma tabela sem RLS, nada para `anon`, sem
+  `fn_*` no public, políticas com `(select …)`, sem índice duplicado (checado também em produção). Reforços: permissões
+  padrão de objetos futuros fechadas no `schema.sql` (`alter default privileges for role postgres … revoke`) e o backend só
+  manda o token da Meta para domínios da Meta ao baixar mídia (`urlDaMeta`) e confere o tamanho real (16 MB).

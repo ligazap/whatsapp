@@ -345,6 +345,13 @@ async function registrarRespostaNps(canal, contato, msg) {
 // ---------------------------------------------------------------- mídias
 const TIPOS_MIDIA = ['image', 'audio', 'video', 'document', 'sticker'];
 const LIMITE_MIDIA = 16 * 1024 * 1024;
+const DOMINIOS_MIDIA_META = ['fbsbx.com', 'facebook.com', 'fbcdn.net', 'whatsapp.net'];
+function urlDaMeta(endereco) {
+  try {
+    const u = new URL(endereco);
+    return u.protocol === 'https:' && DOMINIOS_MIDIA_META.some((d) => u.hostname === d || u.hostname.endsWith(`.${d}`));
+  } catch { return false; }
+}
 const EXTENSOES = {
   'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'audio/ogg': 'ogg', 'audio/mpeg': 'mp3',
   'audio/mp4': 'm4a', 'audio/aac': 'aac', 'audio/amr': 'amr', 'video/mp4': 'mp4', 'video/3gpp': '3gp',
@@ -372,9 +379,12 @@ async function baixarMidiaRecebida(canal, msg, atendimentoId) {
     const meta = await r1.json().catch(() => ({}));
     if (!r1.ok || !meta.url) throw new Error(`metadados da mídia: ${meta.error?.message ?? r1.status}`);
     if (Number(meta.file_size) > LIMITE_MIDIA) throw new Error('arquivo maior que 16 MB');
+    // O token só vai para endereços HTTPS da própria Meta
+    if (!urlDaMeta(meta.url)) throw new Error('endereço da mídia fora dos domínios da Meta');
     const r2 = await fetch(meta.url, { headers: auth, signal: AbortSignal.timeout(30000) });
     if (!r2.ok) throw new Error(`download da mídia: ${r2.status}`);
     const corpo = Buffer.from(await r2.arrayBuffer());
+    if (corpo.length > LIMITE_MIDIA) throw new Error('arquivo maior que 16 MB');
     const mime = String(meta.mime_type ?? info.mime_type ?? 'application/octet-stream').split(';')[0].trim();
     const ext = EXTENSOES[mime] ?? (info.filename?.split('.').pop() || 'bin');
     const caminho = `${canal.empresa_id}/${atendimentoId}/${String(msg.id).replace(/[^\w.-]/g, '_')}.${ext}`;

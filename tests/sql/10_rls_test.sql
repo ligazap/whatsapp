@@ -1106,6 +1106,13 @@ update public.usuarios set funcao = :'funcao_sergio' where email = 'sergio@loja-
 delete from privado.fornecedores;
 update public.empresas set plano = 'teste', plano_id = null, licencas = null, licenca_ate = null where id = :'emp_b_forn';
 
+-- Revisão geral: tabela criada depois do script nasce fechada para o anônimo e para o painel
+create table public.teste_tabela_nova (id int);
+select teste.ok('tabela nova criada fora do schema.sql não fica acessível ao anônimo nem ao painel',
+  not has_table_privilege('anon', 'public.teste_tabela_nova', 'select')
+  and not has_table_privilege('authenticated', 'public.teste_tabela_nova', 'select'));
+drop table public.teste_tabela_nova;
+
 -- Acabamento técnico: funções internas fora da API e FKs indexadas
 select teste.ok('nenhuma função interna (fn_*) no schema public exposto pela API',
   not exists (select 1 from pg_proc where pronamespace = 'public'::regnamespace and proname like 'fn\_%'));

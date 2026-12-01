@@ -18,6 +18,7 @@ const EMPRESA = 'emp-1';
 const CANAL = 'canal-1';
 let db;
 let chamadasMeta;
+let chamadasFora;
 let respostaMeta;
 let duranteEnvio; // callback executado "no meio" da chamada à Meta (simula corridas)
 let modelosMeta;   // resposta de GET /{waba}/message_templates (por URL)
@@ -29,14 +30,17 @@ beforeEach(() => {
   });
   definirClienteSupabase(db);
   chamadasMeta = [];
+  chamadasFora = [];
   duranteEnvio = null;
   respostaMeta = () => ({ status: 200, corpo: { messages: [{ id: `wamid.SAIDA${chamadasMeta.length}` }] } });
   modelosMeta = () => ({ status: 200, corpo: { data: [] } });
   globalThis.fetch = async (url, opcoes = {}) => {
     if (url.startsWith('https://graph.facebook.com/') && url.includes('/MIDIA_')) {
       const id = url.split('/').pop();
+      if (id === 'MIDIA_FORA') return { ok: true, status: 200, json: async () => ({ url: 'https://atacante.exemplo.com/fbsbx.com/x', mime_type: 'image/jpeg', file_size: 4 }) };
       return { ok: true, status: 200, json: async () => ({ url: `https://lookaside.fbsbx.com/arquivo/${id}`, mime_type: 'image/jpeg', file_size: 4 }) };
     }
+    if (url.startsWith('https://atacante.exemplo.com/')) { chamadasFora.push({ url, opcoes }); return { ok: true, status: 200, arrayBuffer: async () => new ArrayBuffer(4) }; }
     if (url.startsWith('https://lookaside.fbsbx.com/')) {
       return { ok: true, status: 200, arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer };
     }
@@ -445,6 +449,18 @@ test('foto recebida é baixada da Meta e guardada no Storage da empresa', async 
   assert.match(m.midia_caminho, new RegExp(`^${EMPRESA}/[^/]+/wamid\\.FOTO\\.jpg$`));
   assert.equal(m.midia_mime, 'image/jpeg');
   assert.ok(db.arquivos.has(`midias/${m.midia_caminho}`));
+});
+
+test('o token da Meta nunca vai para um endereço de mídia fora dos domínios da Meta', async () => {
+  const e = evento({
+    contacts: [{ profile: { name: 'Maria' }, wa_id: '5585988887777' }],
+    messages: [{ from: '5585988887777', id: 'wamid.FORA', timestamp: agoraSeg(), type: 'image', image: { id: 'MIDIA_FORA', mime_type: 'image/jpeg' } }],
+  });
+  await postMeta(e);
+  assert.equal(chamadasFora.length, 0);
+  const [m] = db.tabelas.mensagens;
+  assert.equal(m.midia_caminho, undefined);
+  assert.equal(m.conteudo, '📷 Imagem');
 });
 
 test('falha ao baixar a mídia não perde a mensagem', async () => {

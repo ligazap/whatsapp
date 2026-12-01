@@ -3077,6 +3077,17 @@ create index if not exists contato_vinculos_contato_id_empresa_id_fk_idx on publ
 -- 6. PRIVILÉGIOS (camada extra além da RLS)
 --    Começa do zero e libera só o necessário, coluna a coluna.
 -- -----------------------------------------------------------------------------
+-- Objetos criados no futuro pelo dono do banco (ex.: pelo painel do Supabase) também nascem fechados:
+-- sem isto, uma tabela nova ficaria acessível ao anônimo até alguém rodar este script.
+do $$ begin
+  if exists (select 1 from pg_roles where rolname = 'postgres') and pg_has_role(current_user, 'postgres', 'member') then
+    alter default privileges for role postgres in schema public revoke all on tables from anon, authenticated;
+    alter default privileges for role postgres in schema public revoke all on sequences from anon, authenticated;
+    alter default privileges for role postgres in schema public revoke execute on functions from public, anon, authenticated;
+    alter default privileges for role postgres in schema privado revoke all on tables from anon, authenticated;
+    alter default privileges for role postgres in schema privado revoke execute on functions from public, anon, authenticated;
+  end if;
+end $$;
 revoke all on all tables    in schema public from anon, authenticated;
 revoke all on all sequences in schema public from anon, authenticated;
 revoke all on all functions in schema public from public, anon, authenticated;
