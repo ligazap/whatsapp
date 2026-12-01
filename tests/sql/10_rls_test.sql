@@ -510,6 +510,54 @@ reset role;
 delete from public.motivos where empresa_id = :'emp_a';
 
 -- -----------------------------------------------------------------------------
+-- Variáveis e horário de atendimento
+-- -----------------------------------------------------------------------------
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select teste.passa('admin cria variável', $$insert into public.campos_personalizados (rotulo, ordem) values ('Nome do Paciente', 1)$$);
+select id as campo_pac from public.campos_personalizados where rotulo = 'Nome do Paciente' \gset
+select teste.passa('equipe preenche a variável do atendimento', format($$select public.definir_variavel(%L, %L, '  José da Silva  ')$$, :'novo', :'campo_pac'));
+select teste.ok('valor gravado e aparado', (select variaveis ->> :'campo_pac' = 'José da Silva' from public.atendimentos where id = :'novo'));
+select teste.passa('valor vazio apaga a variável', format($$select public.definir_variavel(%L, %L, '')$$, :'novo', :'campo_pac'));
+select teste.ok('variável apagada', (select not (variaveis ? :'campo_pac') from public.atendimentos where id = :'novo'));
+select teste.falha('front não grava variaveis direto', format($$update public.atendimentos set variaveis = '{}' where id = %L$$, :'novo'), 'permission denied');
+reset role;
+select set_config('request.jwt.claim.sub', teste.uid('bruno@loja-b.com'), false);
+set role authenticated;
+select teste.falha('outra empresa não preenche variável de A', format($$select public.definir_variavel(%L, %L, 'x')$$, :'novo', :'campo_pac'), 'não encontrado');
+reset role;
+
+-- Horário: empresa 07:00–19:30 seg–sex; equipe Financeiro 08:00–12:00 (fuso America/Fortaleza, UTC−3)
+update public.empresas set horario_inicio = '07:00', horario_fim = '19:30', dias_semana = '{1,2,3,4,5}',
+  mensagem_fora_expediente = 'Nosso horário é das {{inicio}} às {{fim}}. Responderemos assim que possível.' where id = :'emp_a';
+update public.departamentos set horario_inicio = '08:00', horario_fim = '12:00' where id = :'dep_fin';
+select teste.ok('empresa aberta numa terça às 10h (13h UTC)', public.fn_em_expediente(:'emp_a', null, '2026-12-01 13:00+00'));
+select teste.ok('empresa fechada numa terça às 20h (23h UTC)', not public.fn_em_expediente(:'emp_a', null, '2026-12-01 23:00+00'));
+select teste.ok('empresa fechada no domingo', not public.fn_em_expediente(:'emp_a', null, '2026-12-06 13:00+00'));
+select teste.ok('equipe com horário próprio: fechada às 13h locais', not public.fn_em_expediente(:'emp_a', :'dep_fin', '2026-12-01 16:00+00'));
+select empresa_id as emp_b_id from public.usuarios where email = 'bruno@loja-b.com' \gset
+select teste.ok('empresa sem horário configurado está sempre aberta', public.fn_em_expediente(:'emp_b_id', null, '2026-12-06 03:00+00'));
+
+-- Força "fechado agora" (sem dia útil) e manda mensagem de cliente
+update public.empresas set dias_semana = '{}' where id = :'emp_a';
+set role service_role;
+insert into public.contatos (empresa_id, nome, ddi, numero_telefone) values (:'emp_a', 'Noturno', '55', '85980000801');
+insert into public.atendimentos (empresa_id, contato_id, canal_id, status)
+select :'emp_a', id, :'canal_a', 'pendente' from public.contatos where numero_telefone = '85980000801' returning id as fx \gset
+insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, conteudo, status_leitura, wa_message_id)
+values (:'fx', 'cliente', 'Noturno', 'Oi', 'entregue', 'wamid.FX1');
+insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, conteudo, status_leitura, wa_message_id)
+values (:'fx', 'cliente', 'Noturno', 'Alguém?', 'entregue', 'wamid.FX2');
+reset role;
+select teste.ok('fora do expediente: aviso enviado uma vez, com o horário',
+  (select count(*) = 1 from public.mensagens where atendimento_id = :'fx' and remetente_nome = 'Automático'
+     and conteudo = 'Nosso horário é das 07:00 às 19:30. Responderemos assim que possível.'));
+select teste.ok('fora do expediente: sem mensagem de posição na fila',
+  not exists (select 1 from public.mensagens where atendimento_id = :'fx' and conteudo like '%na fila de espera%'));
+update public.empresas set dias_semana = '{1,2,3,4,5}', horario_inicio = null, horario_fim = null, mensagem_fora_expediente = null where id = :'emp_a';
+update public.departamentos set horario_inicio = null, horario_fim = null where id = :'dep_fin';
+
+-- -----------------------------------------------------------------------------
 -- Relatório
 -- -----------------------------------------------------------------------------
 \o

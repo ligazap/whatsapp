@@ -552,3 +552,14 @@ details[open] > summary::before { content: '▾ '; }
 .lista-motivos button:hover { background: rgb(var(--cor-elevado)); }
 .motivo-config { display: flex; justify-content: space-between; align-items: center; padding: .3rem .5rem; border-radius: 8px; font-size: .85rem; }
 .motivo-config:hover { background: rgb(var(--cor-elevado)); }
+
+/* Variáveis com copiar */
+.var-linha { display: flex; align-items: center; gap: .4rem; padding: .3rem 0; font-size: .78rem; border-bottom: 1px dashed rgb(var(--cor-borda)); }
+.var-linha:last-child { border-bottom: 0; }
+.var-rotulo { color: rgb(var(--cor-suave)); flex-shrink: 0; }
+.var-valor { flex: 1; min-width: 0; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.var-valor.vazio { color: rgb(var(--cor-suave)); font-weight: 400; font-style: italic; }
+.var-acao { flex-shrink: 0; padding: .15rem .3rem; border-radius: 6px; color: rgb(var(--cor-suave)); }
+.var-acao:hover { background: rgb(var(--cor-elevado)); color: rgb(var(--cor-destaque-forte)); }
+.dia-semana { padding: .2rem .55rem; border-radius: 999px; border: 1px solid rgb(var(--cor-borda)); cursor: pointer; user-select: none; }
+.dia-semana.ativo { background: rgb(var(--cor-destaque)); border-color: rgb(var(--cor-destaque)); color: #fff; }

@@ -23,7 +23,7 @@ import {
 // ---------------------------------------------------------------------------
 const CAMPOS_ATENDIMENTO = `
   id, codigo_ticket, status, contato_id, canal_id, departamento_id, usuario_id,
-  ultima_mensagem, ultima_mensagem_em, ultima_msg_cliente_em, assumido_em, primeiro_atendimento_em, nao_lidas, criado_em, atualizado_em, encerrado_em,
+  ultima_mensagem, ultima_mensagem_em, ultima_msg_cliente_em, assumido_em, primeiro_atendimento_em, variaveis, nao_lidas, criado_em, atualizado_em, encerrado_em,
   contato:contatos ( id, nome, ddi, numero_telefone, email, observacoes ),
   canal:canais ( id, nome, numero_whatsapp ),
   departamento:departamentos ( id, nome, cor_identificacao ),
@@ -39,6 +39,7 @@ const estado = {
   usuarios: [],
   modelos: [],
   motivos: [],
+  campos: [],
   etiquetas: [],
   contatoEtiquetas: new Map(), // contato_id → Set(etiqueta_id)
   aba: 'meus',
@@ -85,7 +86,7 @@ async function iniciar() {
   renderizarPerfil();
 
   try {
-    await Promise.all([carregarDepartamentos(), carregarCanais(), carregarUsuarios(), atualizarModelos()]);
+    await Promise.all([carregarDepartamentos(), carregarCanais(), carregarUsuarios(), atualizarModelos(), carregarCampos()]);
     preencherFiltros();
     await carregarAtendimentos();
   } catch (e) {
@@ -796,16 +797,65 @@ function renderizarDetalhesContato() {
   $('det-observacoes').value = c.observacoes ?? '';
 }
 
+// ---------------------------------------------------------------------------
+// Variáveis do atendimento (copiar com um clique; campos personalizados editáveis)
+// ---------------------------------------------------------------------------
+async function carregarCampos() {
+  const { data, error } = await supabase.from('campos_personalizados').select('id, rotulo, ordem, ativo').order('ordem').order('rotulo');
+  estado.campos = error ? [] : data;
+}
+
+function htmlVariavel(rotulo, valor, { copiar = true, campoId = null } = {}) {
+  const vazio = !valor;
+  return `
+    <div class="var-linha">
+      <span class="var-rotulo">🏷 ${escaparHtml(rotulo)}:</span>
+      <span class="var-valor ${vazio ? 'vazio' : ''}" title="${escaparHtml(valor || '')}">${vazio ? 'Vazio' : escaparHtml(valor)}</span>
+      ${campoId ? `<button type="button" class="var-acao" data-editar-var="${campoId}" title="Editar">✎</button>` : ''}
+      ${copiar && !vazio ? `<button type="button" class="var-acao" data-copiar="${escaparHtml(valor)}" title="Copiar">${icone('copiar', 'w-3.5 h-3.5')}</button>` : ''}
+    </div>`;
+}
+
+async function cliqueVariaveis(ev) {
+  const copiar = ev.target.closest('[data-copiar]');
+  if (copiar) {
+    try {
+      await navigator.clipboard.writeText(copiar.dataset.copiar);
+      toast(`Copiado: ${copiar.dataset.copiar}`, 'sucesso', 1500);
+    } catch { toast('Não foi possível copiar (permita a área de transferência no navegador).', 'aviso'); }
+    return;
+  }
+  const editar = ev.target.closest('[data-editar-var]');
+  const a = atual();
+  if (!editar || !a) return;
+  const campo = estado.campos.find((c) => c.id === editar.dataset.editarVar);
+  const atualValor = a.variaveis?.[campo.id] ?? '';
+  const novo = prompt(`${campo.rotulo}:`, atualValor);
+  if (novo === null || novo.trim() === atualValor) return;
+  const { error } = await supabase.rpc('definir_variavel', { p_atendimento_id: a.id, p_campo_id: campo.id, p_valor: novo });
+  if (error) return toast(error.message, 'erro');
+  a.variaveis = { ...(a.variaveis ?? {}) };
+  if (novo.trim()) a.variaveis[campo.id] = novo.trim(); else delete a.variaveis[campo.id];
+  renderizarInfoTicket();
+}
+
 function renderizarInfoTicket() {
   const a = atual();
   if (!a) return;
+  const protocolo = String(a.codigo_ticket ?? '').replace(/^#/, '');
+  // Telefone no formato usado pela equipe: DDD + número, sem o código do país (ex.: 84933005713)
+  const telefone = a.contato?.ddi === '55' ? a.contato?.numero_telefone : `${a.contato?.ddi ?? ''}${a.contato?.numero_telefone ?? ''}`;
+  $('det-variaveis').innerHTML = [
+    htmlVariavel('Protocolo', protocolo),
+    htmlVariavel('Telefone', telefone),
+    ...estado.campos.filter((c) => c.ativo)
+      .map((c) => htmlVariavel(c.rotulo, a.variaveis?.[c.id] ?? '', { campoId: c.id })),
+  ].join('');
   const linhas = [
-    ['🏷 Protocolo', `<span class="font-mono">${escaparHtml(a.codigo_ticket)}</span>`],
-    ['🏷 Situação', chipStatus(a.status)],
-    ['🏷 Departamento', a.departamento ? chipDepartamento(a.departamento) : 'Fila geral'],
-    ['🏷 Responsável', escaparHtml(a.responsavel?.nome ?? '—')],
-    ['🏷 E-mail', escaparHtml(a.contato?.email || 'Vazio')],
-    ['🏷 Etiquetas', etiquetasDoContato(a.contato_id).map(htmlEtiqueta).join(' ') || 'Nenhuma'],
+    ['Situação', chipStatus(a.status)],
+    ['Equipe', a.departamento ? chipDepartamento(a.departamento) : 'Fila geral'],
+    ['Responsável', escaparHtml(a.responsavel?.nome ?? '—')],
+    ['Etiquetas', etiquetasDoContato(a.contato_id).map(htmlEtiqueta).join(' ') || 'Nenhuma'],
   ];
   if (a.encerrado_em) linhas.push(['Encerrado em', formatarDataHora(a.encerrado_em)]);
   $('det-info').innerHTML = linhas
@@ -950,6 +1000,8 @@ async function abrirConfig(aba = 'respostas') {
   carregarRespostas();
   renderizarEtiquetasConfig();
   carregarMotivos().then(renderizarMotivosConfig);
+  carregarCampos().then(renderizarCamposConfig);
+  if (admin) carregarHorariosConfig();
   if (admin) {
     const { data } = await supabase.from('empresas')
       .select('saudacao_automatica, fila_mensagem, fila_intervalo_min').eq('id', estado.perfil.empresa_id).maybeSingle();
@@ -1012,6 +1064,84 @@ async function apagarMotivo(ev) {
   if (error) return toast(error.message, 'erro');
   await carregarMotivos();
   renderizarMotivosConfig();
+}
+
+// ---------------------------------------------------------------------------
+// Configurações: Variáveis e Horários
+// ---------------------------------------------------------------------------
+function renderizarCamposConfig() {
+  const gestor = ehGestor();
+  $('lista-campos-config').innerHTML = estado.campos.length
+    ? estado.campos.map((c) => `<div class="motivo-config"><span>🏷 ${escaparHtml(c.rotulo)}</span>
+        ${gestor ? `<button type="button" class="text-xs text-red-500" data-apagar-campo="${c.id}">apagar</button>` : ''}</div>`).join('')
+    : '<p class="text-xs text-suave px-2">Nenhuma variável personalizada.</p>';
+  $('form-campo').classList.toggle('hidden', !gestor);
+}
+
+async function criarCampo(ev) {
+  ev.preventDefault();
+  const { error } = await supabase.from('campos_personalizados').insert({ rotulo: $('campo-rotulo').value.trim(), ordem: estado.campos.length + 1 });
+  if (error) return toast(error.code === '23505' ? 'Essa variável já existe.' : error.message, 'erro');
+  $('campo-rotulo').value = '';
+  await carregarCampos();
+  renderizarCamposConfig();
+  renderizarInfoTicket();
+}
+
+async function apagarCampo(ev) {
+  const b = ev.target.closest('[data-apagar-campo]');
+  if (!b) return;
+  const c = estado.campos.find((x) => x.id === b.dataset.apagarCampo);
+  if (!confirm(`Apagar a variável "${c.rotulo}"? Os valores já preenchidos deixam de aparecer.`)) return;
+  const { error } = await supabase.from('campos_personalizados').delete().eq('id', c.id);
+  if (error) return toast(error.message, 'erro');
+  await carregarCampos();
+  renderizarCamposConfig();
+  renderizarInfoTicket();
+}
+
+const DIAS = [[1, 'Seg'], [2, 'Ter'], [3, 'Qua'], [4, 'Qui'], [5, 'Sex'], [6, 'Sáb'], [7, 'Dom']];
+const hhmm = (t) => (t ? String(t).slice(0, 5) : '');
+
+async function carregarHorariosConfig() {
+  const [emp, deps] = await Promise.all([
+    supabase.from('empresas').select('horario_inicio, horario_fim, dias_semana, mensagem_fora_expediente').eq('id', estado.perfil.empresa_id).maybeSingle(),
+    supabase.from('departamentos').select('id, nome, horario_inicio, horario_fim').order('nome'),
+  ]);
+  const e = emp.data ?? {};
+  $('hor-inicio').value = hhmm(e.horario_inicio);
+  $('hor-fim').value = hhmm(e.horario_fim);
+  $('hor-mensagem').value = e.mensagem_fora_expediente ?? '';
+  const dias = new Set(e.dias_semana ?? [1, 2, 3, 4, 5]);
+  $('hor-dias').innerHTML = DIAS.map(([n, r]) => `<span class="dia-semana ${dias.has(n) ? 'ativo' : ''}" data-dia="${n}">${r}</span>`).join('');
+  $('hor-equipes').innerHTML = (deps.data ?? []).map((d) => `
+    <div class="flex items-center gap-2 text-sm" data-hor-equipe="${d.id}">
+      <span class="flex-1 truncate">${escaparHtml(d.nome)}</span>
+      <input type="time" class="campo campo-sm w-28" data-hor="inicio" value="${hhmm(d.horario_inicio)}" />
+      <span>às</span>
+      <input type="time" class="campo campo-sm w-28" data-hor="fim" value="${hhmm(d.horario_fim)}" />
+    </div>`).join('') || '<p class="text-xs text-suave">Nenhuma equipe cadastrada.</p>';
+}
+
+async function salvarHorarios() {
+  const ini = $('hor-inicio').value || null;
+  const fim = $('hor-fim').value || null;
+  if ((ini && !fim) || (!ini && fim) || (ini && fim && ini >= fim)) return toast('Informe início e fim, com o início antes do fim.', 'aviso');
+  const msg = $('hor-mensagem').value.trim();
+  const dias = [...document.querySelectorAll('#hor-dias .ativo')].map((el) => Number(el.dataset.dia));
+  const erros = [];
+  const r = await supabase.from('empresas').update({
+    horario_inicio: ini, horario_fim: fim, dias_semana: dias, mensagem_fora_expediente: msg || null,
+  }).eq('id', estado.perfil.empresa_id);
+  if (r.error) erros.push(r.error.message);
+  for (const linha of document.querySelectorAll('[data-hor-equipe]')) {
+    const i = linha.querySelector('[data-hor="inicio"]').value || null;
+    const f = linha.querySelector('[data-hor="fim"]').value || null;
+    if ((i && !f) || (!i && f) || (i && f && i >= f)) { erros.push(`${linha.textContent.trim().split('\n')[0]}: horário incompleto`); continue; }
+    const rr = await supabase.from('departamentos').update({ horario_inicio: i, horario_fim: f }).eq('id', linha.dataset.horEquipe);
+    if (rr.error) erros.push(rr.error.message);
+  }
+  toast(erros.length ? `Alguns horários não foram salvos: ${erros[0]}` : 'Horários salvos.', erros.length ? 'erro' : 'sucesso');
 }
 
 // ---------------------------------------------------------------------------
@@ -1533,6 +1663,11 @@ function vincularEventos() {
   $('menu-pausa').addEventListener('click', entrarEmPausa);
   $('lista-tabulacao').addEventListener('click', tabular);
   $('form-motivo').addEventListener('submit', criarMotivo);
+  $('form-campo').addEventListener('submit', criarCampo);
+  $('lista-campos-config').addEventListener('click', apagarCampo);
+  $('btn-salvar-horarios').addEventListener('click', salvarHorarios);
+  $('hor-dias').addEventListener('click', (ev) => ev.target.closest('[data-dia]')?.classList.toggle('ativo'));
+  $('det-variaveis').addEventListener('click', cliqueVariaveis);
   $('lista-motivos-encerramento').addEventListener('click', apagarMotivo);
   $('lista-motivos-pausa').addEventListener('click', apagarMotivo);
   $('btn-status').addEventListener('click', alternarMenuPerfil);

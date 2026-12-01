@@ -101,7 +101,7 @@ avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy co
 
 ### Testes (rode antes de todo commit que mexa no código)
 ```bash
-tests/sql/run.sh                 # banco: 117 de segurança + 16 de integração (Postgres local do hook)
+tests/sql/run.sh                 # banco: 131 de segurança + 16 de integração (Postgres local do hook)
 cd backend && npm test           # webhook: 26 testes, com Supabase falso e Meta simulada
 ```
 O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem.
@@ -194,17 +194,20 @@ select jobname, schedule, active from cron.job;
   `fila_intervalo_min`), tabulação obrigatória quando há motivos (`motivos` tipo encerramento,
   `encerrar_atendimento(id, motivo)`), pausas com motivo (`definir_pausa`, `usuarios.pausa_*`).
   Os motivos reais da Liga ficam só no banco (repositório público).
+- ✅ Etapa D, parte 7: Variáveis com botão copiar (Protocolo sem "#", Telefone no formato DDD+número
+  sem 55, ex. 84933005713, e campos personalizados `campos_personalizados` + `atendimentos.variaveis`
+  via RPC `definir_variavel`); horário de atendimento da empresa com ajuste por equipe
+  (`fn_em_expediente`, fuso America/Fortaleza) e mensagem automática fora do expediente
+  (`fn_avisar_fora_expediente`, no máximo 1 a cada 12 h por ticket; suspende o aviso de posição).
 - **Roteiro (mapeado a partir da estrutura do IZ.chat, ordem de prioridade):**
-  4. Campos personalizados por empresa (variáveis do atendimento: nome do paciente, operadora,
-     validade da autorização, especialidade, profissional…), exibidos em "Variáveis".
   5. Transferir com abas Agentes/Equipes, aviso de equipe sem agentes online e motivo.
   6. Responder com citação e "Ler mais…" em mensagens longas.
-  7. Horário de atendimento (mensagem automática fora do expediente).
   8. Avaliação (NPS) ao encerrar.
   9. Mídias: galeria (imagens, vídeos, áudios, arquivos), download, encaminhar, áudio gravado.
   10. Contatos: em atendimento/espera, recentes, grupos de contatos, vincular contatos.
   11. Perfil do agente (codinome mostrado ao cliente, ramal); respostas rápidas em grupos.
   12. Relatórios (TMA, TME, volume, motivos de encerramento, NPS); acabamento comercial.
-  Fora do escopo por enquanto: outros canais (Instagram, Telegram etc.) e ligações. com Supabase Storage, tela de
-  Configurações (canais, departamentos, equipe), relatórios (TMA, TME, volume), mover funções `fn_*` para um schema privado (aviso do advisor), índices nas FKs
-  compostas, build do Tailwind (sair do CDN), planos e cobrança, LGPD.
+  13. Acabamento técnico: Configurações completas (canais, departamentos, equipe), mover funções
+      `fn_*` para um schema privado (aviso do advisor), índices nas FKs compostas, build do Tailwind
+      (sair do CDN), planos e cobrança, LGPD.
+  Fora do escopo por enquanto: outros canais (Instagram, Telegram etc.) e ligações.

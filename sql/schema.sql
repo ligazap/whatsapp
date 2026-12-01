@@ -369,6 +369,32 @@ alter table public.empresas add column if not exists fila_intervalo_min integer 
 alter table public.usuarios add column if not exists pausa_motivo text;
 alter table public.usuarios add column if not exists pausa_desde timestamptz;
 
+-- Variáveis do atendimento (campos personalizados por empresa, ex.: "Nome do Paciente").
+-- Valores ficam em atendimentos.variaveis = {"<campo_id>": "valor"}; o front grava pela RPC definir_variavel.
+create table if not exists public.campos_personalizados (
+  id         uuid primary key default gen_random_uuid(),
+  empresa_id uuid not null references public.empresas (id) on delete cascade,
+  rotulo     text not null check (char_length(rotulo) between 1 and 60),
+  ordem      integer not null default 0,
+  ativo      boolean not null default true,
+  criado_em  timestamptz not null default now(),
+  unique (empresa_id, rotulo)
+);
+alter table public.atendimentos add column if not exists variaveis jsonb not null default '{}'::jsonb;
+
+-- Horário de atendimento: padrão da empresa, com ajuste opcional por equipe (nulo = herda).
+-- dias_semana: 1 = segunda … 7 = domingo (ISO). Fuso padrão: Nordeste (UTC−3, sem horário de verão).
+alter table public.empresas add column if not exists horario_inicio time;
+alter table public.empresas add column if not exists horario_fim time;
+alter table public.empresas add column if not exists dias_semana smallint[] not null default '{1,2,3,4,5}';
+alter table public.empresas add column if not exists fuso text not null default 'America/Fortaleza';
+alter table public.empresas add column if not exists mensagem_fora_expediente text
+  check (mensagem_fora_expediente is null or char_length(mensagem_fora_expediente) <= 1000);
+alter table public.departamentos add column if not exists horario_inicio time;
+alter table public.departamentos add column if not exists horario_fim time;
+alter table public.departamentos add column if not exists dias_semana smallint[];
+alter table public.atendimentos add column if not exists fora_expediente_avisado_em timestamptz;
+
 -- Presença real: o front envia um "batimento" a cada minuto (registrar_presenca).
 -- Online = status_online (escolha da pessoa) e visto_em recente.
 alter table public.usuarios add column if not exists visto_em timestamptz;
@@ -539,7 +565,7 @@ do $$
 declare t text;
 begin
   foreach t in array array['departamentos', 'usuario_departamentos', 'canais', 'contatos', 'respostas_rapidas',
-                           'etiquetas', 'contato_etiquetas', 'motivos'] loop
+                           'etiquetas', 'contato_etiquetas', 'motivos', 'campos_personalizados'] loop
     execute format('drop trigger if exists trg_%s_empresa on public.%I', t, t);
     execute format('create trigger trg_%s_empresa before insert on public.%I
                     for each row execute function public.fn_forcar_empresa()', t, t);
@@ -601,6 +627,28 @@ create trigger trg_anotacoes_antes_inserir
   before insert on public.anotacoes
   for each row execute function public.fn_anotacao_antes_inserir();
 
+-- 4.4b2 Está dentro do horário de atendimento da equipe (ou da empresa)?
+--       Sem horário configurado = sempre aberto.
+create or replace function public.fn_em_expediente(p_empresa_id uuid, p_departamento_id uuid, p_agora timestamptz default now())
+returns boolean language sql stable security definer set search_path = '' as $$
+  select coalesce((
+    select case
+      when x.ini is null or x.fim is null then true
+      else extract(isodow from x.local)::smallint = any (x.dias)
+           and x.local::time >= x.ini and x.local::time < x.fim
+    end
+    from (
+      select coalesce(d.horario_inicio, e.horario_inicio) as ini,
+             coalesce(d.horario_fim, e.horario_fim) as fim,
+             coalesce(d.dias_semana, e.dias_semana) as dias,
+             (p_agora at time zone e.fuso) as local
+      from public.empresas e
+      left join public.departamentos d on d.id = p_departamento_id and d.empresa_id = e.id
+      where e.id = p_empresa_id
+    ) x
+  ), true)
+$$;
+
 -- 4.4c Fila de espera: avisa (e atualiza) a posição do cliente na fila da equipe.
 --      Chamada pelo pg_cron a cada minuto e na hora em que o cliente escreve.
 create or replace function public.processar_fila_espera(p_atendimento_id uuid default null)
@@ -618,6 +666,7 @@ begin
       from public.atendimentos a
       join public.empresas e on e.id = a.empresa_id
       where a.status = 'pendente' and coalesce(btrim(e.fila_mensagem), '') <> ''
+        and public.fn_em_expediente(a.empresa_id, a.departamento_id)   -- fora do horário vale o aviso de expediente
     )
     select * from fila
     where (p_atendimento_id is null or id = p_atendimento_id)
@@ -632,6 +681,30 @@ begin
     v_enviados := v_enviados + 1;
   end loop;
   return v_enviados;
+end $$;
+
+-- 4.4d Mensagem automática fora do expediente ({{inicio}} e {{fim}} viram o horário da equipe)
+create or replace function public.fn_avisar_fora_expediente(p_atendimento_id uuid)
+returns void language plpgsql security definer set search_path = '' as $$
+declare
+  v_at    public.atendimentos;
+  v_texto text;
+  v_ini   time;
+  v_fim   time;
+begin
+  select * into v_at from public.atendimentos where id = p_atendimento_id;
+  if v_at.status = 'encerrado' or public.fn_em_expediente(v_at.empresa_id, v_at.departamento_id) then return; end if;
+  if v_at.fora_expediente_avisado_em > now() - interval '12 hours' then return; end if;
+  select e.mensagem_fora_expediente, coalesce(d.horario_inicio, e.horario_inicio), coalesce(d.horario_fim, e.horario_fim)
+    into v_texto, v_ini, v_fim
+  from public.empresas e left join public.departamentos d on d.id = v_at.departamento_id
+  where e.id = v_at.empresa_id;
+  if coalesce(btrim(v_texto), '') = '' then return; end if;
+  v_texto := replace(replace(v_texto, '{{inicio}}', coalesce(to_char(v_ini, 'HH24:MI'), '')),
+                     '{{fim}}', coalesce(to_char(v_fim, 'HH24:MI'), ''));
+  insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, conteudo, status_leitura)
+  values (p_atendimento_id, 'atendente', 'Automático', v_texto, 'pendente');
+  update public.atendimentos set fora_expediente_avisado_em = now() where id = p_atendimento_id;
 end $$;
 
 -- 4.5 Ao inserir mensagem: atualiza prévia, horário e contador de não lidas do ticket
@@ -649,6 +722,10 @@ begin
                                    then greatest(coalesce(ultima_msg_cliente_em, new.enviado_em), new.enviado_em)
                                    else ultima_msg_cliente_em end
     where id = new.atendimento_id;
+  end if;
+  -- Fora do expediente: avisa o cliente (no máximo uma vez a cada 12 h por ticket)
+  if new.remetente_tipo = 'cliente' then
+    perform public.fn_avisar_fora_expediente(new.atendimento_id);
   end if;
   -- Cliente escreveu e está na fila sem aviso de posição: avisa na hora
   if new.remetente_tipo = 'cliente' and exists (
@@ -1160,6 +1237,24 @@ begin
   update public.usuarios set status_online = false, pausa_motivo = v_motivo, pausa_desde = now() where id = v_eu.id;
 end $$;
 
+-- 5.13 Variáveis do atendimento: quem enxerga o ticket preenche (vazio apaga)
+create or replace function public.definir_variavel(p_atendimento_id uuid, p_campo_id uuid, p_valor text)
+returns void language plpgsql security definer set search_path = '' as $$
+declare v_eu public.usuarios := public.fn_exigir_usuario(); v_valor text := btrim(coalesce(p_valor, ''));
+begin
+  if not public.fn_pode_ver_atendimento(p_atendimento_id) then
+    raise exception 'Atendimento não encontrado.' using errcode = '42501';
+  end if;
+  if not exists (select 1 from public.campos_personalizados where id = p_campo_id and empresa_id = v_eu.empresa_id and ativo) then
+    raise exception 'Variável inválida.' using errcode = '22023';
+  end if;
+  if char_length(v_valor) > 500 then raise exception 'Valor muito longo (máx. 500).' using errcode = '22023'; end if;
+  update public.atendimentos
+  set variaveis = case when v_valor = '' then variaveis - p_campo_id::text
+                       else variaveis || jsonb_build_object(p_campo_id::text, v_valor) end
+  where id = p_atendimento_id;
+end $$;
+
 -- 5.11 Janela de 24 h de um número neste canal (para o "Iniciar conversa").
 --      Devolve só o horário da última mensagem do cliente, dentro da própria empresa.
 create or replace function public.janela_contato(p_ddi text, p_numero text, p_canal_id uuid)
@@ -1182,13 +1277,15 @@ revoke all on all sequences in schema public from anon, authenticated;
 revoke all on all functions in schema public from public, anon, authenticated;
 
 grant select                        on public.empresas to authenticated;
-grant update (nome, saudacao_automatica, fila_mensagem, fila_intervalo_min) on public.empresas to authenticated;
+grant update (nome, saudacao_automatica, fila_mensagem, fila_intervalo_min,
+              horario_inicio, horario_fim, dias_semana, mensagem_fora_expediente) on public.empresas to authenticated;
 
 grant select, delete                on public.usuarios to authenticated;
 grant update (nome, avatar_url, status_online, funcao, ativo) on public.usuarios to authenticated;
 
 grant select, delete                on public.departamentos to authenticated;
-grant insert (nome, cor_identificacao), update (nome, cor_identificacao) on public.departamentos to authenticated;
+grant insert (nome, cor_identificacao),
+      update (nome, cor_identificacao, horario_inicio, horario_fim, dias_semana) on public.departamentos to authenticated;
 
 grant select, delete                on public.usuario_departamentos to authenticated;
 grant insert (usuario_id, departamento_id) on public.usuario_departamentos to authenticated;
@@ -1219,6 +1316,9 @@ grant insert (atalho, conteudo), update (atalho, conteudo) on public.respostas_r
 
 grant select, delete                on public.anotacoes to authenticated;
 
+grant select, delete                on public.campos_personalizados to authenticated;
+grant insert (rotulo, ordem, ativo), update (rotulo, ordem, ativo) on public.campos_personalizados to authenticated;
+
 grant select, delete                on public.motivos to authenticated;
 grant insert (tipo, nome, ordem, ativo), update (nome, ordem, ativo) on public.motivos to authenticated;
 
@@ -1246,6 +1346,7 @@ grant execute on function
   public.transferir_atendimento(uuid, uuid, uuid),
   public.encerrar_atendimento(uuid, uuid),
   public.definir_pausa(uuid),
+  public.definir_variavel(uuid, uuid, text),
   public.reabrir_atendimento(uuid),
   public.marcar_como_lido(uuid),
   public.criar_convite(text, public.funcao_usuario),
@@ -1280,6 +1381,7 @@ alter table public.respostas_rapidas     enable row level security;
 alter table public.anotacoes             enable row level security;
 alter table public.etiquetas             enable row level security;
 alter table public.motivos               enable row level security;
+alter table public.campos_personalizados enable row level security;
 alter table public.contato_etiquetas     enable row level security;
 
 -- Remove políticas antigas (permite reexecutar o script)
@@ -1291,7 +1393,8 @@ begin
              and tablename in ('empresas','usuarios','departamentos','usuario_departamentos','canais',
                                'canais_segredos','contatos','atendimentos','mensagens','convites',
                                'atendimentos_sinais','modelos_mensagem','respostas_rapidas','anotacoes',
-                               'etiquetas','contato_etiquetas','motivos')
+                               'etiquetas','contato_etiquetas','motivos',
+                               'campos_personalizados')
   loop
     execute format('drop policy if exists %I on public.%I', p.policyname, p.tablename);
   end loop;
@@ -1411,6 +1514,17 @@ create policy anotacoes_insert on public.anotacoes for insert to authenticated
 create policy anotacoes_delete on public.anotacoes for delete to authenticated
   using (empresa_id = (select public.fn_empresa_atual())
          and (usuario_id = (select public.fn_usuario_atual_id()) or (select public.fn_is_gestor())));
+
+-- VARIÁVEIS (campos personalizados): a equipe vê; admin/supervisor mantêm
+create policy campos_select on public.campos_personalizados for select to authenticated
+  using (empresa_id = (select public.fn_empresa_atual()));
+create policy campos_insert on public.campos_personalizados for insert to authenticated
+  with check (empresa_id = (select public.fn_empresa_atual()) and (select public.fn_is_gestor()));
+create policy campos_update on public.campos_personalizados for update to authenticated
+  using (empresa_id = (select public.fn_empresa_atual()) and (select public.fn_is_gestor()))
+  with check (empresa_id = (select public.fn_empresa_atual()));
+create policy campos_delete on public.campos_personalizados for delete to authenticated
+  using (empresa_id = (select public.fn_empresa_atual()) and (select public.fn_is_gestor()));
 
 -- MOTIVOS (tabulação e pausa): a equipe usa; admin/supervisor mantêm
 create policy motivos_select on public.motivos for select to authenticated
