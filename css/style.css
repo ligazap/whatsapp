@@ -585,3 +585,31 @@ details[open] > summary::before { content: '▾ '; }
 .bolha-acoes button { font-size: .72rem; font-weight: 600; color: rgb(var(--cor-avatar)); }
 .bolha-acoes button:hover { text-decoration: underline; }
 .msg-linha.destacada .bolha { box-shadow: 0 0 0 3px rgb(var(--cor-alerta) / .6); transition: box-shadow .3s; }
+
+/* Mídias */
+.midia { display: block; margin-bottom: .3rem; border-radius: 8px; max-width: 100%; }
+.midia-imagem img { display: block; max-width: min(320px, 100%); max-height: 320px; border-radius: 8px; object-fit: cover; background: rgb(var(--cor-elevado)); min-width: 120px; min-height: 80px; }
+.midia-audio { width: 260px; max-width: 100%; height: 40px; }
+.midia-video { max-width: min(320px, 100%); max-height: 320px; background: #000; }
+.midia-doc { display: flex; align-items: center; gap: .6rem; padding: .6rem .7rem; background: rgb(0 0 0 / .05); min-width: 220px; color: inherit; }
+.midia-doc small { color: rgb(var(--cor-avatar)); font-weight: 600; }
+:root[data-tema="escuro"] .midia-doc { background: rgb(255 255 255 / .06); }
+.midia-indisponivel { opacity: .5; pointer-events: none; }
+.anexos-previa { margin-bottom: .5rem; padding: .6rem; border-radius: 10px; background: rgb(var(--cor-painel)); border: 1px solid rgb(var(--cor-borda)); display: flex; flex-direction: column; gap: .5rem; }
+.anexos-itens { display: flex; gap: .5rem; overflow-x: auto; padding-bottom: .2rem; }
+.anexo-item { position: relative; flex-shrink: 0; width: 120px; border-radius: 8px; border: 1px solid rgb(var(--cor-borda)); overflow: hidden; background: rgb(var(--cor-elevado)); }
+.anexo-item img { width: 120px; height: 90px; object-fit: cover; display: block; }
+.anexo-item audio { width: 120px; height: 36px; margin: 27px 0; }
+.anexo-doc { height: 90px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .3rem; padding: .3rem; font-size: .66rem; text-align: center; word-break: break-all; color: rgb(var(--cor-suave)); }
+.anexo-tamanho { position: absolute; left: 4px; bottom: 4px; font-size: .6rem; background: rgb(0 0 0 / .55); color: #fff; padding: 0 .3rem; border-radius: 4px; }
+.anexo-remover { position: absolute; top: 3px; right: 3px; width: 20px; height: 20px; border-radius: 999px; background: rgb(0 0 0 / .6); color: #fff; font-size: .65rem; }
+#painel-chat.arrastando::after { content: 'Solte para anexar'; position: absolute; inset: 0; display: grid; place-items: center; font-weight: 600; font-size: 1.1rem;
+  background: rgb(var(--cor-destaque) / .12); border: 3px dashed rgb(var(--cor-destaque)); color: rgb(var(--cor-destaque-forte)); z-index: 30; pointer-events: none; }
+#painel-chat { position: relative; }
+.gravando-barra { display: flex; align-items: center; gap: .5rem; margin-bottom: .5rem; padding: .45rem .7rem; border-radius: 10px; background: rgb(var(--cor-perigo) / .08); color: rgb(var(--cor-perigo)); font-size: .85rem; }
+.gravando-ponto { width: 10px; height: 10px; border-radius: 999px; background: rgb(var(--cor-perigo)); animation: pulsar 1s infinite; }
+#btn-gravar.gravando { color: #fff; background: rgb(var(--cor-perigo)); }
+.galeria-grade { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: .6rem; }
+.galeria-grade .midia-imagem img { width: 100%; height: 140px; max-width: none; }
+.galeria-lista { display: flex; flex-direction: column; gap: .6rem; }
+.galeria-item small { display: block; font-size: .66rem; color: rgb(var(--cor-suave)); }

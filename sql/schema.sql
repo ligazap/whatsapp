@@ -414,6 +414,23 @@ alter table public.atendimentos add column if not exists nps_enviado_em timestam
 alter table public.atendimentos add column if not exists nps_nota smallint check (nps_nota between 0 and 10);
 alter table public.atendimentos add column if not exists nps_respondida_em timestamptz;
 
+-- Mídias: o arquivo fica no Supabase Storage (bucket privado "midias"), caminho
+-- <empresa_id>/<atendimento_id>/<arquivo>. Ver sql/integracao.sql (bucket e políticas).
+alter table public.mensagens add column if not exists midia_caminho text;
+alter table public.mensagens add column if not exists midia_mime text;
+alter table public.mensagens add column if not exists midia_nome text;
+alter table public.mensagens add column if not exists midia_tamanho bigint;
+create index if not exists mensagens_midia_idx on public.mensagens (atendimento_id) where midia_caminho is not null;
+
+-- Converte texto em uuid sem erro (usado nas políticas do Storage)
+create or replace function public.fn_uuid_ou_nulo(p text)
+returns uuid language plpgsql immutable set search_path = '' as $$
+begin
+  return p::uuid;
+exception when others then
+  return null;
+end $$;
+
 -- Presença real: o front envia um "batimento" a cada minuto (registrar_presenca).
 -- Online = status_online (escolha da pessoa) e visto_em recente.
 alter table public.usuarios add column if not exists visto_em timestamptz;
@@ -609,14 +626,36 @@ begin
   end if;
 
   if current_user = 'authenticated' then
-    new.conteudo := btrim(new.conteudo);
-    if char_length(new.conteudo) not between 1 and 4096 then
-      raise exception 'A mensagem deve ter entre 1 e 4096 caracteres.' using errcode = '22023';
+    new.conteudo := btrim(coalesce(new.conteudo, ''));
+    if new.midia_caminho is not null then
+      -- Arquivo: precisa estar na pasta desta empresa e deste atendimento
+      if split_part(new.midia_caminho, '/', 1) <> new.empresa_id::text
+         or split_part(new.midia_caminho, '/', 2) <> new.atendimento_id::text
+         or split_part(new.midia_caminho, '/', 3) = '' then
+        raise exception 'Arquivo inválido para este atendimento.' using errcode = '22023';
+      end if;
+      new.tipo := case
+        when new.midia_mime like 'image/%' then 'image'
+        when new.midia_mime like 'audio/%' then 'audio'
+        when new.midia_mime like 'video/%' then 'video'
+        else 'document' end;
+      if char_length(new.conteudo) > 1024 then
+        raise exception 'A legenda deve ter até 1024 caracteres.' using errcode = '22023';
+      end if;
+      if new.conteudo = '' then
+        new.conteudo := case new.tipo when 'image' then '📷 Imagem' when 'audio' then '🎤 Áudio'
+                                      when 'video' then '🎬 Vídeo' else '📄 ' || coalesce(new.midia_nome, 'Documento') end;
+      end if;
+    else
+      if char_length(new.conteudo) not between 1 and 4096 then
+        raise exception 'A mensagem deve ter entre 1 e 4096 caracteres.' using errcode = '22023';
+      end if;
+      new.tipo := 'text';
+      new.midia_mime := null; new.midia_nome := null; new.midia_tamanho := null;
     end if;
     new.remetente_tipo       := 'atendente';
     new.remetente_usuario_id := public.fn_usuario_atual_id();
     new.remetente_nome       := (select u.nome from public.usuarios u where u.id = new.remetente_usuario_id);
-    new.tipo                 := 'text';
     new.status_leitura       := 'pendente';
     new.wa_message_id        := null;
     new.erro_detalhe         := null;
@@ -1345,7 +1384,7 @@ grant select, delete                on public.atendimentos to authenticated;
 
 -- Mensagens: o front só informa o ticket e o texto; o resto é definido pelo trigger
 grant select                        on public.mensagens to authenticated;
-grant insert (atendimento_id, conteudo, resposta_a) on public.mensagens to authenticated;
+grant insert (atendimento_id, conteudo, resposta_a, midia_caminho, midia_mime, midia_nome, midia_tamanho) on public.mensagens to authenticated;
 
 grant select, delete                on public.convites to authenticated;
 
@@ -1375,7 +1414,7 @@ grant select                        on public.modelos_mensagem to authenticated;
 grant execute on function
   public.fn_usuario_atual_id(), public.fn_empresa_atual(), public.fn_is_admin(),
   public.fn_is_gestor(), public.fn_meus_departamentos(),
-  public.fn_pode_ver_atendimento(uuid), public.fn_pode_responder(uuid)
+  public.fn_pode_ver_atendimento(uuid), public.fn_pode_responder(uuid), public.fn_uuid_ou_nulo(text)
 to authenticated;
 
 -- RPCs públicas da aplicação

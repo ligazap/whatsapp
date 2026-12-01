@@ -88,6 +88,35 @@ select cron.schedule(
   $$ select public.fn_avisar_backend('{"tipo": "sincronizar_modelos"}'::jsonb) $$
 );
 
+-- -----------------------------------------------------------------------------
+-- Mídias: bucket PRIVADO "midias" no Supabase Storage.
+-- Caminho: <empresa_id>/<atendimento_id>/<arquivo>. Limite 16 MB (o do WhatsApp para áudio/vídeo).
+-- Ler: quem enxerga o atendimento. Enviar: quem pode responder o atendimento. Apagar: ninguém (só o backend).
+-- -----------------------------------------------------------------------------
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('midias', 'midias', false, 16777216, array[
+  'image/jpeg', 'image/png', 'image/webp',
+  'audio/ogg', 'audio/mpeg', 'audio/mp4', 'audio/aac', 'audio/amr', 'audio/webm',
+  'video/mp4', 'video/3gpp',
+  'application/pdf', 'text/plain', 'text/csv',
+  'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.ms-powerpoint', 'application/vnd.openxmlformats-officedocument.presentationml.presentation'])
+on conflict (id) do update set public = false, file_size_limit = excluded.file_size_limit,
+  allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists ligazap_midias_ler on storage.objects;
+create policy ligazap_midias_ler on storage.objects for select to authenticated
+  using (bucket_id = 'midias'
+         and (storage.foldername(name))[1] = (select public.fn_empresa_atual())::text
+         and public.fn_pode_ver_atendimento(public.fn_uuid_ou_nulo((storage.foldername(name))[2])));
+
+drop policy if exists ligazap_midias_enviar on storage.objects;
+create policy ligazap_midias_enviar on storage.objects for insert to authenticated
+  with check (bucket_id = 'midias'
+              and (storage.foldername(name))[1] = (select public.fn_empresa_atual())::text
+              and public.fn_pode_responder(public.fn_uuid_ou_nulo((storage.foldername(name))[2])));
+
 -- Varredura a cada minuto (cron.schedule com o mesmo nome substitui o agendamento)
 select cron.schedule(
   'ligazap-varredura',

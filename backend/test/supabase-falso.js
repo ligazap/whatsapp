@@ -124,5 +124,14 @@ export function criarSupabaseFalso(inicial = {}) {
     }
   }
 
-  return { tabelas, from: (nome) => new Consulta(nome) };
+  const arquivos = new Map();
+  const storage = {
+    from: (bucket) => ({
+      upload: async (caminho, corpo, opcoes = {}) => { arquivos.set(`${bucket}/${caminho}`, { corpo, ...opcoes }); return { data: { path: caminho }, error: null }; },
+      createSignedUrl: async (caminho) => (arquivos.has(`${bucket}/${caminho}`)
+        ? { data: { signedUrl: `https://storage.falso/${bucket}/${caminho}?token=t` }, error: null }
+        : { data: null, error: { message: 'Object not found' } }),
+    }),
+  };
+  return { tabelas, arquivos, storage, from: (nome) => new Consulta(nome) };
 }

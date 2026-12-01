@@ -257,8 +257,12 @@ async function registrarMensagemEntrada(canal, msg, nomePerfil) {
     respostaA = citada?.id ?? null;
   }
 
+  // Foto, áudio, vídeo, documento ou figurinha: baixa da Meta e guarda no Storage
+  const midia = TIPOS_MIDIA.includes(msg.type) ? await baixarMidiaRecebida(canal, msg, atendimentoId) : {};
+
   // empresa_id da mensagem é preenchido pelo trigger a partir do atendimento
   const { error } = await db().from('mensagens').insert({
+    ...midia,
     resposta_a: respostaA,
     atendimento_id: atendimentoId,
     remetente_tipo: 'cliente',
@@ -313,6 +317,55 @@ async function registrarRespostaNps(canal, contato, msg) {
     });
   }
   return true;
+}
+
+// ---------------------------------------------------------------- mídias
+const TIPOS_MIDIA = ['image', 'audio', 'video', 'document', 'sticker'];
+const LIMITE_MIDIA = 16 * 1024 * 1024;
+const EXTENSOES = {
+  'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'audio/ogg': 'ogg', 'audio/mpeg': 'mp3',
+  'audio/mp4': 'm4a', 'audio/aac': 'aac', 'audio/amr': 'amr', 'video/mp4': 'mp4', 'video/3gpp': '3gp',
+  'application/pdf': 'pdf', 'text/plain': 'txt', 'text/csv': 'csv',
+};
+
+async function tokenDoCanal(canalId) {
+  const { data } = await db().from('canais_segredos').select('token_meta').eq('canal_id', canalId).maybeSingle();
+  return data?.token_meta ?? null;
+}
+
+/**
+ * Baixa a mídia recebida (a Meta só entrega um ID) e guarda no bucket privado "midias".
+ * Se algo falhar, a mensagem é gravada mesmo assim, só com a descrição em texto.
+ */
+async function baixarMidiaRecebida(canal, msg, atendimentoId) {
+  const info = msg[msg.type] ?? {};
+  try {
+    const token = await tokenDoCanal(canal.id);
+    if (!token || !info.id) return {};
+    const auth = { Authorization: `Bearer ${token}` };
+    const r1 = await fetch(`https://graph.facebook.com/${GRAPH_API_VERSION}/${encodeURIComponent(info.id)}`, { headers: auth, signal: AbortSignal.timeout(15000) });
+    const meta = await r1.json().catch(() => ({}));
+    if (!r1.ok || !meta.url) throw new Error(`metadados da mídia: ${meta.error?.message ?? r1.status}`);
+    if (Number(meta.file_size) > LIMITE_MIDIA) throw new Error('arquivo maior que 16 MB');
+    const r2 = await fetch(meta.url, { headers: auth, signal: AbortSignal.timeout(30000) });
+    if (!r2.ok) throw new Error(`download da mídia: ${r2.status}`);
+    const corpo = Buffer.from(await r2.arrayBuffer());
+    const mime = String(meta.mime_type ?? info.mime_type ?? 'application/octet-stream').split(';')[0].trim();
+    const ext = EXTENSOES[mime] ?? (info.filename?.split('.').pop() || 'bin');
+    const caminho = `${canal.empresa_id}/${atendimentoId}/${String(msg.id).replace(/[^\w.-]/g, '_')}.${ext}`;
+    const { error } = await db().storage.from('midias').upload(caminho, corpo, { contentType: mime, upsert: true });
+    if (error) throw new Error(`upload no Storage: ${error.message}`);
+    return { midia_caminho: caminho, midia_mime: mime, midia_nome: info.filename ?? null, midia_tamanho: corpo.length };
+  } catch (e) {
+    console.warn('[midia] não foi possível baixar:', e.message);
+    return {};
+  }
+}
+
+/** Legenda só quando o atendente escreveu uma (o rótulo padrão não vai para o cliente). */
+function legendaDe(msg) {
+  const padrao = { image: '📷 Imagem', video: '🎬 Vídeo', audio: '🎤 Áudio', document: `📄 ${msg.midia_nome ?? 'Documento'}` }[msg.tipo];
+  return msg.conteudo && msg.conteudo !== padrao ? msg.conteudo : undefined;
 }
 
 // DDIs mais comuns, do mais longo para o mais curto (para casar o prefixo certo)
@@ -546,7 +599,7 @@ async function enviarMensagemSaida(registro) {
     .eq('status_leitura', 'pendente')
     .eq('remetente_tipo', 'atendente')
     .is('wa_message_id', null)
-    .select('id, atendimento_id, conteudo, tipo, modelo_id, modelo_parametros, resposta_a')
+    .select('id, atendimento_id, conteudo, tipo, modelo_id, modelo_parametros, resposta_a, midia_caminho, midia_mime, midia_nome')
     .maybeSingle();
   if (erroReserva) throw erroReserva;
   if (!msg) return { ok: true, ignorado: 'já processada' };
@@ -572,6 +625,19 @@ async function enviarMensagemSaida(registro) {
     if (at.canal.status === 'inativo') return falhar('Canal inativo.');
 
     let conteudoMeta = { type: 'text', text: { preview_url: true, body: msg.conteudo } };
+    // Mídia: a Meta baixa o arquivo por um link temporário (1 h) do Storage
+    if (msg.midia_caminho) {
+      const { data: assinado, error: erroLink } = await db().storage.from('midias').createSignedUrl(msg.midia_caminho, 3600);
+      if (erroLink || !assinado?.signedUrl) return falhar('Arquivo não encontrado no armazenamento.');
+      const link = assinado.signedUrl;
+      const legenda = legendaDe(msg);
+      conteudoMeta = {
+        image: { type: 'image', image: { link, ...(legenda ? { caption: legenda } : {}) } },
+        video: { type: 'video', video: { link, ...(legenda ? { caption: legenda } : {}) } },
+        audio: { type: 'audio', audio: { link } },
+        document: { type: 'document', document: { link, filename: msg.midia_nome ?? 'arquivo', ...(legenda ? { caption: legenda } : {}) } },
+      }[msg.tipo] ?? conteudoMeta;
+    }
     // Resposta com citação: a Meta mostra a mensagem citada no WhatsApp do cliente
     if (msg.resposta_a) {
       const { data: citada } = await db().from('mensagens').select('wa_message_id').eq('id', msg.resposta_a).maybeSingle();

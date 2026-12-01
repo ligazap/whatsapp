@@ -221,7 +221,6 @@ Os dois rodam automaticamente no GitHub Actions a cada push.
 ## ⚠️ Limitações conhecidas
 
 - **Janela de 24h da Meta:** a mensagem inicial do "Criar atendimento" só é entregue se o cliente falou com você nas últimas 24h. Fora disso, a Meta exige **template aprovado**.
-- Mídias recebidas aparecem como texto descritivo (falta Supabase Storage).
 - O Tailwind via CDN é ótimo para desenvolver; em produção, prefira o build com Tailwind CLI.
 - Contatos e Relatórios ainda não foram implementados. Em Configurações, por enquanto, só existe o convite de pessoas.
 - **Supabase Free** pausa o projeto após 7 dias sem uso e tem limite de 500 MB.

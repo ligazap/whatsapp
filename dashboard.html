@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <!-- Segurança: só carrega scripts/conexões das origens listadas. Ao trocar de projeto
        Supabase, atualize o endereço em connect-src (ver README). -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.tailwindcss.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self' https://lcrypjoyqcjriplgoawh.supabase.co wss://lcrypjoyqcjriplgoawh.supabase.co; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.tailwindcss.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https:; media-src 'self' blob: https://lcrypjoyqcjriplgoawh.supabase.co; connect-src 'self' https://lcrypjoyqcjriplgoawh.supabase.co wss://lcrypjoyqcjriplgoawh.supabase.co; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <meta name="referrer" content="same-origin" />
   <meta name="theme-color" content="#f0f2f5" />
   <title>Atendimentos</title>
@@ -147,6 +147,15 @@
             </div>
             <button type="button" id="citacao-cancelar" class="btn-icone" title="Cancelar resposta"><span data-icone="fechar" data-icone-classe="w-4 h-4"></span></button>
           </div>
+          <div id="anexos-previa" class="anexos-previa hidden"></div>
+          <div id="gravando" class="gravando-barra hidden">
+            <span class="gravando-ponto"></span> Gravando <b id="gravando-tempo">00:00</b>
+            <span class="flex-1"></span>
+            <button type="button" id="btn-cancelar-gravacao" class="btn btn-secundario btn-sm">Descartar</button>
+            <span class="text-xs text-suave">Clique no microfone para concluir</span>
+          </div>
+          <input id="input-arquivo" type="file" class="hidden" multiple
+            accept="image/jpeg,image/png,audio/*,video/mp4,video/3gpp,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv" />
           <div id="sugestoes-respostas" class="sugestoes hidden" role="listbox" aria-label="Respostas rápidas"></div>
           <div id="seletor-emoji" class="seletor-emoji hidden" role="dialog" aria-label="Emojis">
             <div id="emoji-categorias" class="emoji-categorias"></div>
@@ -154,9 +163,11 @@
           </div>
           <form id="form-mensagem" class="flex items-end gap-2">
             <button id="btn-emoji" type="button" class="btn-icone btn-emoji shrink-0" title="Emojis">😀</button>
+            <button id="btn-anexo" type="button" class="btn-icone shrink-0 mb-1" title="Anexar arquivo (ou cole com Ctrl+V / arraste para o chat)"><span data-icone="clipe"></span></button>
             <button id="btn-modelo" type="button" class="btn-icone shrink-0 mb-1" title="Enviar modelo aprovado"><span data-icone="modelo"></span></button>
             <textarea id="input-mensagem" rows="1" class="campo campo-mensagem flex-1"
               placeholder="Digite uma mensagem ou / para respostas rápidas"></textarea>
+            <button id="btn-gravar" type="button" class="btn-icone shrink-0 mb-1" title="Gravar áudio"><span data-icone="microfone"></span></button>
             <button id="btn-enviar" type="submit" class="btn-enviar" title="Enviar (Enter)"><span data-icone="enviar"></span></button>
           </form>
           <div id="chat-rodape-aviso" class="hidden flex flex-wrap items-center justify-center gap-3 text-sm text-suave py-1.5">
@@ -185,7 +196,8 @@
           <p id="det-telefone" class="text-xs font-medium mt-0.5"></p>
           <p id="det-canal" class="text-xs text-suave"></p>
           <span id="det-cronometro" class="cronometro hidden mt-2" title="Tempo desde que o responsável atual assumiu">00:00:00</span>
-          <div class="flex gap-2 mt-3">
+          <div class="flex flex-wrap justify-center gap-2 mt-3">
+            <button type="button" id="btn-galeria" class="btn btn-secundario btn-sm"><span data-icone="imagem" data-icone-classe="w-4 h-4"></span>Galeria</button>
             <button type="button" class="btn btn-secundario btn-sm" data-rolar="secao-notas"><span data-icone="nota" data-icone-classe="w-4 h-4"></span>Anotações</button>
             <button type="button" id="btn-editar-contato" class="btn btn-secundario btn-sm"><span data-icone="usuarios" data-icone-classe="w-4 h-4"></span>Editar contato</button>
           </div>
@@ -406,6 +418,26 @@
           </form>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- ================= Galeria de mídias ================= -->
+  <div id="modal-galeria" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="titulo-modal-galeria">
+    <div class="modal-caixa max-w-3xl">
+      <header class="modal-cabecalho">
+        <div>
+          <h3 id="titulo-modal-galeria" class="text-base font-semibold">Mídia</h3>
+          <p class="text-xs text-suave mt-0.5">Histórico de mídias de <span id="galeria-contato"></span></p>
+        </div>
+        <button type="button" class="btn-icone -mr-2 -mt-1" data-fechar-modal title="Fechar"><span data-icone="fechar"></span></button>
+      </header>
+      <div class="abas px-3" role="tablist">
+        <button type="button" class="aba ativa" data-galeria-aba="image">Imagens</button>
+        <button type="button" class="aba" data-galeria-aba="video">Vídeos</button>
+        <button type="button" class="aba" data-galeria-aba="audio">Áudios</button>
+        <button type="button" class="aba" data-galeria-aba="document">Arquivos</button>
+      </div>
+      <div class="modal-corpo max-h-[65vh] overflow-y-auto"><div id="galeria-conteudo"></div></div>
     </div>
   </div>
 

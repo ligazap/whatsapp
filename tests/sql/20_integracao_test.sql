@@ -67,6 +67,32 @@ select teste.ok('fila de espera processada a cada minuto',
 select teste.ok('sincronização de modelos agendada de hora em hora',
   exists (select 1 from cron.job where jobname = 'ligazap-sincronizar-modelos'));
 
+-- Storage: bucket privado e políticas por atendimento
+select teste.ok('bucket de mídias é privado e limitado a 16 MB',
+  exists (select 1 from storage.buckets where id = 'midias' and not public and file_size_limit = 16777216));
+select empresa_id::text || '/' || :'ticket' || '/foto.jpg' as caminho_ok from public.usuarios where email = 'ana@loja-a.com' \gset
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select teste.passa('responsável envia arquivo para a pasta do atendimento',
+  format($$insert into storage.objects (bucket_id, name) values ('midias', %L)$$, :'caminho_ok'));
+select teste.falha('não envia para pasta de outro atendimento',
+  format($$insert into storage.objects (bucket_id, name) values ('midias', %L)$$, split_part(:'caminho_ok', '/', 1) || '/' || gen_random_uuid() || '/x.jpg'),
+  'row-level security');
+select teste.ok('responsável enxerga o arquivo', (select count(*) = 1 from storage.objects where name = :'caminho_ok'));
+select teste.passa('mensagem com mídia da pasta certa',
+  format($$insert into public.mensagens (atendimento_id, conteudo, midia_caminho, midia_mime, midia_nome, midia_tamanho) values (%L, '', %L, 'image/jpeg', 'foto.jpg', 1000)$$, :'ticket', :'caminho_ok'));
+select teste.falha('mensagem com mídia de outra pasta é recusada',
+  format($$insert into public.mensagens (atendimento_id, conteudo, midia_caminho, midia_mime) values (%L, '', 'outra/pasta/x.jpg', 'image/jpeg')$$, :'ticket'),
+  'Arquivo inválido');
+reset role;
+select teste.ok('mídia sem legenda vira imagem com rótulo padrão',
+  exists (select 1 from public.mensagens where midia_caminho = :'caminho_ok' and tipo = 'image' and conteudo = '📷 Imagem'));
+select set_config('request.jwt.claim.sub', teste.uid('bruno@loja-b.com'), false);
+set role authenticated;
+select teste.ok('outra empresa não enxerga o arquivo', (select count(*) = 0 from storage.objects where name = :'caminho_ok'));
+reset role;
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+
 update vault.decrypted_secrets set decrypted_secret = 'https://falhar.exemplo' where name = 'ligazap_backend_url';
 set role authenticated;
 select teste.passa('falha de rede não impede gravar a mensagem',

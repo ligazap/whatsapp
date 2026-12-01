@@ -33,6 +33,13 @@ beforeEach(() => {
   respostaMeta = () => ({ status: 200, corpo: { messages: [{ id: `wamid.SAIDA${chamadasMeta.length}` }] } });
   modelosMeta = () => ({ status: 200, corpo: { data: [] } });
   globalThis.fetch = async (url, opcoes = {}) => {
+    if (url.startsWith('https://graph.facebook.com/') && url.includes('/MIDIA_')) {
+      const id = url.split('/').pop();
+      return { ok: true, status: 200, json: async () => ({ url: `https://lookaside.fbsbx.com/arquivo/${id}`, mime_type: 'image/jpeg', file_size: 4 }) };
+    }
+    if (url.startsWith('https://lookaside.fbsbx.com/')) {
+      return { ok: true, status: 200, arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer };
+    }
     if (url.includes('/message_templates')) {
       const r = modelosMeta(url);
       return { ok: r.status < 300, status: r.status, json: async () => r.corpo };
@@ -424,4 +431,64 @@ test('NPS: pesquisa com mais de 24 h é ignorada (conversa nova)', async () => {
   await postMeta(eventoMensagem({ id: 'wamid.TARDE', texto: '10' }));
   assert.equal(db.tabelas.atendimentos.find((a) => a.id === 'at-nps').nps_nota, undefined);
   assert.equal(db.tabelas.atendimentos.filter((a) => a.status === 'pendente').length, 1);
+});
+
+// ---------------------------------------------------------------- mídias
+test('foto recebida é baixada da Meta e guardada no Storage da empresa', async () => {
+  const e = evento({
+    contacts: [{ profile: { name: 'Maria' }, wa_id: '5585988887777' }],
+    messages: [{ from: '5585988887777', id: 'wamid.FOTO', timestamp: agoraSeg(), type: 'image', image: { id: 'MIDIA_1', mime_type: 'image/jpeg', caption: 'Meu exame' } }],
+  });
+  await postMeta(e);
+  const [m] = db.tabelas.mensagens;
+  assert.equal(m.conteudo, '📷 Imagem: Meu exame');
+  assert.match(m.midia_caminho, new RegExp(`^${EMPRESA}/[^/]+/wamid\\.FOTO\\.jpg$`));
+  assert.equal(m.midia_mime, 'image/jpeg');
+  assert.ok(db.arquivos.has(`midias/${m.midia_caminho}`));
+});
+
+test('falha ao baixar a mídia não perde a mensagem', async () => {
+  db.tabelas.canais_segredos = [];
+  const e = evento({
+    contacts: [{ profile: { name: 'Maria' }, wa_id: '5585988887777' }],
+    messages: [{ from: '5585988887777', id: 'wamid.DOC', timestamp: agoraSeg(), type: 'document', document: { id: 'MIDIA_2', filename: 'laudo.pdf' } }],
+  });
+  await postMeta(e);
+  const [m] = db.tabelas.mensagens;
+  assert.equal(m.conteudo, '📄 Documento: laudo.pdf');
+  assert.equal(m.midia_caminho, undefined);
+});
+
+test('documento do atendente vai para a Meta como link temporário, com nome e legenda', async () => {
+  const m = criarConversaComPendente({ conteudo: 'Segue o preparo do exame' });
+  Object.assign(m, { tipo: 'document', midia_caminho: `${EMPRESA}/at-1/preparo.pdf`, midia_mime: 'application/pdf', midia_nome: 'preparo.pdf' });
+  await db.storage.from('midias').upload(m.midia_caminho, Buffer.from('pdf'));
+  await avisoEnvio(m.id);
+  const { corpo } = chamadasMeta[0];
+  assert.equal(corpo.type, 'document');
+  assert.deepEqual(corpo.document, {
+    link: `https://storage.falso/midias/${EMPRESA}/at-1/preparo.pdf?token=t`, filename: 'preparo.pdf', caption: 'Segue o preparo do exame',
+  });
+});
+
+test('áudio vai sem legenda; imagem sem legenda não manda o rótulo padrão', async () => {
+  const a = criarConversaComPendente({ conteudo: '🎤 Áudio' });
+  Object.assign(a, { tipo: 'audio', midia_caminho: `${EMPRESA}/at-1/a.ogg`, midia_mime: 'audio/ogg' });
+  await db.storage.from('midias').upload(a.midia_caminho, Buffer.from('x'));
+  await avisoEnvio(a.id);
+  assert.deepEqual(chamadasMeta[0].corpo.audio, { link: `https://storage.falso/midias/${EMPRESA}/at-1/a.ogg?token=t` });
+  const i = criarConversaComPendente({ conteudo: '📷 Imagem' });
+  Object.assign(i, { tipo: 'image', midia_caminho: `${EMPRESA}/at-1/i.jpg`, midia_mime: 'image/jpeg' });
+  await db.storage.from('midias').upload(i.midia_caminho, Buffer.from('x'));
+  await avisoEnvio(i.id);
+  assert.equal(chamadasMeta[1].corpo.image.caption, undefined);
+});
+
+test('mídia que sumiu do Storage vira erro claro, sem chamar a Meta', async () => {
+  const m = criarConversaComPendente();
+  Object.assign(m, { tipo: 'image', midia_caminho: `${EMPRESA}/at-1/sumiu.jpg`, midia_mime: 'image/jpeg' });
+  await avisoEnvio(m.id);
+  assert.equal(chamadasMeta.length, 0);
+  assert.equal(m.status_leitura, 'erro');
+  assert.match(m.erro_detalhe, /não encontrado/);
 });

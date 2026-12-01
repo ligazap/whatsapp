@@ -10,6 +10,7 @@ import { iniciarRealtime } from './realtime.js';
 import { inicializarModalAtendimento, abrirModalAtendimento } from './modal-atendimento.js';
 import { inicializarRespostas, carregarRespostas } from './respostas.js';
 import { inicializarEmojis } from './emojis.js';
+import { inicializarMidias, htmlMidia, textoVisivel, hidratarMidias, abrirGaleria, limpar as limparAnexos } from './midias.js';
 import { alternarTema } from './tema.js';
 import { janelaAberta, carregarModelos, preencherSeletor, montarCampos, lerParametros, validarParametros } from './modelos.js';
 import {
@@ -467,6 +468,7 @@ async function selecionarAtendimento(id) {
 
   if (trocou) {
     cancelarCitacao();
+    limparAnexos();
     renderizarDetalhesContato();
     aplicarVisibilidadeDetalhes();
     $('input-mensagem').value = '';
@@ -530,6 +532,7 @@ function renderizarMensagens(forcarRolagem = false) {
   }
   cont.innerHTML = html;
   if (forcarRolagem || pertoDoFim) cont.scrollTop = cont.scrollHeight;
+  hidratarMidias(cont);
 }
 
 const LIMITE_LER_MAIS = 700;
@@ -558,14 +561,16 @@ function htmlMensagem(m, anterior) {
     </button>` : '';
   // "Ler mais…" em textos longos
   const longo = !textosExpandidos.has(m.id) && (m.conteudo.length > LIMITE_LER_MAIS || m.conteudo.split('\n').length > 14);
-  const texto = longo ? `${m.conteudo.slice(0, 500).split('\n').slice(0, 10).join('\n')}…` : m.conteudo;
+  const visivel = textoVisivel(m);
+  const texto = longo ? `${visivel.slice(0, 500).split('\n').slice(0, 10).join('\n')}…` : visivel;
   return `
     <div class="msg-linha ${saida ? 'saida' : 'entrada'} ${continuacao ? 'continuacao' : ''}" data-msg-id="${m.id}">
       ${saida ? '' : avatar}
       <div class="bolha ${saida ? 'bolha-saida' : 'bolha-entrada'}">
         ${continuacao ? '' : `<div class="bolha-autor">${escaparHtml(autor)}</div>`}
         ${htmlCitacao}
-        <div class="bolha-texto">${escaparHtml(texto)}</div>
+        ${m.midia_caminho ? htmlMidia(m) : ''}
+        ${texto ? `<div class="bolha-texto">${escaparHtml(texto)}</div>` : ''}
         <div class="bolha-acoes">
           ${longo ? `<button type="button" data-ler-mais="${m.id}">Ler mais…</button>` : ''}
           <button type="button" data-responder="${m.id}">Responder</button>
@@ -1857,6 +1862,14 @@ function vincularEventos() {
     alvo.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }));
   inicializarEmojis({ aoEscolher: (emoji) => inserirNoCampo(emoji) });
+  inicializarMidias({
+    obterAtendimento: atual,
+    empresaId: () => estado.perfil.empresa_id,
+    podeEnviar: () => podeResponder(atual()) && janelaAberta(atual()),
+    respondendo: () => estado.respondendo ?? null,
+    aoEnviar: (msg) => { cancelarCitacao(); upsertMensagem(msg, true); },
+  });
+  $('btn-galeria').addEventListener('click', () => { const a = atual(); if (a) abrirGaleria(a); });
   $('modelo-escolha').addEventListener('change', () =>
     montarCampos(modeloEscolhido(), $('modelo-campos'), $('modelo-previa')));
   $('form-modelo').addEventListener('submit', enviarModelo);

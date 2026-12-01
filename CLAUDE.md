@@ -101,8 +101,8 @@ avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy co
 
 ### Testes (rode antes de todo commit que mexa no código)
 ```bash
-tests/sql/run.sh                 # banco: 139 de segurança + 16 de integração (Postgres local do hook)
-cd backend && npm test           # webhook: 32 testes, com Supabase falso e Meta simulada
+tests/sql/run.sh                 # banco: 139 de segurança + 24 de integração (Postgres local do hook)
+cd backend && npm test           # webhook: 37 testes, com Supabase falso e Meta simulada
 ```
 O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem.
 
@@ -207,8 +207,14 @@ select jobname, schedule, active from cron.job;
 - ✅ Etapa D, parte 10: avaliação NPS ao encerrar (`empresas.nps_*`, `motivos.pesquisa_nps` — a Liga não
   envia em "Atendimento Expirado" nem "Sem Resposta do Ativo"); a nota 0–10 respondida em até 24 h é
   gravada no atendimento encerrado pelo backend (`registrarRespostaNps`), sem abrir conversa nova.
+- ✅ Etapa D, parte 11: mídias. Bucket privado `midias` (Storage, `<empresa>/<atendimento>/<arquivo>`,
+  políticas em `integracao.sql`: ler = vê o atendimento, enviar = pode responder). Envio pelo clipe, **colando
+  (Ctrl+V)** ou arrastando, com prévia e legenda; gravação de áudio (OGG/Opus ou MP4; WebM não é aceito pela
+  Meta, então o Chrome mostra aviso); balões com imagem/áudio/vídeo/documento por link temporário; Galeria do
+  contato. O backend baixa as mídias recebidas para o bucket e envia as nossas por link assinado (1 h).
+  `js/midias.js`. Trigger valida o caminho (`fn_uuid_ou_nulo`) e define `tipo` pelo mime.
 - **Roteiro (mapeado a partir da estrutura do IZ.chat, ordem de prioridade):**
-  9. Mídias: galeria (imagens, vídeos, áudios, arquivos), download, encaminhar, áudio gravado.
+  9. Mídias: falta encaminhar mensagem/mídia para outro atendimento.
   10. Contatos: em atendimento/espera, recentes, grupos de contatos, vincular contatos.
   11. Perfil do agente (codinome mostrado ao cliente, ramal); respostas rápidas em grupos.
   12. Relatórios (TMA, TME, volume, motivos de encerramento, NPS); acabamento comercial.
