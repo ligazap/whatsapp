@@ -4,7 +4,7 @@ Caixa de entrada compartilhada para equipes atenderem os números de WhatsApp da
 
 | Camada | Tecnologia | Hospedagem |
 |---|---|---|
-| Front-end (SPA) | HTML5 + Tailwind CSS (CDN) + JavaScript ES Modules | GitHub Pages |
+| Front-end (SPA) | HTML5 + Tailwind CSS (gerado em `css/tailwind.css`) + JavaScript ES Modules | GitHub Pages |
 | Banco, Auth, Realtime | Supabase (PostgreSQL 15+ com RLS, RPCs e WebSockets) | Supabase |
 | Webhook WhatsApp | Node.js 20+ (Vercel Function ou Fastify) | Vercel / Render |
 
@@ -20,7 +20,6 @@ ligazap/
 ├── css/style.css            # Tema escuro e componentes
 ├── js/
 │   ├── supabase-client.js   # ⚙️ URL e chave anon do Supabase (EDITAR)
-│   ├── tailwind-config.js   # Cores do Tailwind ligadas às variáveis CSS
 │   ├── utils.js             # Escape de HTML, datas, ícones, toasts, modais
 │   ├── auth.js              # Login, cadastro, sessão, perfil
 │   ├── login.js             # Tela de entrada (index.html)
@@ -221,7 +220,7 @@ Os dois rodam automaticamente no GitHub Actions a cada push.
 ## ⚠️ Limitações conhecidas
 
 - **Janela de 24h da Meta:** a mensagem inicial do "Criar atendimento" só é entregue se o cliente falou com você nas últimas 24h. Fora disso, a Meta exige **template aprovado**.
-- O Tailwind via CDN é ótimo para desenvolver; em produção, prefira o build com Tailwind CLI.
+- O Tailwind é gerado estaticamente: depois de mudar classes no HTML ou no JS, rode `npm run css` (ou `npm run css:observar` enquanto edita) e versione `css/tailwind.css`. O CI recusa o push se o arquivo estiver desatualizado.
 - Contatos e Relatórios ainda não foram implementados. Em Configurações, por enquanto, só existe o convite de pessoas.
 - **Supabase Free** pausa o projeto após 7 dias sem uso e tem limite de 500 MB.
 

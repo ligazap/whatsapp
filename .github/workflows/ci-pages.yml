@@ -41,6 +41,11 @@ jobs:
         with:
           node-version: 22
 
+      - name: CSS do Tailwind gerado e em dia (rode "npm run css" e versione css/tailwind.css)
+        run: |
+          npm run css
+          git diff --exit-code -- css/tailwind.css
+
       - name: Verificação de sintaxe do JavaScript
         run: for f in js/*.js backend/*.js backend/api/*.js backend/test/*.js; do node --check "$f"; done
 

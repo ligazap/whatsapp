@@ -1,11 +1,11 @@
 /**
- * tailwind-config.js
- * Configuração do Tailwind (Play CDN). Carregado logo após o script do CDN.
+ * Configuração do Tailwind (build estático: gera css/tailwind.css).
  * As cores apontam para variáveis CSS definidas em css/style.css, então o tema
  * inteiro pode ser trocado editando apenas o :root do CSS.
+ * Depois de mudar classes no HTML ou no JS, rode: npm run css
  */
-/* global tailwind */
-tailwind.config = {
+module.exports = {
+  content: ['./index.html', './dashboard.html', './js/**/*.js'],
   theme: {
     extend: {
       colors: {

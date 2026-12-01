@@ -1,0 +1,4 @@
+/* Entrada do Tailwind. O resultado (css/tailwind.css) é gerado por "npm run css"; não edite o gerado. */
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
