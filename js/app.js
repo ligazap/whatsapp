@@ -197,8 +197,10 @@ function renderizarPerfil() {
   $('perfil-foto-previa').innerHTML = conteudoAvatar(p.nome, p.avatar_url);
   $('btn-remover-foto').classList.toggle('hidden', !p.avatar_url);
   $('perfil-nome').textContent = p.nome;
-  $('perfil-resumo').textContent =
-    `${ROTULO_FUNCAO[p.funcao] ?? p.funcao}${p.empresa?.nome ? ` · ${p.empresa.nome}` : ''}${p.ramal ? ` · Ramal ${p.ramal}` : ''}`;
+  // Nome da empresa inteiro (quebra em até 2 linhas); a função fica na dica e no cabeçalho do menu
+  $('perfil-resumo').textContent = `${p.empresa?.nome ?? ''}${p.ramal ? ` · Ramal ${p.ramal}` : ''}` || (ROTULO_FUNCAO[p.funcao] ?? p.funcao);
+  $('perfil-abrir-menu').title = `${ROTULO_FUNCAO[p.funcao] ?? p.funcao}${p.empresa?.nome ? ` · ${p.empresa.nome}` : ''} — opções do atendente`;
+  $('menu-funcao').textContent = ROTULO_FUNCAO[p.funcao] ?? p.funcao;
   $('perfil-nome').title = p.codinome ? `O cliente vê: ${p.codinome}` : '';
   atualizarStatusUI(p.status_online);
 }

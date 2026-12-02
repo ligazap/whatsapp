@@ -107,8 +107,8 @@ avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy co
 
 ### Testes (rode antes de todo commit que mexa no código)
 ```bash
-tests/sql/run.sh                 # banco: 306 de segurança + 152 de integração (Postgres local do hook)
-cd backend && npm test           # webhook: 53 testes, com Supabase falso e Meta simulada
+tests/sql/run.sh                 # banco: 306 de segurança + 160 de integração (Postgres local do hook)
+cd backend && npm test           # webhook: 55 testes, com Supabase falso e Meta simulada
 ```
 O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem.
 **Mudou classes do Tailwind no HTML/JS?** Rode `npm run css` e versione `css/tailwind.css`: o CI confere
@@ -426,3 +426,10 @@ select jobname, schedule, active from cron.job;
 - ✅ Tela inicial nova (sem conversa aberta, `#chat-vazio`): logo, saudação com o nome, números do momento (comigo, em espera,
   não lidas, clicáveis), dica do próximo passo e atalhos (iniciar conversa, agendadas, contatos, Ctrl K). Atualiza em `renderizarLista`.
 - ✅ `definir_pausa` aceita escala que cruza a meia-noite (plantão noturno): compara data e hora completas de hoje e de ontem.
+- ✅ Perfil do número no WhatsApp (Configurações → Canais → "Perfil no WhatsApp"): foto, recado (139), descrição (512), endereço,
+  e-mail, até 2 sites e categoria. RPCs `ler_perfil_whatsapp`/`salvar_perfil_whatsapp` (só admin, em `integracao.sql`) →
+  backend `perfil_canal` (`perfilDoCanal`): foto pela API de upload retomável do app (`META_APP_ID`, padrão o id do app Ligazap)
+  → `profile_picture_handle` → `POST /{phone_number_id}/whatsapp_business_profile`; depois lê e grava `canais.meta_perfil`
+  (+ `meta_perfil_em`, `meta_perfil_erro`, que usa o `error_user_msg` da Meta). Pedido com a foto (data URL ≤ ~2 MB, 640 px) em
+  `canais_perfil_pedidos` (só o backend lê; apagado após o envio). O nome exibido só muda pela Meta.
+- ✅ Topo do perfil do atendente: nome da empresa inteiro (até 2 linhas) + ramal; a função fica na dica e no cabeçalho do menu.

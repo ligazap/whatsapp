@@ -139,6 +139,64 @@ begin
   return v_id;
 end $$;
 
+-- Perfil do número no WhatsApp (admin): ler da Meta ou pedir alteração. O backend fala com a Graph API e grava
+-- em canais.meta_perfil / meta_perfil_erro. A foto vai como data URL (JPEG/PNG já reduzido no painel, até ~2 MB).
+create or replace function public.ler_perfil_whatsapp(p_canal_id uuid)
+returns void language plpgsql security definer set search_path = '' as $$
+declare v_eu public.usuarios := privado.fn_exigir_usuario();
+begin
+  if v_eu.funcao <> 'admin' then raise exception 'Apenas administradores alteram o perfil do número.' using errcode = '42501'; end if;
+  if not exists (select 1 from public.canais where id = p_canal_id and empresa_id = v_eu.empresa_id) then
+    raise exception 'Canal inválido.' using errcode = '22023';
+  end if;
+  perform privado.fn_avisar_backend(jsonb_build_object('tipo', 'perfil_canal', 'canal_id', p_canal_id));
+end $$;
+
+create or replace function public.salvar_perfil_whatsapp(p_canal_id uuid, p_dados jsonb, p_foto text default null)
+returns uuid language plpgsql security definer set search_path = '' as $$
+declare
+  v_eu    public.usuarios := privado.fn_exigir_usuario();
+  v_d     jsonb := coalesce(p_dados, '{}');
+  v_sites jsonb := coalesce(p_dados -> 'websites', '[]');
+  v_id    uuid;
+begin
+  if v_eu.funcao <> 'admin' then raise exception 'Apenas administradores alteram o perfil do número.' using errcode = '42501'; end if;
+  if not exists (select 1 from public.canais where id = p_canal_id and empresa_id = v_eu.empresa_id) then
+    raise exception 'Canal inválido.' using errcode = '22023';
+  end if;
+  -- Limites da Meta para o perfil comercial
+  if char_length(coalesce(v_d ->> 'about', '')) > 139 then raise exception 'Recado: até 139 caracteres.' using errcode = '22023'; end if;
+  if char_length(coalesce(v_d ->> 'description', '')) > 512 then raise exception 'Descrição: até 512 caracteres.' using errcode = '22023'; end if;
+  if char_length(coalesce(v_d ->> 'address', '')) > 256 then raise exception 'Endereço: até 256 caracteres.' using errcode = '22023'; end if;
+  if coalesce(v_d ->> 'email', '') <> '' and (char_length(v_d ->> 'email') > 128 or (v_d ->> 'email') !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$') then
+    raise exception 'E-mail inválido.' using errcode = '22023';
+  end if;
+  if jsonb_typeof(v_sites) <> 'array' or jsonb_array_length(v_sites) > 2
+     or exists (select 1 from jsonb_array_elements_text(v_sites) w where w !~ '^https?://' or char_length(w) > 256) then
+    raise exception 'Sites: até 2 endereços começando com https://' using errcode = '22023';
+  end if;
+  if coalesce(v_d ->> 'vertical', '') <> '' and v_d ->> 'vertical' not in ('HEALTH', 'PROF_SERVICES', 'NONPROFIT', 'EDU', 'GOVT',
+       'BEAUTY', 'RETAIL', 'FINANCE', 'OTHER', 'UNDEFINED') then
+    raise exception 'Categoria inválida.' using errcode = '22023';
+  end if;
+  if p_foto is not null and (p_foto !~ '^data:image/(jpeg|png);base64,[A-Za-z0-9+/=]+$' or char_length(p_foto) > 3000000) then
+    raise exception 'Foto inválida: use JPG ou PNG de até 2 MB.' using errcode = '22023';
+  end if;
+  delete from public.canais_perfil_pedidos where canal_id = p_canal_id;   -- vale o pedido mais recente
+  insert into public.canais_perfil_pedidos (empresa_id, canal_id, dados, foto, criado_por)
+  values (v_eu.empresa_id, p_canal_id,
+          jsonb_strip_nulls(jsonb_build_object('about', v_d -> 'about', 'description', v_d -> 'description', 'address', v_d -> 'address',
+            'email', v_d -> 'email', 'websites', v_sites, 'vertical', v_d -> 'vertical')),
+          p_foto, v_eu.id)
+  returning id into v_id;
+  update public.canais set meta_perfil_erro = null where id = p_canal_id;
+  perform privado.fn_avisar_backend(jsonb_build_object('tipo', 'perfil_canal', 'canal_id', p_canal_id, 'pedido_id', v_id));
+  return v_id;
+end $$;
+
+revoke all on function public.ler_perfil_whatsapp(uuid), public.salvar_perfil_whatsapp(uuid, jsonb, text) from public, anon;
+grant execute on function public.ler_perfil_whatsapp(uuid), public.salvar_perfil_whatsapp(uuid, jsonb, text) to authenticated;
+
 revoke all on function public.verificar_canal(uuid), public.pedir_modelo(uuid, text, text, text, text[], text) from public, anon;
 grant execute on function public.verificar_canal(uuid), public.pedir_modelo(uuid, text, text, text, text[], text) to authenticated;
 

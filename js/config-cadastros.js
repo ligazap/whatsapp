@@ -7,7 +7,7 @@
  * O token da Meta nunca volta para o navegador: só se sabe SE existe e quando mudou.
  */
 import { supabase } from './supabase-client.js';
-import { escaparHtml, toast, formatarDataHora, confirmar, ic } from './utils.js';
+import { escaparHtml, toast, formatarDataHora, confirmar, ic, fotoQuadrada } from './utils.js';
 
 const $ = (id) => document.getElementById(id);
 const FUNCOES = { atendente: 'Atendente', supervisor: 'Supervisor', admin: 'Administrador' };
@@ -46,7 +46,7 @@ export async function carregarCadastros() {
     supabase.from('usuarios').select('id, nome, email, funcao, ativo, status_online, perfil_acesso_id').order('nome'),
     supabase.from('departamentos').select('id, nome, cor_identificacao').order('nome'),
     supabase.from('usuario_departamentos').select('usuario_id, departamento_id'),
-    supabase.from('canais').select('id, nome, numero_whatsapp, phone_number_id_meta, waba_id_meta, status, meta_qualidade, meta_limite, meta_nome_verificado, meta_nome_status, meta_status, meta_verificado_em, meta_erro').order('nome'),
+    supabase.from('canais').select('id, nome, numero_whatsapp, phone_number_id_meta, waba_id_meta, status, meta_qualidade, meta_limite, meta_nome_verificado, meta_nome_status, meta_status, meta_verificado_em, meta_erro, meta_perfil, meta_perfil_em, meta_perfil_erro').order('nome'),
   ]);
   usuarios = u.data ?? [];
   departamentos = d.data ?? [];
@@ -327,6 +327,101 @@ function saudeHtml(c) {
     </div>`;
 }
 
+// ---------------------------------------------------------------- perfil do número no WhatsApp
+const VERTICAIS = { HEALTH: 'Saúde', PROF_SERVICES: 'Serviços profissionais', NONPROFIT: 'Organização sem fins lucrativos',
+  EDU: 'Educação', GOVT: 'Serviço público', BEAUTY: 'Beleza e estética', RETAIL: 'Comércio', FINANCE: 'Finanças', OTHER: 'Outra' };
+const fotosPerfil = new Map(); // canal_id → data URL escolhida (ainda não enviada)
+
+/** Prévia (como o paciente vê) e formulário do perfil comercial do número. */
+function perfilHtml(c) {
+  const p = c.meta_perfil ?? {};
+  const sites = p.websites ?? [];
+  const foto = fotosPerfil.get(c.id) ?? p.foto_url;
+  return `
+    <div class="perfil-wa-corpo">
+      <div class="perfil-wa-previa">
+        <span class="perfil-wa-foto">${foto ? `<img src="${escaparHtml(foto)}" alt="Foto do perfil" referrerpolicy="no-referrer" />` : ic('usuario', 'ic-so')}</span>
+        <b>${escaparHtml(c.meta_nome_verificado ?? c.nome)}</b>
+        <small>${escaparHtml(p.about || 'Sem recado')}</small>
+        <span class="perfil-wa-acoes">
+          <button type="button" class="btn btn-secundario btn-sm" data-foto-perfil="${c.id}">${ic('imagem')}Trocar foto</button>
+          <input type="file" accept="image/jpeg,image/png" class="hidden" data-arquivo-perfil="${c.id}" />
+        </span>
+        <small class="text-suave">${c.meta_perfil_em ? `Lido da Meta em ${formatarDataHora(c.meta_perfil_em)}` : 'Ainda não lido da Meta'}</small>
+      </div>
+      <div class="perfil-wa-campos">
+        ${c.meta_perfil_erro ? `<p class="text-xs text-red-500">${ic('alerta')}${escaparHtml(c.meta_perfil_erro)}</p>` : ''}
+        <label class="text-xs text-suave">Recado (até 139)<input class="campo campo-sm mt-0.5" maxlength="139" data-pf="about" value="${escaparHtml(p.about ?? '')}" placeholder="Ex.: Atendimento de segunda a sexta, das 7h às 19h" /></label>
+        <label class="text-xs text-suave">Descrição (até 512)<textarea class="campo campo-sm mt-0.5 resize-none" rows="3" maxlength="512" data-pf="description" placeholder="Quem somos e como atendemos pelo WhatsApp">${escaparHtml(p.description ?? '')}</textarea></label>
+        <div class="grid sm:grid-cols-2 gap-2">
+          <label class="text-xs text-suave">Endereço<input class="campo campo-sm mt-0.5" maxlength="256" data-pf="address" value="${escaparHtml(p.address ?? '')}" /></label>
+          <label class="text-xs text-suave">E-mail<input type="email" class="campo campo-sm mt-0.5" maxlength="128" data-pf="email" value="${escaparHtml(p.email ?? '')}" /></label>
+          <label class="text-xs text-suave">Site<input class="campo campo-sm mt-0.5" maxlength="256" data-pf="site1" value="${escaparHtml(sites[0] ?? '')}" placeholder="https://" /></label>
+          <label class="text-xs text-suave">Outro site<input class="campo campo-sm mt-0.5" maxlength="256" data-pf="site2" value="${escaparHtml(sites[1] ?? '')}" placeholder="https://" /></label>
+          <label class="text-xs text-suave">Categoria<select class="campo campo-sm mt-0.5" data-pf="vertical">
+            <option value="">—</option>${Object.entries(VERTICAIS).map(([v, r]) => `<option value="${v}" ${p.vertical === v ? 'selected' : ''}>${r}</option>`).join('')}
+          </select></label>
+        </div>
+        <p class="dica">O nome exibido é aprovado pela Meta e não muda aqui. A foto precisa ser quadrada (o LigaZap corta e reduz para 640 px).</p>
+        <div class="flex flex-wrap gap-2 justify-end">
+          <button type="button" class="btn btn-secundario btn-sm" data-ler-perfil="${c.id}">Atualizar da Meta</button>
+          <button type="button" class="btn btn-primario btn-sm" data-salvar-perfil="${c.id}">Salvar no WhatsApp</button>
+        </div>
+      </div>
+    </div>`;
+}
+
+/** Espera o backend gravar o resultado (meta_perfil_em muda) e redesenha o cartão aberto. */
+async function aguardarPerfil(id, antes, msgOk) {
+  for (let i = 0; i < 15; i += 1) {
+    await new Promise((r) => setTimeout(r, 2000));
+    const { data } = await supabase.from('canais').select('meta_perfil_em, meta_perfil_erro').eq('id', id).maybeSingle();
+    if (data?.meta_perfil_em && data.meta_perfil_em !== antes) {
+      fotosPerfil.delete(id);
+      await carregarCadastros();
+      document.querySelector(`[data-perfil-canal="${id}"]`)?.setAttribute('open', '');
+      return toast(data.meta_perfil_erro ? 'A Meta recusou: veja o motivo no perfil do canal.' : msgOk, data.meta_perfil_erro ? 'aviso' : 'sucesso', 5000);
+    }
+  }
+  toast('A Meta não respondeu em 30 s. Confira o diário do backend e tente de novo.', 'aviso', 6000);
+}
+
+async function lerPerfil(id) {
+  const antes = canais.find((c) => c.id === id)?.meta_perfil_em ?? '';
+  const { error } = await supabase.rpc('ler_perfil_whatsapp', { p_canal_id: id });
+  if (error) return toast(error.message, 'erro');
+  toast('Consultando a Meta…', 'info', 2500);
+  await aguardarPerfil(id, antes, 'Perfil atualizado com o que está na Meta.');
+}
+
+async function salvarPerfilWhatsapp(id) {
+  const caixa = document.querySelector(`[data-perfil-canal="${id}"]`);
+  const v = (k) => caixa.querySelector(`[data-pf="${k}"]`).value.trim();
+  const dados = { about: v('about'), description: v('description'), address: v('address'), email: v('email'),
+    websites: [v('site1'), v('site2')].filter(Boolean), vertical: v('vertical') || undefined };
+  if (dados.websites.some((w) => !/^https?:\/\//.test(w))) return toast('Os sites precisam começar com https://', 'aviso');
+  const foto = fotosPerfil.get(id) ?? null;
+  if (!await confirmar(`Salvar o perfil no WhatsApp?\n\nOs pacientes passam a ver ${foto ? 'a nova foto e ' : ''}estas informações no perfil do número.`, { ok: 'Salvar no WhatsApp' })) return;
+  const antes = canais.find((c) => c.id === id)?.meta_perfil_em ?? '';
+  const { error } = await supabase.rpc('salvar_perfil_whatsapp', { p_canal_id: id, p_dados: dados, p_foto: foto });
+  if (error) return toast(error.message, 'erro', 6000);
+  toast('Enviando para a Meta…', 'info', 3000);
+  await aguardarPerfil(id, antes, 'Perfil salvo no WhatsApp. Pode levar alguns minutos para aparecer para os pacientes.');
+}
+
+async function escolherFotoPerfil(input) {
+  const id = input.dataset.arquivoPerfil;
+  const arquivo = input.files?.[0];
+  input.value = '';
+  if (!arquivo) return;
+  try {
+    fotosPerfil.set(id, await fotoQuadrada(arquivo, 640, 2900000));
+  } catch (e) { return toast(e.message, 'aviso', 5000); }
+  const img = document.querySelector(`[data-perfil-canal="${id}"] .perfil-wa-foto`);
+  img.innerHTML = `<img src="${fotosPerfil.get(id)}" alt="Nova foto do perfil" />`;
+  toast('Foto pronta. Clique em "Salvar no WhatsApp" para enviar.', 'info', 4000);
+}
+
 async function testarCanal(id) {
   const antes = canais.find((c) => c.id === id)?.meta_verificado_em ?? '';
   const { error } = await supabase.rpc('verificar_canal', { p_canal_id: id });
@@ -370,6 +465,10 @@ async function renderizarCanais() {
           <button type="button" class="text-xs text-red-500" data-apagar-canal="${c.id}">Apagar</button>
         </div>
         ${saudeHtml(c)}
+        <details class="perfil-wa" data-perfil-canal="${c.id}">
+          <summary>${ic('usuario')}Perfil no WhatsApp <small>foto e informações que o paciente vê</small></summary>
+          ${perfilHtml(c)}
+        </details>
         <form class="hidden mt-2 flex gap-2" data-form-token="${c.id}" autocomplete="off">
           <input type="password" class="campo campo-sm flex-1 font-mono" placeholder="Cole o token permanente (System User) da Meta" minlength="20" required autocomplete="new-password" />
           <button class="btn btn-primario btn-sm">Salvar token</button>
@@ -396,6 +495,12 @@ function cliqueCanais(ev) {
   const apagar = ev.target.closest('[data-apagar-canal]');
   const testar = ev.target.closest('[data-testar-canal]');
   if (testar) return testarCanal(testar.dataset.testarCanal);
+  const ler = ev.target.closest('[data-ler-perfil]');
+  if (ler) return lerPerfil(ler.dataset.lerPerfil);
+  const salvarP = ev.target.closest('[data-salvar-perfil]');
+  if (salvarP) return salvarPerfilWhatsapp(salvarP.dataset.salvarPerfil);
+  const fotoB = ev.target.closest('[data-foto-perfil]');
+  if (fotoB) return document.querySelector(`[data-arquivo-perfil="${fotoB.dataset.fotoPerfil}"]`).click();
   if (trocar) {
     const f = document.querySelector(`[data-form-token="${trocar.dataset.trocarToken}"]`);
     f.classList.toggle('hidden');
@@ -420,6 +525,8 @@ async function apagarCanal(id) {
 }
 
 async function mudarCanal(ev) {
+  const arquivoPerfil = ev.target.closest('[data-arquivo-perfil]');
+  if (arquivoPerfil) return escolherFotoPerfil(arquivoPerfil);
   const campo = ev.target.closest('[data-campo-canal]');
   if (!campo) return;
   const id = campo.closest('[data-canal-id]').dataset.canalId;

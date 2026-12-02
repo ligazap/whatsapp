@@ -748,6 +748,23 @@ alter table public.canais add column if not exists meta_nome_status text;      -
 alter table public.canais add column if not exists meta_status text;           -- CONNECTED, FLAGGED, RESTRICTED…
 alter table public.canais add column if not exists meta_verificado_em timestamptz;
 alter table public.canais add column if not exists meta_erro text;
+-- Perfil comercial do número no WhatsApp (o que o paciente vê): lido e alterado pelo backend na Graph API
+alter table public.canais add column if not exists meta_perfil jsonb;          -- about, description, address, email, websites, vertical, foto_url
+alter table public.canais add column if not exists meta_perfil_em timestamptz;
+alter table public.canais add column if not exists meta_perfil_erro text;
+-- Pedidos de alteração do perfil (com a foto em base64): só o backend lê; apagados depois do envio
+create table if not exists public.canais_perfil_pedidos (
+  id         uuid primary key default gen_random_uuid(),
+  empresa_id uuid not null references public.empresas (id) on delete cascade,
+  canal_id   uuid not null references public.canais (id) on delete cascade,
+  dados      jsonb not null default '{}',
+  foto       text check (foto is null or char_length(foto) <= 3000000),
+  criado_por uuid references public.usuarios (id) on delete set null,
+  criado_em  timestamptz not null default now()
+);
+create index if not exists canais_perfil_pedidos_canal_idx on public.canais_perfil_pedidos (canal_id);
+create index if not exists canais_perfil_pedidos_empresa_idx on public.canais_perfil_pedidos (empresa_id);
+create index if not exists canais_perfil_pedidos_usuario_idx on public.canais_perfil_pedidos (criado_por);
 
 -- Pedidos de modelo de mensagem feitos pelo painel e enviados à Meta pelo backend
 create table if not exists public.modelos_pedidos (
@@ -4056,6 +4073,7 @@ alter table public.modelos_pedidos       enable row level security;
 alter table public.push_inscricoes       enable row level security;
 alter table public.push_enviados         enable row level security;  -- sem políticas: só o backend
 alter table public.pacotes_aplicados     enable row level security;  -- sem políticas: só pelas RPCs de pacotes
+alter table public.canais_perfil_pedidos enable row level security;  -- sem políticas: só o backend
 alter table public.planos                enable row level security;  -- sem políticas: só pelas RPCs do fornecedor
 alter table public.config_registros      enable row level security;
 

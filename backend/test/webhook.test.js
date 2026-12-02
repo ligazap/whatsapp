@@ -24,6 +24,8 @@ let saudeMeta;
 let respostaMeta;
 let duranteEnvio; // callback executado "no meio" da chamada à Meta (simula corridas)
 let modelosMeta;   // resposta de GET /{waba}/message_templates (por URL)
+let perfilMeta;    // perfil comercial do número na Meta simulada
+let chamadasPerfil;
 
 beforeEach(() => {
   db = criarSupabaseFalso({
@@ -38,7 +40,21 @@ beforeEach(() => {
   modelosMeta = () => ({ status: 200, corpo: { data: [] } });
   criarModeloMeta = () => ({ status: 200, corpo: { id: 'TPL_123', status: 'PENDING', category: 'UTILITY' } });
   saudeMeta = () => ({ status: 200, corpo: { display_phone_number: '+55 84 4000-1000', verified_name: 'Clínica Exemplo', quality_rating: 'GREEN', messaging_limit_tier: 'TIER_1K', name_status: 'APPROVED', status: 'CONNECTED' } });
+  perfilMeta = { about: 'Antes', description: '', address: '', email: '', websites: [], vertical: 'HEALTH' };
+  chamadasPerfil = [];
   globalThis.fetch = async (url, opcoes = {}) => {
+    if (url.includes('/uploads?file_length=')) { chamadasPerfil.push({ url, opcoes }); return { ok: true, status: 200, json: async () => ({ id: 'upload:SESSAO1' }) }; }
+    if (url.endsWith('/upload:SESSAO1')) { chamadasPerfil.push({ url, opcoes }); return { ok: true, status: 200, json: async () => ({ h: 'HANDLE_FOTO' }) }; }
+    if (url.includes('/whatsapp_business_profile')) {
+      if (opcoes.method === 'POST') {
+        const corpo = JSON.parse(opcoes.body);
+        chamadasPerfil.push({ url, opcoes, corpo });
+        if (corpo.about === 'erro') return { ok: false, status: 400, json: async () => ({ error: { code: 100, error_user_msg: 'Texto não permitido pela Meta.' } }) };
+        Object.assign(perfilMeta, corpo, corpo.profile_picture_handle ? { profile_picture_url: 'https://pps.whatsapp.net/foto.jpg' } : {});
+        return { ok: true, status: 200, json: async () => ({ success: true }) };
+      }
+      return { ok: true, status: 200, json: async () => ({ data: [perfilMeta] }) };
+    }
     if (url.startsWith('https://graph.facebook.com/') && url.includes('/MIDIA_')) {
       const id = url.split('/').pop();
       if (id === 'MIDIA_FORA') return { ok: true, status: 200, json: async () => ({ url: 'https://atacante.exemplo.com/fbsbx.com/x', mime_type: 'image/jpeg', file_size: 4 }) };
@@ -407,6 +423,33 @@ test('testar conexão com erro da Meta guarda a explicação em português', asy
   saudeMeta = () => ({ status: 401, corpo: { error: { code: 190, message: 'Invalid OAuth access token' } } });
   await comSegredo({ tipo: 'verificar_canal', canal_id: CANAL });
   assert.match(db.tabelas.canais[0].meta_erro, /190/);
+});
+
+test('perfil do número: lê da Meta, envia foto e textos do pedido e apaga o pedido', async () => {
+  const sem = await processarRequisicao({ method: 'POST', rawBody: JSON.stringify({ tipo: 'perfil_canal', canal_id: CANAL }) });
+  assert.equal(sem.status, 401);
+  await comSegredo({ tipo: 'perfil_canal', canal_id: CANAL });
+  assert.equal(db.tabelas.canais[0].meta_perfil.about, 'Antes');
+  db.tabelas.canais_perfil_pedidos = [{ id: 'pp-1', canal_id: CANAL, empresa_id: EMPRESA,
+    dados: { about: 'Atendimento das 7h às 19h', websites: ['https://exemplo.org'] }, foto: 'data:image/jpeg;base64,/9j/AAAA' }];
+  const r = await comSegredo({ tipo: 'perfil_canal', canal_id: CANAL, pedido_id: 'pp-1' });
+  assert.equal(r.status, 200);
+  assert.ok(chamadasPerfil[0].url.includes('/1646875792967465/uploads?file_length=6&file_type=image%2Fjpeg'));
+  assert.equal(chamadasPerfil[1].opcoes.headers.Authorization, 'OAuth EAAG-token-de-teste');
+  assert.equal(chamadasPerfil[2].corpo.profile_picture_handle, 'HANDLE_FOTO');
+  assert.equal(chamadasPerfil[2].corpo.messaging_product, 'whatsapp');
+  const canal = db.tabelas.canais[0];
+  assert.equal(canal.meta_perfil.about, 'Atendimento das 7h às 19h');
+  assert.equal(canal.meta_perfil.foto_url, 'https://pps.whatsapp.net/foto.jpg');
+  assert.equal(canal.meta_perfil_erro, null);
+  assert.equal(db.tabelas.canais_perfil_pedidos.length, 0);
+});
+
+test('perfil do número: recusa da Meta vira erro em português e o pedido é apagado', async () => {
+  db.tabelas.canais_perfil_pedidos = [{ id: 'pp-2', canal_id: CANAL, empresa_id: EMPRESA, dados: { about: 'erro' }, foto: null }];
+  await comSegredo({ tipo: 'perfil_canal', canal_id: CANAL, pedido_id: 'pp-2' });
+  assert.match(db.tabelas.canais[0].meta_perfil_erro, /Texto não permitido/);
+  assert.equal(db.tabelas.canais_perfil_pedidos.length, 0);
 });
 
 test('modelo pedido pelo painel vai para a Meta com os exemplos e fica como enviado', async () => {

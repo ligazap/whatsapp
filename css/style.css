@@ -1362,3 +1362,24 @@ body.modo-relatorios #painel-lista, body.modo-relatorios #painel-chat, body.modo
 .inicio-rodape { display: block; margin-top: 1.25rem; font-size: .7rem; line-height: 1.5;
   color: rgb(var(--cor-suave)); text-align: center; }
 @media (max-width: 520px) { .inicio-caixa { padding: 1.2rem; } .inicio-numeros { grid-template-columns: 1fr; } .inicio-atalhos { grid-template-columns: 1fr; } }
+
+/* Perfil do número no WhatsApp (Configurações → Canais) */
+.perfil-wa { margin-top: .75rem; border-top: 1px solid rgb(var(--cor-borda)); padding-top: .6rem; }
+.perfil-wa > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: .1rem; font-size: .85rem; font-weight: 600; }
+.perfil-wa > summary::-webkit-details-marker { display: none; }
+.perfil-wa > summary small { font-weight: 400; color: rgb(var(--cor-suave)); margin-left: .4rem; }
+.perfil-wa-corpo { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 1rem; margin-top: .75rem; }
+@media (max-width: 640px) { .perfil-wa-corpo { grid-template-columns: 1fr; } }
+.perfil-wa-previa { display: flex; flex-direction: column; align-items: center; text-align: center; gap: .3rem; padding: 1rem .75rem;
+  border-radius: 12px; background: rgb(var(--cor-elevado) / .6); }
+.perfil-wa-previa b { font-size: .95rem; }
+.perfil-wa-previa small { font-size: .74rem; color: rgb(var(--cor-suave)); overflow-wrap: anywhere; }
+.perfil-wa-foto { width: 96px; height: 96px; border-radius: 999px; overflow: hidden; display: grid; place-items: center; margin-bottom: .25rem;
+  background: rgb(var(--cor-borda)); color: rgb(var(--cor-suave)); font-size: 2.2rem; }
+.perfil-wa-foto img { width: 100%; height: 100%; object-fit: cover; }
+.perfil-wa-acoes { margin: .25rem 0; }
+.perfil-wa-campos { display: flex; flex-direction: column; gap: .5rem; min-width: 0; }
+/* Topo do perfil: nome da empresa inteiro, em até 2 linhas */
+.perfil-resumo { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.3; overflow-wrap: anywhere; }
+.menu-funcao { font-size: .65rem; font-weight: 600; text-transform: none; letter-spacing: 0; padding: .05rem .45rem; border-radius: 999px;
+  background: rgb(var(--cor-destaque) / .12); color: rgb(var(--cor-destaque-forte)); }

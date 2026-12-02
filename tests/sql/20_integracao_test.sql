@@ -572,17 +572,35 @@ select teste.ok('teste de conexão chega ao backend', exists (select 1 from net.
 set role authenticated;
 select teste.falha('ninguém cria pedido direto na tabela', format($$insert into public.modelos_pedidos (canal_id, nome, categoria, corpo) values (%L, 'x', 'UTILITY', 'x')$$, :'canal'), 'permission denied');
 reset role;
+-- Perfil do número no WhatsApp (foto e textos que o paciente vê)
+set role authenticated;
+select teste.falha('recado do perfil acima de 139 caracteres é recusado',
+  format($$select public.salvar_perfil_whatsapp(%L, jsonb_build_object('about', repeat('a', 140)))$$, :'canal'), '139');
+select teste.falha('site do perfil sem https é recusado',
+  format($$select public.salvar_perfil_whatsapp(%L, '{"websites": ["exemplo.org"]}')$$, :'canal'), 'Sites');
+select teste.falha('foto que não é JPG/PNG é recusada',
+  format($$select public.salvar_perfil_whatsapp(%L, '{}', 'data:image/gif;base64,AAAA')$$, :'canal'), 'Foto inválida');
+select public.salvar_perfil_whatsapp(:'canal', '{"about": "Atendimento das 7h às 19h", "vertical": "HEALTH", "websites": ["https://exemplo.org"]}',
+  'data:image/jpeg;base64,/9j/AAAA') as ped_perfil \gset
+select teste.passa('admin pede a leitura do perfil', format($$select public.ler_perfil_whatsapp(%L)$$, :'canal'));
+select teste.falha('painel não lê os pedidos de perfil (a foto fica só para o backend)', $$select * from public.canais_perfil_pedidos$$, 'permission denied');
+reset role;
+select teste.ok('pedido de perfil gravado com a foto e o backend avisado',
+  exists (select 1 from public.canais_perfil_pedidos where id = :'ped_perfil' and dados ->> 'about' = 'Atendimento das 7h às 19h' and foto like 'data:image/jpeg;base64,%')
+  and exists (select 1 from net.chamadas where id > :n_mod and body ->> 'tipo' = 'perfil_canal' and body ->> 'pedido_id' = :'ped_perfil'));
 update public.usuarios set funcao = 'atendente' where email = 'sergio@loja-a.com';
 select set_config('request.jwt.claim.sub', teste.uid('sergio@loja-a.com'), false);
 set role authenticated;
 select teste.falha('atendente não cria modelo', format($$select public.pedir_modelo(%L, 'qualquer', 'UTILITY', 'Olá.')$$, :'canal'), 'Apenas administradores');
 select teste.falha('atendente não testa canal', format($$select public.verificar_canal(%L)$$, :'canal'), 'Apenas administradores');
+select teste.falha('atendente não altera o perfil do número', format($$select public.salvar_perfil_whatsapp(%L, '{}')$$, :'canal'), 'Apenas administradores');
 select teste.ok('atendente não vê os pedidos de modelo', (select count(*) = 0 from public.modelos_pedidos));
 reset role;
 update public.usuarios set funcao = 'admin' where email = 'sergio@loja-a.com';
 select set_config('request.jwt.claim.sub', teste.uid('bruno@loja-b.com'), false);
 set role authenticated;
 select teste.falha('outra empresa não usa o canal de A', format($$select public.verificar_canal(%L)$$, :'canal'), 'Canal inválido');
+select teste.falha('outra empresa não altera o perfil do número de A', format($$select public.salvar_perfil_whatsapp(%L, '{}')$$, :'canal'), 'Canal inválido');
 reset role;
 
 -- Alertas de pausa por Web Push (LigaZap fechado)

@@ -182,12 +182,14 @@ async function tratarRequisicao({ method, query = {}, headers = {}, rawBody = ''
   }
 
   // --- Testar conexão do canal e criar modelo (pedidos do painel) ---------------
-  if (corpo.tipo === 'verificar_canal' || corpo.tipo === 'criar_modelo') {
+  if (corpo.tipo === 'verificar_canal' || corpo.tipo === 'criar_modelo' || corpo.tipo === 'perfil_canal') {
     if (!segredoIgual(headers['x-webhook-secret'], process.env.SUPABASE_WEBHOOK_SECRET)) {
       return { status: 401, body: 'Segredo inválido', registro: { origem: 'modelos', detalhe: 'segredo diferente do SUPABASE_WEBHOOK_SECRET' } };
     }
     try {
-      const r = corpo.tipo === 'verificar_canal' ? await verificarCanal(corpo.canal_id) : await criarModeloNaMeta(corpo.pedido_id);
+      const r = corpo.tipo === 'verificar_canal' ? await verificarCanal(corpo.canal_id)
+        : corpo.tipo === 'perfil_canal' ? await perfilDoCanal(corpo.canal_id, corpo.pedido_id)
+          : await criarModeloNaMeta(corpo.pedido_id);
       return { status: 200, body: r, registro: { origem: 'modelos', detalhe: `${corpo.tipo}: ${JSON.stringify(r)}` } };
     } catch (e) {
       console.error(`[${corpo.tipo}] erro:`, e);
@@ -990,6 +992,83 @@ export async function verificarCanal(canalId) {
   const { error: e2 } = await gravar(dados);
   if (e2) throw e2;
   return { ok: true, ...dados };
+}
+
+// ===========================================================================
+// Perfil comercial do número (foto, recado, descrição, endereço, e-mail, sites, categoria)
+// A foto sobe pela API de upload retomável do app da Meta (META_APP_ID) e vira um "handle" para o perfil.
+// ===========================================================================
+const CAMPOS_PERFIL = 'about,address,description,email,profile_picture_url,websites,vertical';
+const APP_ID_META = () => process.env.META_APP_ID || '1646875792967465';
+
+async function graph(caminho, token, opcoes = {}) {
+  const resposta = await fetch(`https://graph.facebook.com/${GRAPH_API_VERSION}/${caminho}`, {
+    ...opcoes, headers: { Authorization: `Bearer ${token}`, ...(opcoes.headers ?? {}) }, signal: AbortSignal.timeout(20000),
+  });
+  const json = await resposta.json().catch(() => ({}));
+  if (!resposta.ok) {
+    const codigo = json.error?.code ?? resposta.status;
+    // A Meta explica o motivo para o usuário (ex.: texto não permitido): vale mais que a tradução genérica do código
+    throw new Error(json.error?.error_user_msg ? `${json.error.error_user_msg} (código ${codigo})` : traduzirErroMeta(codigo, json.error?.message));
+  }
+  return json;
+}
+
+/** Envia a foto (data URL) e devolve o handle que o perfil aceita. */
+async function subirFotoPerfil(dataUrl, token) {
+  const [, mime, base64] = /^data:(image\/(?:jpeg|png));base64,(.+)$/.exec(dataUrl) ?? [];
+  if (!mime) throw new Error('Foto inválida.');
+  const bytes = Buffer.from(base64, 'base64');
+  const sessao = await graph(`${APP_ID_META()}/uploads?file_length=${bytes.length}&file_type=${encodeURIComponent(mime)}`, token, { method: 'POST' });
+  const resposta = await fetch(`https://graph.facebook.com/${GRAPH_API_VERSION}/${sessao.id}`, {
+    method: 'POST', headers: { Authorization: `OAuth ${token}`, file_offset: '0', 'Content-Type': mime }, body: bytes,
+    signal: AbortSignal.timeout(30000),
+  });
+  const json = await resposta.json().catch(() => ({}));
+  if (!resposta.ok || !json.h) throw new Error(traduzirErroMeta(json.error?.code ?? resposta.status, json.error?.message ?? 'upload da foto sem retorno'));
+  return json.h;
+}
+
+/**
+ * Lê o perfil do número na Meta e grava em canais.meta_perfil. Com pedido (salvar_perfil_whatsapp), antes aplica
+ * a alteração (e a foto) e apaga o pedido. Erros ficam em canais.meta_perfil_erro, em português.
+ */
+export async function perfilDoCanal(canalId, pedidoId = null) {
+  const { data: canal, error } = await db().from('canais').select('id, phone_number_id_meta').eq('id', canalId).maybeSingle();
+  if (error) throw error;
+  if (!canal) return { ok: false, erro: 'canal não encontrado' };
+  const gravar = (dados) => db().from('canais').update({ ...dados, meta_perfil_em: new Date().toISOString() }).eq('id', canal.id);
+  let pedido = null;
+  if (pedidoId) {
+    const r = await db().from('canais_perfil_pedidos').select('id, dados, foto').eq('id', pedidoId).eq('canal_id', canal.id).maybeSingle();
+    pedido = r.data;
+  }
+  try {
+    const token = await tokenDoCanal(canal.id);
+    if (!token || !canal.phone_number_id_meta) throw new Error(!token ? 'Sem token: configure o token do canal.' : 'Sem o Phone number ID da Meta.');
+    const pnid = encodeURIComponent(canal.phone_number_id_meta);
+    if (pedido) {
+      const corpo = { messaging_product: 'whatsapp', ...(pedido.dados ?? {}) };
+      if (pedido.foto) corpo.profile_picture_handle = await subirFotoPerfil(pedido.foto, token);
+      await graph(`${pnid}/whatsapp_business_profile`, token, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo),
+      });
+    }
+    const lido = await graph(`${pnid}/whatsapp_business_profile?fields=${CAMPOS_PERFIL}`, token);
+    const p = lido.data?.[0] ?? {};
+    const perfil = {
+      about: p.about ?? '', description: p.description ?? '', address: p.address ?? '', email: p.email ?? '',
+      websites: p.websites ?? [], vertical: p.vertical ?? '', foto_url: p.profile_picture_url ?? null,
+    };
+    const { error: e2 } = await gravar({ meta_perfil: perfil, meta_perfil_erro: null });
+    if (e2) throw e2;
+    return { ok: true, alterado: Boolean(pedido), foto: Boolean(pedido?.foto) };
+  } catch (e) {
+    await gravar({ meta_perfil_erro: e.message });
+    return { ok: false, erro: e.message };
+  } finally {
+    if (pedido) await db().from('canais_perfil_pedidos').delete().eq('id', pedido.id);
+  }
 }
 
 // ===========================================================================

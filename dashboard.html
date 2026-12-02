@@ -55,7 +55,7 @@
         </button>
         <div class="min-w-0 flex-1 cursor-pointer" id="perfil-abrir-menu" title="Opções do atendente">
           <p id="perfil-nome" class="font-semibold text-[15px] truncate leading-tight">—</p>
-          <p id="perfil-resumo" class="text-xs text-suave truncate">—</p>
+          <p id="perfil-resumo" class="perfil-resumo text-xs text-suave">—</p>
           <p id="perfil-status" class="text-[11px] text-suave"></p>
         </div>
         <button id="btn-pausa" class="btn-icone" title="Pausar (ficar indisponível)"><span data-icone="pausa"></span></button>
@@ -63,7 +63,7 @@
       </header>
 
       <div id="menu-perfil" class="menu-perfil hidden" role="menu">
-        <p class="secao-titulo mb-1">Opções do atendente</p>
+        <p class="secao-titulo mb-1 flex items-center gap-2">Opções do atendente <span id="menu-funcao" class="menu-funcao"></span></p>
         <button type="button" class="menu-item" id="opcao-som"><span data-icone="sino" data-icone-classe="w-4 h-4"></span><span id="texto-som">Desativar alertas sonoros</span></button>
         <button type="button" class="menu-item" id="opcao-push"><span data-icone="sino" data-icone-classe="w-4 h-4"></span><span id="texto-push">Alertas de pausa com o LigaZap fechado</span></button>
         <button type="button" class="menu-item hidden" id="opcao-instalar"><span data-icone="mais" data-icone-classe="w-4 h-4"></span>Instalar o LigaZap no computador</button>
