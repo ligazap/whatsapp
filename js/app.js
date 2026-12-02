@@ -34,7 +34,7 @@ import { janelaAberta, carregarModelos, preencherSeletor, montarCampos, lerParam
 import {
   escaparHtml, iniciais, corAvatar, formatarTelefone, formatarHora,
   formatarSeparador, formatarDataHora, debounce, toast, abrirModal, fecharModal,
-  registrarModaisGlobais, hidratarIcones, icone, ic, comIconeDeMidia, tocarNotificacao, confirmar, perguntar } from './utils.js';
+  registrarModaisGlobais, hidratarIcones, icone, ic, comIconeDeMidia, tocarNotificacao, confirmar, perguntar, conteudoAvatar, fotoQuadrada } from './utils.js';
 
 // ---------------------------------------------------------------------------
 // Estado
@@ -193,7 +193,9 @@ function mostrarErroFatal(mensagem) {
 function renderizarPerfil() {
   const p = estado.perfil;
   const av = $('rail-avatar');
-  av.textContent = iniciais(p.nome);
+  av.innerHTML = conteudoAvatar(p.nome, p.avatar_url);
+  $('perfil-foto-previa').innerHTML = conteudoAvatar(p.nome, p.avatar_url);
+  $('btn-remover-foto').classList.toggle('hidden', !p.avatar_url);
   $('perfil-nome').textContent = p.nome;
   $('perfil-resumo').textContent =
     `${ROTULO_FUNCAO[p.funcao] ?? p.funcao}${p.empresa?.nome ? ` · ${p.empresa.nome}` : ''}${p.ramal ? ` · Ramal ${p.ramal}` : ''}`;
@@ -379,8 +381,29 @@ function salvarRecolhidos() {
   try { localStorage.setItem('ligazap.recolhidos', JSON.stringify([...recolhidos])); } catch { /* sem armazenamento */ }
 }
 
+/** Tela inicial (sem conversa aberta): saudação, números do momento e dica do próximo passo. */
+function atualizarInicio(todos) {
+  if (!$('inicio-meus')) return;
+  const meus = todos.filter((a) => pertenceAba(a, 'meus')).length;
+  const fila = todos.filter((a) => a.status === 'pendente').length;
+  const naoLidas = todos.filter((a) => a.status !== 'encerrado' && a.nao_lidas > 0).length;
+  $('inicio-meus').textContent = meus;
+  $('inicio-fila').textContent = fila;
+  $('inicio-naolidas').textContent = naoLidas;
+  const h = new Date().getHours();
+  const nome = (estado.perfil?.codinome || estado.perfil?.nome || '').split(' ')[0];
+  $('inicio-saudacao').textContent = `${h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite'}${nome ? `, ${nome}` : ''}!`;
+  $('inicio-empresa').textContent = estado.perfil?.empresa?.nome ?? '';
+  $('inicio-dica').textContent = estado.perfil?.status_online === false
+    ? 'Você está em pausa: novas conversas da fila não chegam para você até voltar a ficar disponível.'
+    : naoLidas ? `${naoLidas === 1 ? 'Há 1 conversa' : `Há ${naoLidas} conversas`} com mensagens novas. Comece por elas na lista ao lado.`
+      : fila ? `${fila === 1 ? '1 paciente aguarda' : `${fila} pacientes aguardam`} na fila. Assuma uma conversa em "Em espera".`
+        : 'Tudo em dia. Novas conversas aparecem na lista ao lado em tempo real.';
+}
+
 function renderizarLista() {
   const todos = [...estado.atendimentos.values()];
+  atualizarInicio(todos);
   const filtrados = todos.filter(passaFiltros);
   const buscando = Boolean(estado.busca || estado.filtroCanal || estado.filtroDepartamento);
 
@@ -851,7 +874,7 @@ function renderizarTransf() {
         .map((m) => estado.departamentos.find((d) => d.id === m.departamento_id)?.nome).filter(Boolean);
       return `
         <button type="button" class="transf-item ${on ? '' : 'indisponivel'} ${transf.escolhido === u.id ? 'escolhido' : ''}" data-transf="${u.id}">
-          <span class="relative"><span class="avatar">${escaparHtml(iniciais(u.nome))}</span>
+          <span class="relative"><span class="avatar">${conteudoAvatar(u.nome, u.avatar_url)}</span>
             <span class="status-dot ${on ? 'online' : 'offline'}"></span></span>
           <span class="flex-1 min-w-0">
             <span class="block truncate text-sm font-medium">${escaparHtml(u.nome)}</span>
@@ -1257,10 +1280,12 @@ async function abrirConfig(aba) {
 
 async function carregarSaudacaoConfig() {
   const { data } = await supabase.from('empresas')
-    .select('saudacao_automatica, mensagem_transferencia, mensagem_encerramento, fila_mensagem, fila_intervalo_min, nps_ativo, nps_pergunta, nps_agradecimento, assinar_mensagens, confirmar_leitura').eq('id', estado.perfil.empresa_id).maybeSingle();
+    .select('saudacao_automatica, mensagem_transferencia, mensagem_encerramento, alta_demanda_limite, alta_demanda_mensagem, fila_mensagem, fila_intervalo_min, nps_ativo, nps_pergunta, nps_agradecimento, assinar_mensagens, confirmar_leitura').eq('id', estado.perfil.empresa_id).maybeSingle();
   $('saudacao-texto').value = data?.saudacao_automatica ?? '';
   $('transferencia-texto').value = data?.mensagem_transferencia ?? '';
   $('encerramento-texto').value = data?.mensagem_encerramento ?? '';
+  $('alta-demanda-limite').value = data?.alta_demanda_limite ?? '';
+  $('alta-demanda-texto').value = data?.alta_demanda_mensagem ?? '';
   $('fila-texto').value = data?.fila_mensagem ?? '';
   $('fila-intervalo').value = data?.fila_intervalo_min ?? 10;
   $('nps-ativo').checked = Boolean(data?.nps_ativo);
@@ -1275,11 +1300,16 @@ async function salvarSaudacao() {
   const fila = $('fila-texto').value.trim();
   const intervalo = Math.min(240, Math.max(1, Number($('fila-intervalo').value) || 10));
   if (fila && !fila.includes('{{posicao}}')) return toast('A mensagem da fila precisa ter {{posicao}}.', 'aviso');
+  const limiteDemanda = $('alta-demanda-limite').value ? Number($('alta-demanda-limite').value) : null;
+  if (limiteDemanda !== null && !(limiteDemanda >= 2 && limiteDemanda <= 500)) return toast('Alta demanda: escolha de 2 a 500 pessoas na fila.', 'aviso');
+  if (limiteDemanda !== null && !$('alta-demanda-texto').value.trim()) return toast('Escreva o aviso de alta demanda (ou deixe o número vazio para desligar).', 'aviso');
   const { error } = await supabase.from('empresas')
     .update({
       saudacao_automatica: texto || null, fila_mensagem: fila || null, fila_intervalo_min: intervalo,
       mensagem_transferencia: $('transferencia-texto').value.trim() || null,
       mensagem_encerramento: $('encerramento-texto').value.trim() || null,
+      alta_demanda_limite: limiteDemanda,
+      alta_demanda_mensagem: $('alta-demanda-texto').value.trim() || null,
       nps_ativo: $('nps-ativo').checked,
       assinar_mensagens: $('assinar-mensagens').checked,
       confirmar_leitura: $('confirmar-leitura').checked,
@@ -1652,6 +1682,21 @@ function alternarSom() {
   } catch { /* sem armazenamento */ }
   $('texto-som').textContent = ligado ? 'Desativar alertas sonoros' : 'Ativar alertas sonoros';
   toast(ligado ? 'Alertas sonoros ativados.' : 'Alertas sonoros desativados.', 'info', 2000);
+}
+
+/** Foto do perfil: reduzida no navegador (160 px) e salva no próprio usuário. Todos da empresa a veem. */
+async function trocarFoto(arquivo) {
+  let url = null;
+  if (arquivo) {
+    try { url = await fotoQuadrada(arquivo); } catch (e) { return toast(e.message, 'aviso', 5000); }
+  } else if (!await confirmar('Remover a sua foto?\n\nNo lugar dela, aparecem as iniciais do seu nome.', { ok: 'Remover', perigo: true })) return;
+  const { error } = await supabase.from('usuarios').update({ avatar_url: url }).eq('id', estado.perfil.id);
+  if (error) return toast(error.message, 'erro');
+  estado.perfil.avatar_url = url;
+  const eu = estado.usuarios?.find?.((u) => u.id === estado.perfil.id);
+  if (eu) eu.avatar_url = url;
+  renderizarPerfil();
+  toast(url ? 'Foto atualizada.' : 'Foto removida.', 'sucesso', 2000);
 }
 
 async function salvarPerfil(ev) {
@@ -2034,6 +2079,16 @@ function vincularEventos() {
     abrirAgendar({ contatos: a?.contato ? [{ ...a.contato, id: a.contato_id }] : [] });
   });
   $('opcao-agendadas').addEventListener('click', () => { fecharMenus(); abrirAgendadas(); });
+  $('chat-vazio').addEventListener('click', (ev) => {
+    const acao = ev.target.closest('[data-inicio-acao]')?.dataset.inicioAcao;
+    const grupo = ev.target.closest('[data-inicio-grupo]')?.dataset.inicioGrupo;
+    if (acao === 'nova') abrirModalAtendimento();
+    else if (acao === 'agendadas') abrirAgendadas();
+    else if (acao === 'contatos') trocarView('contatos');
+    else if (acao === 'buscar') $('busca').focus();
+    else if (grupo === 'naolidas') document.querySelector('[data-filtro-lista="nao-lidas"]')?.click();
+    else if (grupo) document.querySelector(`[data-grupo="${grupo}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
   $('opcao-favoritas').addEventListener('click', () => { fecharMenus(); abrirFavoritas(); });
   document.querySelectorAll('[data-filtro-lista]').forEach((b) => b.addEventListener('click', () => {
     estado.soNaoLidas = b.dataset.filtroLista === 'nao-lidas';
@@ -2127,6 +2182,13 @@ function vincularEventos() {
     $('form-perfil').classList.toggle('hidden');
   });
   $('form-perfil').addEventListener('submit', salvarPerfil);
+  $('btn-escolher-foto').addEventListener('click', () => $('perfil-foto-arquivo').click());
+  $('perfil-foto-arquivo').addEventListener('change', () => {
+    const f = $('perfil-foto-arquivo').files?.[0];
+    $('perfil-foto-arquivo').value = '';
+    if (f) trocarFoto(f);
+  });
+  $('btn-remover-foto').addEventListener('click', () => trocarFoto(null));
   $('opcao-contato').addEventListener('click', () => { fecharMenus(); abrirModalAtendimento(); });
   $('opcao-sair').addEventListener('click', logout);
   $('minhas-equipes').addEventListener('click', alternarEquipe);

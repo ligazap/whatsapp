@@ -324,6 +324,17 @@ alter table public.empresas add column if not exists mensagem_encerramento text
   check (mensagem_encerramento is null or char_length(mensagem_encerramento) <= 1000);
 alter table public.empresas add column if not exists mensagem_transferencia text
   check (mensagem_transferencia is null or char_length(mensagem_transferencia) <= 1000);
+-- Aviso de alta demanda: quando a fila da equipe chega a N pessoas, quem está esperando recebe 1 aviso
+alter table public.empresas add column if not exists alta_demanda_limite int
+  check (alta_demanda_limite is null or alta_demanda_limite between 2 and 500);
+alter table public.empresas add column if not exists alta_demanda_mensagem text
+  check (alta_demanda_mensagem is null or char_length(alta_demanda_mensagem) <= 1000);
+alter table public.atendimentos add column if not exists alta_demanda_avisada_em timestamptz;
+-- Foto do usuário: imagem pequena (o painel reduz para 160 px) guardada como data URL, sem Storage público
+do $$ begin
+  alter table public.usuarios add constraint usuarios_avatar_check check (avatar_url is null or (
+    char_length(avatar_url) <= 60000 and avatar_url ~ '^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$'));
+exception when duplicate_object then null; end $$;
 
 -- Quando o responsável atual assumiu (cronômetro do atendimento no painel)
 alter table public.atendimentos add column if not exists assumido_em timestamptz;
@@ -1354,7 +1365,39 @@ begin
     update public.atendimentos set posicao_avisada = r.posicao, posicao_avisada_em = now() where id = r.id;
     v_enviados := v_enviados + 1;
   end loop;
-  return v_enviados;
+  return v_enviados + privado.fn_avisar_alta_demanda(p_atendimento_id);
+end $$;
+
+-- 4.4c2 Alta demanda: fila da equipe com N ou mais pessoas → cada uma recebe UM aviso (só no expediente e com a
+--       janela de 24 h aberta). {{fila}} = pessoas esperando na fila da equipe.
+create or replace function privado.fn_avisar_alta_demanda(p_atendimento_id uuid default null)
+returns integer language plpgsql security definer set search_path = '' as $$
+declare
+  r record;
+  v_n integer := 0;
+begin
+  for r in
+    with fila as (
+      select a.id, a.alta_demanda_avisada_em, a.ultima_msg_cliente_em, e.alta_demanda_limite, e.alta_demanda_mensagem,
+             count(*) over (partition by a.empresa_id, a.departamento_id) as na_fila
+      from public.atendimentos a
+      join public.empresas e on e.id = a.empresa_id
+      where a.status = 'pendente' and e.alta_demanda_limite is not null
+        and coalesce(btrim(e.alta_demanda_mensagem), '') <> ''
+        and a.menu_status is distinct from 'aguardando'
+        and privado.fn_em_expediente(a.empresa_id, a.departamento_id)
+    )
+    select * from fila
+    where (p_atendimento_id is null or id = p_atendimento_id)
+      and na_fila >= alta_demanda_limite and alta_demanda_avisada_em is null
+      and ultima_msg_cliente_em > now() - interval '24 hours'
+  loop
+    if privado.fn_enviar_automatica(r.id, replace(r.alta_demanda_mensagem, '{{fila}}', r.na_fila::text), null) then
+      v_n := v_n + 1;
+    end if;
+    update public.atendimentos set alta_demanda_avisada_em = now() where id = r.id;
+  end loop;
+  return v_n;
 end $$;
 
 -- 4.4d Mensagem automática fora do expediente ({{inicio}} e {{fim}} viram o horário da equipe)
@@ -1742,6 +1785,7 @@ begin
     'empresa', jsonb_strip_nulls(jsonb_build_object(
       'saudacao_automatica', v_e.saudacao_automatica, 'fila_mensagem', v_e.fila_mensagem, 'fila_intervalo_min', v_e.fila_intervalo_min,
       'mensagem_encerramento', v_e.mensagem_encerramento, 'mensagem_transferencia', v_e.mensagem_transferencia,
+      'alta_demanda_limite', v_e.alta_demanda_limite, 'alta_demanda_mensagem', v_e.alta_demanda_mensagem,
       'horario_inicio', v_e.horario_inicio, 'horario_fim', v_e.horario_fim, 'dias_semana', v_e.dias_semana,
       'mensagem_fora_expediente', v_e.mensagem_fora_expediente, 'mensagem_feriado', v_e.mensagem_feriado,
       'nps_ativo', v_e.nps_ativo, 'nps_pergunta', v_e.nps_pergunta, 'nps_agradecimento', v_e.nps_agradecimento,
@@ -1787,6 +1831,8 @@ begin
     saudacao_automatica = case when e ? 'saudacao_automatica' then e ->> 'saudacao_automatica' else saudacao_automatica end,
     mensagem_encerramento = case when e ? 'mensagem_encerramento' then e ->> 'mensagem_encerramento' else mensagem_encerramento end,
     mensagem_transferencia = case when e ? 'mensagem_transferencia' then e ->> 'mensagem_transferencia' else mensagem_transferencia end,
+    alta_demanda_limite = case when e ? 'alta_demanda_limite' then (e ->> 'alta_demanda_limite')::int else alta_demanda_limite end,
+    alta_demanda_mensagem = case when e ? 'alta_demanda_mensagem' then e ->> 'alta_demanda_mensagem' else alta_demanda_mensagem end,
     fila_mensagem = case when e ? 'fila_mensagem' then e ->> 'fila_mensagem' else fila_mensagem end,
     fila_intervalo_min = case when e ? 'fila_intervalo_min' then (e ->> 'fila_intervalo_min')::int else fila_intervalo_min end,
     horario_inicio = case when e ? 'horario_inicio' then (e ->> 'horario_inicio')::time else horario_inicio end,
@@ -2015,7 +2061,8 @@ returns void language plpgsql security definer set search_path = '' as $$
 begin
   if p_campo not in ('saudacao_automatica', 'fila_mensagem', 'fila_intervalo_min', 'mensagem_fora_expediente', 'mensagem_feriado',
                      'nps_pergunta', 'nps_agradecimento', 'inatividade_mensagem', 'menu_mensagem', 'optout_mensagem', 'optin_mensagem',
-                     'mensagem_encerramento', 'mensagem_transferencia', 'alerta_espera_min') then
+                     'mensagem_encerramento', 'mensagem_transferencia', 'alerta_espera_min', 'alta_demanda_limite',
+                     'alta_demanda_mensagem') then
     return;
   end if;
   execute format('update public.empresas set %I = (jsonb_populate_record(null::public.empresas, jsonb_build_object(%L, $1))).%I where id = $2',
@@ -2757,13 +2804,13 @@ begin
   select nome into v_cliente from public.contatos where id = v_at.contato_id;
   v_cliente := case when v_cliente ~ '^[+0-9 ()-]+$' then '' else split_part(btrim(v_cliente), ' ', 1) end;
   v_texto := replace(v_texto, '{{cliente}}', v_cliente);
-  v_texto := replace(v_texto, '{{atendente}}', coalesce(nullif(btrim(p_eu.codinome), ''), p_eu.nome, ''));
+  v_texto := replace(v_texto, '{{atendente}}', coalesce(nullif(btrim((p_eu).codinome), ''), (p_eu).nome, ''));
   v_texto := replace(v_texto, '{{protocolo}}', coalesce(v_at.codigo_ticket, ''));
   v_texto := replace(v_texto, '{{equipe}}', coalesce(p_equipe,
     (select nome from public.departamentos where id = v_at.departamento_id), 'atendimento'));
   v_texto := btrim(regexp_replace(v_texto, '\s+([,.!?])', '\1', 'g'));
   insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, remetente_usuario_id, conteudo, status_leitura)
-  values (p_atendimento_id, 'atendente', 'Automático', p_eu.id, left(v_texto, 4096), 'pendente');
+  values (p_atendimento_id, 'atendente', 'Automático', (p_eu).id, left(v_texto, 4096), 'pendente');
   return true;
 end $$;
 
@@ -3113,9 +3160,12 @@ begin
   if exists (select 1 from public.pausas_escala where usuario_id = v_eu.id and motivo_id = v_m.id) then
     select e.* into v_esc from public.pausas_escala e
      where e.usuario_id = v_eu.id and e.motivo_id = v_m.id
-       and extract(isodow from v_local)::smallint = any (e.dias)
-       and v_agora >= e.horario - interval '10 minutes'
-       and v_agora <= e.horario + make_interval(mins => coalesce(e.duracao_min, v_m.duracao_max_min, 60))
+       -- Ocorrência de hoje ou de ontem (pausa de plantão que cruza a meia-noite), em data e hora completas
+       and exists (select 1 from (values (0), (1)) d(k)
+                   where extract(isodow from (v_local::date - d.k))::smallint = any (e.dias)
+                     and v_local >= (v_local::date - d.k) + e.horario - interval '10 minutes'
+                     and v_local <= (v_local::date - d.k) + e.horario
+                                    + make_interval(mins => coalesce(e.duracao_min, v_m.duracao_max_min, 60)))
      order by e.horario limit 1;
     if v_esc.id is null then
       raise exception 'Sua pausa "%" está escalada para %. Ela pode ser iniciada a partir de 10 minutos antes.', v_m.nome,
@@ -3822,7 +3872,7 @@ grant update (nome, saudacao_automatica, fila_mensagem, fila_intervalo_min,
               confirmar_leitura, fuso, mensagem_feriado, inatividade_min, inatividade_mensagem,
               inatividade_motivo_id, menu_ativo, menu_mensagem, distribuicao_automatica,
               alerta_espera_min, optout_mensagem, optin_mensagem, mensagem_encerramento,
-              mensagem_transferencia) on public.empresas to authenticated;
+              mensagem_transferencia, alta_demanda_limite, alta_demanda_mensagem) on public.empresas to authenticated;
 grant select                        on public.menu_opcoes to authenticated;
 grant select, delete                on public.feriados to authenticated;
 grant insert (data, nome, anual), update (data, nome, anual) on public.feriados to authenticated;

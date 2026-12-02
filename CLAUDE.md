@@ -107,7 +107,7 @@ avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy co
 
 ### Testes (rode antes de todo commit que mexa no código)
 ```bash
-tests/sql/run.sh                 # banco: 306 de segurança + 149 de integração (Postgres local do hook)
+tests/sql/run.sh                 # banco: 306 de segurança + 152 de integração (Postgres local do hook)
 cd backend && npm test           # webhook: 53 testes, com Supabase falso e Meta simulada
 ```
 O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem.
@@ -415,3 +415,14 @@ select jobname, schedule, active from cron.job;
   Remover apaga o que o pacote criou; equipes com atendimentos e motivos já usados ficam (motivos desativados); textos voltam ao
   anterior se ninguém os editou. Pacote aplicado antes do registro é reconhecido pelas respostas iguais e removido por nome.
   Núcleo da importação em `privado.fn_importar_configuracao` (devolve contagem e ids). Pacotes têm feriados nacionais fixos.
+- ✅ Aviso de alta demanda (Configurações → Mensagens automáticas): `empresas.alta_demanda_limite` (2–500, nulo = desligado) e
+  `alta_demanda_mensagem` ({{fila}} = pessoas na fila da equipe); `privado.fn_avisar_alta_demanda`, chamada no fim de
+  `processar_fila_espera` (cliente escreve + pg_cron), avisa cada atendimento uma vez (`atendimentos.alta_demanda_avisada_em`),
+  só no expediente e com a janela aberta.
+- ✅ Foto do usuário (menu do atendente → Editar perfil): reduzida no navegador para 160 px JPEG (`fotoQuadrada` em `js/utils.js`)
+  e salva em `usuarios.avatar_url` como data URL (constraint `usuarios_avatar_check`: só data:image jpeg/png/webp, até 60 mil
+  caracteres; sem Storage público). `conteudoAvatar(nome, url)` mostra foto ou iniciais (perfil, transferência, monitor de pausas).
+  O paciente não vê essa foto: no WhatsApp ele vê a foto do número da empresa (definida na Meta).
+- ✅ Tela inicial nova (sem conversa aberta, `#chat-vazio`): logo, saudação com o nome, números do momento (comigo, em espera,
+  não lidas, clicáveis), dica do próximo passo e atalhos (iniciar conversa, agendadas, contatos, Ctrl K). Atualiza em `renderizarLista`.
+- ✅ `definir_pausa` aceita escala que cruza a meia-noite (plantão noturno): compara data e hora completas de hoje e de ontem.

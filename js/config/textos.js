@@ -19,6 +19,7 @@ const VARIAVEIS = {
   feriado: 'nome do feriado',
   equipe: 'nome da equipe',
   protocolo: 'número do protocolo',
+  fila: 'pessoas na fila da equipe',
 };
 
 /** id do campo → variáveis aceitas e se alguma é obrigatória. */
@@ -26,6 +27,7 @@ const CAMPOS = {
   'saudacao-texto': { vars: ['cliente', 'atendente', 'protocolo'] },
   'transferencia-texto': { vars: ['cliente', 'equipe', 'protocolo'] },
   'encerramento-texto': { vars: ['cliente', 'atendente', 'protocolo'] },
+  'alta-demanda-texto': { vars: ['cliente', 'fila', 'equipe'] },
   'fila-texto': { vars: ['posicao'], obrigatoria: 'posicao' },
   'hor-mensagem': { vars: ['inicio', 'fim'] },
   'feriado-mensagem': { vars: ['feriado'] },
@@ -50,6 +52,7 @@ function exemplos() {
     feriado: 'Natal',
     equipe: 'Agendamento',
     protocolo: '#1001',
+    fila: '12',
   };
 }
 

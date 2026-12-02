@@ -99,6 +99,34 @@ export function escaparHtml(texto = '') {
   return String(texto ?? '').replace(/[&<>"']/g, (c) => MAPA_ESCAPE[c]);
 }
 
+/** Conteúdo do avatar de um usuário: a foto (data URL salva no perfil) ou as iniciais. */
+export function conteudoAvatar(nome, url) {
+  return typeof url === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(url)
+    ? `<img src="${url}" alt="" class="avatar-foto" draggable="false" />`
+    : escaparHtml(iniciais(nome));
+}
+
+/**
+ * Reduz uma foto para um quadrado de `lado` px (corte central) e devolve um data URL JPEG pequeno,
+ * diminuindo a qualidade até caber em `maxChars` (o banco aceita até 60 mil caracteres).
+ */
+export async function fotoQuadrada(arquivo, lado = 160, maxChars = 55000) {
+  if (!/^image\/(jpeg|png|webp)$/.test(arquivo?.type ?? '')) throw new Error('Escolha uma imagem JPG, PNG ou WebP.');
+  if (arquivo.size > 10 * 1024 * 1024) throw new Error('A imagem passa de 10 MB.');
+  const img = await createImageBitmap(arquivo);
+  const tam = Math.min(img.width, img.height);
+  const tela = Object.assign(document.createElement('canvas'), { width: lado, height: lado });
+  const g = tela.getContext('2d');
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(img, (img.width - tam) / 2, (img.height - tam) / 2, tam, tam, 0, 0, lado, lado);
+  img.close?.();
+  for (const q of [0.86, 0.75, 0.62, 0.5]) {
+    const url = tela.toDataURL('image/jpeg', q);
+    if (url.length <= maxChars) return url;
+  }
+  throw new Error('Não foi possível reduzir esta imagem. Tente outra.');
+}
+
 export function iniciais(nome = '') {
   const partes = String(nome).trim().split(/\s+/).filter(Boolean);
   if (!partes.length) return '?';

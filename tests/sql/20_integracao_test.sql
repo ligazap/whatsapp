@@ -647,6 +647,28 @@ select teste.ok('ninguém vê as favoritas dos outros', (select count(*) = 0 fro
 select teste.falha('outra empresa não favorita mensagem de A', format($$insert into public.mensagens_favoritas (mensagem_id) values (%L)$$, :'msg_cli'), 'row-level security');
 reset role;
 
+-- Aviso de alta demanda: fila da equipe com 2 ou mais pessoas → cada uma recebe 1 aviso
+insert into public.departamentos (empresa_id, nome) values (:'emp', 'Equipe Demanda') returning id as d_dem \gset
+set role service_role;
+insert into public.contatos (empresa_id, nome, ddi, numero_telefone) values
+  (:'emp', 'Paciente Demanda Um', '55', '84911119001'), (:'emp', 'Paciente Demanda Dois', '55', '84911119002');
+insert into public.atendimentos (empresa_id, contato_id, canal_id, departamento_id, status, ultima_msg_cliente_em)
+select :'emp', c.id, :'canal', :'d_dem', 'pendente', now() - interval '1 minute'
+  from public.contatos c where c.numero_telefone in ('84911119001', '84911119002');
+reset role;
+update public.empresas set alta_demanda_limite = 3, alta_demanda_mensagem = 'Olá {{cliente}}! Estamos com {{fila}} pessoas na fila.' where id = :'emp';
+select privado.fn_avisar_alta_demanda() as dem0 \gset
+select teste.ok('abaixo do limite (2 de 3) não avisa ninguém', :dem0 = 0);
+update public.empresas set alta_demanda_limite = 2 where id = :'emp';
+select privado.fn_avisar_alta_demanda();
+select teste.ok('fila chegou ao limite: cada paciente recebe o aviso com {{fila}} e o primeiro nome',
+  (select count(*) = 2 from public.mensagens m join public.atendimentos a on a.id = m.atendimento_id
+    where a.departamento_id = :'d_dem' and m.remetente_nome = 'Automático' and m.conteudo like 'Olá Paciente! Estamos com 2 pessoas na fila.'));
+select privado.fn_avisar_alta_demanda() as dem2 \gset
+select teste.ok('o aviso de alta demanda sai uma vez só por atendimento', :dem2 = 0);
+update public.empresas set alta_demanda_limite = null, alta_demanda_mensagem = null where id = :'emp';
+update public.atendimentos set status = 'encerrado' where departamento_id = :'d_dem';
+
 -- Pacotes prontos: aplicar guarda o que foi criado; remover desfaz sem apagar histórico
 update public.empresas set mensagem_encerramento = 'Texto meu de antes' where id = :'emp';
 select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);

@@ -11,7 +11,7 @@
  * O histórico fica em pausas_registro (gravado só pela RPC definir_pausa).
  */
 import { supabase } from './supabase-client.js';
-import { escaparHtml, toast, abrirModal, icone, ic, formatarHora, confirmar } from './utils.js';
+import { escaparHtml, toast, abrirModal, icone, ic, formatarHora, confirmar, conteudoAvatar } from './utils.js';
 import { mostrarAlerta, fecharAlerta, mostrarAlertaCentral } from './alertas.js';
 
 const $ = (id) => document.getElementById(id);
@@ -224,7 +224,7 @@ function renderizarMonitor() {
     const pct = lim ? Math.min(100, (dec / lim) * 100) : 0;
     const passou = lim != null && dec > lim;
     return `<div class="monitor-linha ${passou ? 'excedido' : ''}">
-      <span class="avatar avatar-sm">${escaparHtml((u.nome ?? '?').slice(0, 2).toUpperCase())}</span>
+      <span class="avatar avatar-sm">${conteudoAvatar(u.nome, u.avatar_url)}</span>
       <span class="flex-1 min-w-0"><b class="block truncate">${escaparHtml(u.nome)}</b>
         <small class="text-suave">${escaparHtml(u.pausa_motivo ?? 'Pausa')} · desde ${formatarHora(u.pausa_desde)}</small>
         ${lim ? `<span class="monitor-barra"><span style="width:${pct}%"></span></span>` : ''}</span>

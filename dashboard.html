@@ -70,6 +70,17 @@
         <button type="button" class="menu-item" id="opcao-notificacoes"><span data-icone="sino" data-icone-classe="w-4 h-4"></span><span id="texto-notificacoes">Ativar notificações na área de trabalho</span></button>
         <button type="button" class="menu-item" id="opcao-perfil"><span data-icone="nota" data-icone-classe="w-4 h-4"></span>Editar perfil</button>
         <form id="form-perfil" class="hidden space-y-2 py-2 px-1">
+          <div class="perfil-foto">
+            <span id="perfil-foto-previa" class="avatar avatar-perfil-grande"></span>
+            <div class="min-w-0">
+              <span class="rotulo mb-1">Foto (a equipe vê)</span>
+              <div class="flex flex-wrap gap-1.5">
+                <button type="button" id="btn-escolher-foto" class="btn btn-secundario btn-sm"><span data-icone="imagem" data-icone-classe="w-4 h-4"></span>Escolher foto</button>
+                <button type="button" id="btn-remover-foto" class="btn btn-secundario btn-sm text-red-500 hidden">Remover</button>
+              </div>
+              <input id="perfil-foto-arquivo" type="file" accept="image/jpeg,image/png,image/webp" class="hidden" />
+            </div>
+          </div>
           <div><label class="rotulo" for="perfil-novo-nome">Nome (a equipe vê)</label>
             <input id="perfil-novo-nome" class="campo campo-sm" maxlength="120" required /></div>
           <div><label class="rotulo" for="perfil-codinome">Codinome (o cliente vê)</label>
@@ -121,16 +132,40 @@
     <!-- ================= Chat ================= -->
     <main id="painel-chat" class="flex-1 min-w-0 flex flex-col chat-fundo">
 
-      <div id="chat-vazio" class="flex-1 flex flex-col items-center justify-center text-center px-6">
-        <div class="w-20 h-20 rounded-full bg-painel border border-borda flex items-center justify-center text-destaque mb-5">
-          <span data-icone="mensagem" data-icone-classe="w-9 h-9"></span>
+      <div id="chat-vazio" class="inicio">
+        <div class="inicio-caixa">
+          <div class="inicio-marca">
+            <img src="img/ligazap.svg" alt="" class="inicio-logo" width="64" height="64" />
+            <div class="min-w-0">
+              <p class="inicio-saudacao" id="inicio-saudacao">Olá!</p>
+              <h2 class="inicio-titulo">Central de atendimento <span data-nome-produto>LigaZap</span></h2>
+              <p class="inicio-empresa" id="inicio-empresa"></p>
+            </div>
+          </div>
+
+          <div class="inicio-numeros" aria-live="polite">
+            <button type="button" class="inicio-numero" data-inicio-grupo="meus">
+              <span data-icone="mensagem" data-icone-classe="w-5 h-5"></span><b id="inicio-meus">0</b><small>Em atendimento com você</small></button>
+            <button type="button" class="inicio-numero" data-inicio-grupo="fila">
+              <span data-icone="relogio" data-icone-classe="w-5 h-5"></span><b id="inicio-fila">0</b><small>Pacientes em espera</small></button>
+            <button type="button" class="inicio-numero" data-inicio-grupo="naolidas">
+              <span data-icone="sino" data-icone-classe="w-5 h-5"></span><b id="inicio-naolidas">0</b><small>Conversas não lidas</small></button>
+          </div>
+
+          <p class="inicio-dica" id="inicio-dica">Escolha uma conversa na lista ao lado para responder.</p>
+
+          <div class="inicio-atalhos">
+            <button type="button" class="inicio-atalho" data-inicio-acao="nova"><span data-icone="mais" data-icone-classe="w-4 h-4"></span>Iniciar conversa</button>
+            <button type="button" class="inicio-atalho" data-inicio-acao="agendadas"><span data-icone="calendario" data-icone-classe="w-4 h-4"></span>Mensagens agendadas</button>
+            <button type="button" class="inicio-atalho" data-inicio-acao="contatos"><span data-icone="usuarios" data-icone-classe="w-4 h-4"></span>Contatos</button>
+            <button type="button" class="inicio-atalho" data-inicio-acao="buscar"><span data-icone="busca" data-icone-classe="w-4 h-4"></span>Pesquisar <kbd>Ctrl K</kbd></button>
+          </div>
+
+          <p class="inicio-rodape">
+            <span data-icone="cadeado" data-icone-classe="ic"></span>
+            WhatsApp oficial (Cloud API da Meta) · cada empresa só enxerga os próprios dados · LGPD
+          </p>
         </div>
-        <h2 class="text-xl font-semibold mb-1"><span data-nome-produto>LigaZap</span></h2>
-        <p class="text-sm text-suave max-w-sm">Selecione uma conversa na lista ao lado ou crie um novo atendimento para começar.</p>
-        <p class="text-xs text-suave mt-6 flex items-center gap-1.5">
-          <span data-icone="cadeado" data-icone-classe="w-3.5 h-3.5"></span>
-          Conversas protegidas: cada empresa só enxerga os próprios dados
-        </p>
       </div>
 
       <section id="chat-ativo" class="hidden flex-1 flex flex-col min-h-0">
@@ -1254,6 +1289,16 @@
             <div class="config-bloco-topo"><h5>Aviso de transferência</h5><p>Enviado ao paciente quando a conversa muda de equipe ou de atendente, para ele saber que não foi esquecido.</p></div>
             <textarea id="transferencia-texto" rows="3" maxlength="1000" class="campo resize-none"
               placeholder="Ex.: {{cliente}}, estamos transferindo você para a equipe {{equipe}}. Em instantes alguém continua o seu atendimento."></textarea>
+          </section>
+          <section class="config-bloco ">
+            <div class="config-bloco-topo"><h5>Aviso de alta demanda</h5><p>Quando a fila de uma equipe chega ao número escolhido, cada paciente que está esperando recebe um aviso (uma vez por atendimento, só no expediente).</p></div>
+            <div class="flex flex-wrap items-center gap-2 text-sm mb-2">
+              <label for="alta-demanda-limite">Avisar quando a fila tiver</label>
+              <input id="alta-demanda-limite" type="number" min="2" max="500" class="campo campo-sm w-20" placeholder="—" />
+              <span>pessoas ou mais (vazio = desligado)</span>
+            </div>
+            <textarea id="alta-demanda-texto" rows="3" maxlength="1000" class="campo resize-none"
+              placeholder="Ex.: {{cliente}}, estamos com muitas mensagens agora ({{fila}} pessoas na fila). Seu atendimento pode demorar um pouco mais, mas você não perde a vez."></textarea>
           </section>
           <section class="config-bloco ">
             <div class="config-bloco-topo"><h5>Mensagem de encerramento</h5><p>Enviada quando o atendente finaliza a conversa (antes da pesquisa de satisfação). Não sai no encerramento por inatividade, que tem mensagem própria em Automações.</p></div>

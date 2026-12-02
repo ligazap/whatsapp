@@ -29,6 +29,7 @@ const TEXTOS_COMUNS = {
   nps_agradecimento: 'Obrigado pela sua avaliação! 💚',
   optout_mensagem: 'Pronto! Você não vai mais receber lembretes e avisos programados por aqui. Para voltar a receber, envie VOLTAR.',
   optin_mensagem: 'Combinado! Você voltou a receber nossos lembretes e avisos por aqui.',
+  alta_demanda_mensagem: '{{cliente}}, estamos com muitas mensagens agora ({{fila}} pessoas na fila). Seu atendimento pode demorar um pouco mais, mas você não perde a vez.',
 };
 
 export const PACOTES = {
@@ -44,6 +45,7 @@ export const PACOTES = {
         fila_intervalo_min: 10,
         mensagem_fora_expediente: 'Olá! Nosso atendimento pelo WhatsApp funciona das {{inicio}} às {{fim}}. Sua mensagem ficou registrada e responderemos assim que possível.',
         alerta_espera_min: 10,
+        alta_demanda_limite: 10,
         inatividade_mensagem: 'Como não tivemos retorno, estamos encerrando este atendimento. Se precisar, é só mandar uma nova mensagem.',
         menu_mensagem: 'Olá! Para agilizar o seu atendimento, responda com o número da opção desejada:',
       },
@@ -99,6 +101,7 @@ export const PACOTES = {
         ...TEXTOS_COMUNS,
         saudacao_automatica: 'Olá, {{cliente}}! Aqui é {{atendente}}, da recepção. Como posso ajudar?',
         alerta_espera_min: 15,
+        alta_demanda_limite: 6,
         fila_mensagem: 'Recebemos sua mensagem! Você é o número {{posicao}} na fila de atendimento.',
         mensagem_fora_expediente: 'Olá! Atendemos das {{inicio}} às {{fim}}. Responderemos sua mensagem assim que possível.',
         inatividade_mensagem: 'Como não tivemos retorno, estamos encerrando o atendimento. É só chamar quando precisar!',
