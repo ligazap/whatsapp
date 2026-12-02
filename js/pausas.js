@@ -25,6 +25,8 @@ const adiados = new Map(); // "<escala>|<dia>" → horário (ms) para alertar de
 const TOLERANCIA_MIN = 10;
 const DIAS = ['', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
 const avisados = new Set(); // "<usuario>|<inicio>|<marco>": cada alerta sai uma vez
+let dispensas = new Set();   // escalas dispensadas hoje por um gestor (não alertam)
+let dispensasEm = 0;
 
 /**
  * @param {object} opcoes
@@ -319,12 +321,22 @@ function janelaEscala(e, m, agora = new Date()) {
   return { aberta: e.dias.includes(diaIso(agora)) && atual >= ini - TOLERANCIA_MIN && atual <= ini + dur, ini, fim: ini + dur, dur };
 }
 
+const hojeLocal = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+
+/** Pausas da escala dispensadas hoje (o atendente vê as suas; o gestor, todas). */
+async function carregarDispensas() {
+  const { data } = await supabase.from('pausas_dispensas').select('escala_id').eq('data', hojeLocal());
+  dispensas = new Set((data ?? []).map((d) => d.escala_id));
+  dispensasEm = Date.now();
+}
+
 async function carregarEscala() {
   const [e, ud] = await Promise.all([
     supabase.from('pausas_escala').select('id, usuario_id, motivo_id, horario, duracao_min, dias, usuario:usuarios ( nome ), motivo:motivos ( nome, duracao_max_min, ativo )').order('horario'),
     supabase.from('usuario_departamentos').select('usuario_id, departamento_id'),
   ]);
   escala = e.error ? [] : e.data;
+  await carregarDispensas();
   equipesDe = new Map();
   for (const r of ud.data ?? []) {
     if (!equipesDe.has(r.usuario_id)) equipesDe.set(r.usuario_id, new Set());
@@ -334,14 +346,15 @@ async function carregarEscala() {
 }
 
 /** A cada 15 s: chegou a hora da minha pausa? Alerta no meio da tela. */
-function verificarEscala() {
+async function verificarEscala() {
   const p = ctx?.perfil();
   if (!p || !p.status_online) return; // já em pausa (ou ausente): não chama
+  if (Date.now() - dispensasEm > 60000) await carregarDispensas(); // dispensa do gestor vale em até 1 min
   const agora = new Date();
   const atual = agora.getHours() * 60 + agora.getMinutes();
   const dia = agora.toISOString().slice(0, 10);
   for (const e of minhaEscala()) {
-    if (!e.dias.includes(diaIso(agora)) || e.motivo?.ativo === false) continue;
+    if (!e.dias.includes(diaIso(agora)) || e.motivo?.ativo === false || dispensas.has(e.id)) continue;
     const ini = minutosDoDia(e.horario);
     const chave = `${e.id}|${dia}`;
     const adiado = adiados.get(chave);
@@ -354,9 +367,10 @@ function verificarEscala() {
       tipo: 'aviso', icone: 'pausa',
       titulo: `Hora da sua pausa: ${e.motivo?.nome ?? 'Pausa'}`,
       texto: `Seu horário é das ${hhmm(e.horario)} às ${fimTxt} (${dur} min). Termine a mensagem que estiver escrevendo e inicie a pausa: o horário de cada um é combinado para que a equipe não pare toda ao mesmo tempo.`,
+      // Só dá para iniciar ou postergar (de 5 em 5 min): dispensar a pausa é decisão do gestor
       botoes: [
         { rotulo: 'Iniciar pausa agora', primario: true, fn: () => ctx.pausarPor(e.motivo_id) },
-        { rotulo: 'Lembrar em 5 min', fn: () => adiados.set(chave, Date.now() + 5 * 60000) },
+        { rotulo: 'Postergar 5 min', fn: () => adiados.set(chave, Date.now() + 5 * 60000) },
       ],
     });
     break;
@@ -402,6 +416,9 @@ function renderizarEscalaConfig() {
         <span class="escala-item ${e.motivo?.ativo === false ? 'opacity-50' : ''}">
           <b>${escaparHtml(e.motivo?.nome ?? '')}</b> ${hhmm(e.horario)} · ${e.duracao_min ?? e.motivo?.duracao_max_min ?? 60} min
           <small>${e.dias.length === 7 ? 'todos os dias' : e.dias.map((d) => DIAS[d]).join(', ')}</small>
+          ${gestor && e.dias.includes(diaIso()) ? (dispensas.has(e.id)
+            ? `<button type="button" class="escala-dispensa dispensada" data-dispensar-escala="${e.id}" data-desfazer="1" title="Desfazer a dispensa de hoje">Dispensada hoje · desfazer</button>`
+            : `<button type="button" class="escala-dispensa" data-dispensar-escala="${e.id}" title="Só gestores: a pessoa não recebe o aviso desta pausa hoje">Dispensar hoje</button>`) : ''}
           ${gestor ? `<button type="button" data-remover-escala="${e.id}" title="Remover">✕</button>` : ''}
         </span>`).join('')}</div>
     </div>`).join('') : '<p class="text-sm text-suave">Ninguém escalado ainda. Sem escala, cada pausa segue só o limite e o horário gerais.</p>';
@@ -469,6 +486,16 @@ async function adicionarEscala(ev) {
 }
 
 async function removerEscala(ev) {
+  const d = ev.target.closest('[data-dispensar-escala]');
+  if (d) {
+    const desfazer = Boolean(d.dataset.desfazer);
+    if (!desfazer && !await confirmar('Dispensar esta pausa hoje?\n\nA pessoa não recebe o aviso desta pausa hoje. Amanhã a escala volta ao normal.', { ok: 'Dispensar hoje' })) return;
+    const { error } = await supabase.rpc('dispensar_pausa', { p_escala_id: d.dataset.dispensarEscala, p_dispensar: !desfazer });
+    if (error) return toast(error.message, 'erro');
+    toast(desfazer ? 'Dispensa desfeita: a pausa volta a ser avisada hoje.' : 'Pausa dispensada hoje.', 'sucesso', 3000);
+    await carregarEscala();
+    return renderizarEscalaConfig();
+  }
   const b = ev.target.closest('[data-remover-escala]');
   if (!b || !await confirmar('Remover este horário da escala?')) return;
   const { error } = await supabase.from('pausas_escala').delete().eq('id', b.dataset.removerEscala);

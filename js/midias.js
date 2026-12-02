@@ -236,8 +236,12 @@ export function htmlMidia(m) {
     return `<a class="midia midia-imagem" data-midia="${c}" target="_blank" rel="noopener"><img alt="Imagem" loading="lazy" /></a>`;
   }
   if (m.tipo === 'audio') {
+    // Transcrição feita no navegador (aba Transcrição de áudio): aparece embaixo do áudio para toda a equipe
+    const transcricao = m.transcricao
+      ? `<p class="audio-transcricao" title="Transcrição automática (pode conter erros)">${icone('mensagem', 'w-3.5 h-3.5 shrink-0 mt-0.5')}<span>${escaparHtml(m.transcricao)}</span></p>`
+      : m._transcrevendo ? '<p class="audio-transcricao carregando"><span class="spinner spinner-sm"></span><span>Transcrevendo o áudio…</span></p>' : '';
     return `<div class="audio-caixa"><audio class="midia midia-audio" data-midia="${c}" controls preload="none"></audio>
-      <button type="button" class="audio-vel" data-vel title="Velocidade">1x</button></div>`;
+      <button type="button" class="audio-vel" data-vel title="Velocidade">1x</button></div>${transcricao}`;
   }
   if (m.tipo === 'video') return `<video class="midia midia-video" data-midia="${c}" controls preload="metadata"></video>`;
   const kb = m.midia_tamanho ? ` · ${tamanho(m.midia_tamanho)}` : '';

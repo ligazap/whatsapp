@@ -814,6 +814,45 @@ create table if not exists public.push_enviados (
 );
 create index if not exists push_enviados_em_idx on public.push_enviados (enviado_em);
 
+-- Pausa da escala dispensada no dia por um gestor (o atendente não pode pular a pausa, só postergar de 5 em 5 min)
+create table if not exists public.pausas_dispensas (
+  id             uuid primary key default gen_random_uuid(),
+  empresa_id     uuid not null references public.empresas (id) on delete cascade,
+  escala_id      uuid not null references public.pausas_escala (id) on delete cascade,
+  usuario_id     uuid not null references public.usuarios (id) on delete cascade,
+  data           date not null,
+  dispensado_por uuid references public.usuarios (id) on delete set null,
+  criado_em      timestamptz not null default now(),
+  unique (escala_id, data)
+);
+create index if not exists pausas_dispensas_empresa_idx on public.pausas_dispensas (empresa_id, data);
+create index if not exists pausas_dispensas_usuario_idx on public.pausas_dispensas (usuario_id);
+create index if not exists pausas_dispensas_por_idx on public.pausas_dispensas (dispensado_por);
+
+-- Lembretes (tarefas pessoais do atendente): cada pessoa vê só os seus. Alerta com som e notificação na hora marcada.
+create table if not exists public.lembretes (
+  id           uuid primary key default gen_random_uuid(),
+  empresa_id   uuid not null references public.empresas (id) on delete cascade,
+  usuario_id   uuid not null references public.usuarios (id) on delete cascade,  -- padrão: quem está logado (seção 5.14)
+  titulo       text not null check (char_length(btrim(titulo)) between 1 and 200),
+  detalhe      text check (detalhe is null or char_length(detalhe) <= 2000),
+  quando       timestamptz not null,
+  urgencia     text not null default 'normal' check (urgencia in ('normal', 'alta', 'urgente')),
+  contato_id   uuid,
+  concluido_em timestamptz,
+  avisado_em   timestamptz,
+  criado_em    timestamptz not null default now(),
+  foreign key (contato_id, empresa_id) references public.contatos (id, empresa_id) on delete set null (contato_id)
+);
+create index if not exists lembretes_usuario_idx on public.lembretes (usuario_id, quando) where concluido_em is null;
+create index if not exists lembretes_usuario_fk_idx on public.lembretes (usuario_id);
+create index if not exists lembretes_empresa_idx on public.lembretes (empresa_id);
+create index if not exists lembretes_contato_idx on public.lembretes (contato_id, empresa_id);
+
+-- Transcrição de áudio feita no navegador (Whisper local, gratuito): o texto fica na mensagem para a equipe ver
+alter table public.mensagens add column if not exists transcricao text check (transcricao is null or char_length(transcricao) <= 20000);
+alter table public.mensagens add column if not exists transcrito_em timestamptz;
+
 -- Pacotes prontos aplicados: o que cada pacote criou (ids) e os textos que ele substituiu, para poder remover depois.
 -- Sem acesso direto do painel: só pelas RPCs aplicar_pacote/remover_pacote/pacotes_aplicados (admin).
 create table if not exists public.pacotes_aplicados (
@@ -1133,7 +1172,7 @@ begin
   foreach t in array array['departamentos', 'usuario_departamentos', 'canais', 'contatos', 'respostas_rapidas',
                            'etiquetas', 'contato_etiquetas', 'motivos', 'campos_personalizados',
                            'grupos_contatos', 'grupo_contato_membros', 'contato_vinculos', 'mensagens_favoritas',
-                           'pausas_escala', 'feriados', 'perfis_acesso'] loop
+                           'pausas_escala', 'feriados', 'perfis_acesso', 'lembretes'] loop
     execute format('drop trigger if exists trg_%s_empresa on public.%I', t, t);
     execute format('create trigger trg_%s_empresa before insert on public.%I
                     for each row execute function privado.fn_forcar_empresa()', t, t);
@@ -2139,6 +2178,16 @@ begin
       and (now() at time zone em.fuso)::time >= e.horario
       and (now() at time zone em.fuso)::time < e.horario + interval '2 minutes'
       and (u.status_online or u.pausa_motivo_id is distinct from e.motivo_id)
+      and not exists (select 1 from public.pausas_dispensas d where d.escala_id = e.id and d.data = (now() at time zone em.fuso)::date)
+    union all
+    -- Lembretes que venceram (a chave muda quando o lembrete é adiado, então o novo horário também avisa)
+    select l.usuario_id, 'lembrete:' || l.id || ':' || extract(epoch from l.quando)::bigint,
+           case l.urgencia when 'urgente' then 'URGENTE: ' when 'alta' then 'Importante: ' else 'Lembrete: ' end || l.titulo,
+           coalesce(nullif(left(l.detalhe, 140), ''), 'Abra o LigaZap para ver o lembrete.'), 'lembrete'
+    from public.lembretes l
+    join public.usuarios u on u.id = l.usuario_id and u.ativo
+    join public.empresas em on em.id = l.empresa_id and em.ativa
+    where l.concluido_em is null and l.quando <= now() and l.quando > now() - interval '10 minutes'
     union all
     -- Faltam 5 minutos
     select u.id, 'fim:' || u.id || ':' || extract(epoch from u.pausa_desde)::bigint,
@@ -2181,8 +2230,49 @@ returns boolean language sql stable security definer set search_path = '' as $$
               and (now() at time zone em.fuso)::time < e.horario + interval '2 minutes')
     or exists (select 1 from public.usuarios u where u.ativo and not u.status_online and u.pausa_desde is not null
                and u.pausa_limite_min is not null
-               and now() >= u.pausa_desde + make_interval(mins => greatest(u.pausa_limite_min - 5, 0))));
+               and now() >= u.pausa_desde + make_interval(mins => greatest(u.pausa_limite_min - 5, 0)))
+    or exists (select 1 from public.lembretes l where l.concluido_em is null
+               and l.quando <= now() and l.quando > now() - interval '10 minutes'));
 $$;
+
+-- Gestor dispensa (ou devolve) a pausa da escala de hoje de um atendente
+create or replace function public.dispensar_pausa(p_escala_id uuid, p_dispensar boolean default true)
+returns void language plpgsql security definer set search_path = '' as $$
+declare
+  v_eu  public.usuarios := privado.fn_exigir_usuario();
+  v_e   public.pausas_escala;
+  v_dia date := (now() at time zone (select fuso from public.empresas where id = v_eu.empresa_id))::date;
+begin
+  if not privado.fn_is_gestor() then
+    raise exception 'Apenas administradores e supervisores dispensam pausas.' using errcode = '42501';
+  end if;
+  select * into v_e from public.pausas_escala where id = p_escala_id and empresa_id = v_eu.empresa_id;
+  if not found then raise exception 'Pausa da escala não encontrada.' using errcode = '22023'; end if;
+  if p_dispensar then
+    insert into public.pausas_dispensas (empresa_id, escala_id, usuario_id, data, dispensado_por)
+    values (v_eu.empresa_id, v_e.id, v_e.usuario_id, v_dia, v_eu.id) on conflict (escala_id, data) do nothing;
+  else
+    delete from public.pausas_dispensas where escala_id = v_e.id and data = v_dia;
+  end if;
+end $$;
+
+-- Transcrição do áudio (feita no navegador de quem vê a conversa): grava uma vez, só em áudio, só quem vê o atendimento
+create or replace function public.salvar_transcricao(p_mensagem_id uuid, p_texto text)
+returns boolean language plpgsql security definer set search_path = '' as $$
+declare v_eu public.usuarios := privado.fn_exigir_usuario(); v_m public.mensagens;
+begin
+  select * into v_m from public.mensagens where id = p_mensagem_id and empresa_id = v_eu.empresa_id;
+  if not found or not privado.fn_pode_ver_atendimento(v_m.atendimento_id) then
+    raise exception 'Mensagem não encontrada.' using errcode = '42501';
+  end if;
+  if v_m.tipo <> 'audio' then raise exception 'Só áudios são transcritos.' using errcode = '22023'; end if;
+  if char_length(coalesce(btrim(p_texto), '')) not between 1 and 20000 then
+    raise exception 'Transcrição vazia ou longa demais.' using errcode = '22023';
+  end if;
+  update public.mensagens set transcricao = btrim(p_texto), transcrito_em = now()
+   where id = p_mensagem_id and transcricao is null;
+  return found;
+end $$;
 
 -- 4.5 Ao inserir mensagem: atualiza prévia, horário e contador de não lidas do ticket
 create or replace function privado.fn_mensagem_apos_inserir()
@@ -3406,6 +3496,7 @@ end $$;
 
 -- Favoritas: o dono é sempre quem está logado (a função só existe a partir daqui)
 alter table public.mensagens_favoritas alter column usuario_id set default privado.fn_usuario_atual_id();
+alter table public.lembretes alter column usuario_id set default privado.fn_usuario_atual_id();
 
 -- 5.14 Mensagens agendadas ----------------------------------------------------
 -- Primeiro nome do contato para {{nome}} (nome que é só telefone vira vazio)
@@ -3925,6 +4016,10 @@ grant select                        on public.mensagens to authenticated;
 grant insert (atendimento_id, conteudo, resposta_a, midia_caminho, midia_mime, midia_nome, midia_tamanho, encaminhada) on public.mensagens to authenticated;
 grant select, delete                on public.mensagens_favoritas to authenticated;
 grant insert (mensagem_id)          on public.mensagens_favoritas to authenticated;
+grant select, delete                on public.lembretes to authenticated;
+grant insert (titulo, detalhe, quando, urgencia, contato_id) on public.lembretes to authenticated;
+grant update (titulo, detalhe, quando, urgencia, contato_id, concluido_em, avisado_em) on public.lembretes to authenticated;
+grant select                        on public.pausas_dispensas to authenticated;
 grant select                        on public.agendamentos, public.agendamento_destinos to authenticated;
 
 grant select, delete                on public.convites to authenticated;
@@ -4004,6 +4099,7 @@ grant execute on function
   public.minhas_permissoes(), public.definir_perfil_acesso(uuid, uuid),
   public.salvar_inscricao_push(text, text, text, text), public.remover_inscricao_push(text), public.exportar_configuracao(), public.importar_configuracao(jsonb),
   public.aplicar_pacote(text, text, jsonb), public.remover_pacote(text, jsonb), public.pacotes_aplicados(),
+  public.dispensar_pausa(uuid, boolean), public.salvar_transcricao(uuid, text),
   public.fornecedor_eu(), public.fornecedor_empresas(), public.fornecedor_criar_empresa(text, text, uuid, int),
   public.fornecedor_atualizar_empresa(uuid, text, uuid, int, date, boolean), public.fornecedor_convite_admin(uuid, text),
   public.fornecedor_planos(), public.fornecedor_salvar_plano(uuid, text, numeric, numeric, boolean), public.minha_licenca(),
@@ -4051,6 +4147,8 @@ alter table public.webhook_registros     enable row level security;
 alter table public.registros_lgpd        enable row level security;
 alter table public.midias_remover        enable row level security;  -- sem políticas: só o backend
 alter table public.mensagens_favoritas   enable row level security;
+alter table public.lembretes             enable row level security;
+alter table public.pausas_dispensas      enable row level security;
 alter table public.agendamentos          enable row level security;
 alter table public.agendamento_destinos  enable row level security;
 alter table public.pausas_registro       enable row level security;
@@ -4090,7 +4188,8 @@ begin
                                'campos_personalizados','grupos_contatos','grupo_contato_membros',
                                'contato_vinculos','registros_lgpd','mensagens_favoritas','agendamentos',
                                'agendamento_destinos','pausas_registro','pausas_escala','presencas',
-                               'feriados','config_registros','menu_opcoes','perfis_acesso','modelos_pedidos','push_inscricoes')
+                               'feriados','config_registros','menu_opcoes','perfis_acesso','modelos_pedidos','push_inscricoes',
+                               'lembretes','pausas_dispensas')
   loop
     execute format('drop policy if exists %I on public.%I', p.policyname, p.tablename);
   end loop;
@@ -4336,6 +4435,22 @@ create policy favoritas_insert on public.mensagens_favoritas for insert to authe
                           and privado.fn_pode_ver_atendimento(m.atendimento_id)));
 create policy favoritas_delete on public.mensagens_favoritas for delete to authenticated
   using (usuario_id = (select privado.fn_usuario_atual_id()));
+
+-- LEMBRETES: cada pessoa vê e mexe só nos seus
+create policy lembretes_select on public.lembretes for select to authenticated
+  using (usuario_id = (select privado.fn_usuario_atual_id()));
+create policy lembretes_insert on public.lembretes for insert to authenticated
+  with check (usuario_id = (select privado.fn_usuario_atual_id()) and empresa_id = (select privado.fn_empresa_atual()));
+create policy lembretes_update on public.lembretes for update to authenticated
+  using (usuario_id = (select privado.fn_usuario_atual_id()))
+  with check (usuario_id = (select privado.fn_usuario_atual_id()));
+create policy lembretes_delete on public.lembretes for delete to authenticated
+  using (usuario_id = (select privado.fn_usuario_atual_id()));
+
+-- DISPENSAS DE PAUSA: o próprio atendente e os gestores veem; gravação só pela RPC dispensar_pausa
+create policy pausas_dispensas_select on public.pausas_dispensas for select to authenticated
+  using (empresa_id = (select privado.fn_empresa_atual())
+         and (usuario_id = (select privado.fn_usuario_atual_id()) or (select privado.fn_is_gestor())));
 
 -- AGENDAMENTOS: quem agendou e os gestores veem; criar e cancelar só por RPC
 create policy agendamentos_select on public.agendamentos for select to authenticated

@@ -355,11 +355,24 @@ let ultimoSom = 0;
  * (três notas subindo, repetidas). Respeita o "Desativar alertas sonoros" do menu do atendente.
  */
 let ultimoSomPausa = 0;
+/**
+ * Som do aviso de pausa (e dos lembretes): o MP3 da LigaZap em som/pausa.mp3 (≈5 s).
+ * Se o navegador bloquear o áudio (sem clique na página ainda), cai no toque sintetizado.
+ */
+let audioPausa = null;
 export function tocarAlertaPausa() {
   try { if (localStorage.getItem('ligazap.som') === 'off') return; } catch { /* sem armazenamento */ }
   const agora = Date.now();
-  if (agora - ultimoSomPausa < 2500) return;
+  if (agora - ultimoSomPausa < 4500) return;
   ultimoSomPausa = agora;
+  try {
+    audioPausa ??= Object.assign(new Audio(new URL('../som/pausa.mp3', import.meta.url).href), { preload: 'auto', volume: 1 });
+    audioPausa.currentTime = 0;
+    audioPausa.play().catch(() => tocarAlertaPausaSintetizado());
+  } catch { tocarAlertaPausaSintetizado(); }
+}
+
+function tocarAlertaPausaSintetizado() {
   try {
     audioCtx ??= new (window.AudioContext || window.webkitAudioContext)();
     const t0 = audioCtx.currentTime;

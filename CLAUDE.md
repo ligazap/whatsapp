@@ -16,7 +16,7 @@ também ficam em português.
 
 | Camada | Onde | Detalhes |
 |---|---|---|
-| Front-end | GitHub Pages: https://ligazap.github.io/whatsapp/ | HTML + Tailwind (gerado em `css/tailwind.css` por `npm run css`, config em `tailwind.config.cjs`) + ES Modules em `js/`. Publicado pelo workflow `.github/workflows/ci-pages.yml` (só `index.html`, `dashboard.html`, `fornecedor.html`, `supervisao.html`, `css/`, `js/`, `img/`, `.nojekyll`; ícone em `img/ligazap.svg`) |
+| Front-end | GitHub Pages: https://ligazap.github.io/whatsapp/ | HTML + Tailwind (gerado em `css/tailwind.css` por `npm run css`, config em `tailwind.config.cjs`) + ES Modules em `js/`. Publicado pelo workflow `.github/workflows/ci-pages.yml` (só `index.html`, `dashboard.html`, `fornecedor.html`, `supervisao.html`, `sw.js`, `manifest.webmanifest`, `css/`, `js/`, `img/`, `som/`, `.nojekyll`; ícone em `img/ligazap.svg`) |
 | Banco / Auth / Realtime | Supabase, projeto **"Liga WhatsApp"**, ref **`lcrypjoyqcjriplgoawh`** (sa-east-1) | `sql/schema.sql` + `sql/integracao.sql` |
 | Backend do webhook | Vercel, projeto **`whatsapp`**: https://whatsapp-ligazap.vercel.app/api/webhook | `backend/` (Root Directory = `backend`). Deploy automático a cada push na `main` |
 | WhatsApp | Meta Cloud API, app **Ligazap** (nome no painel da Meta; id `1646875792967465`) | Produção: WABA `1626804632516847`, número **+55 84 93300-5713** (phone_number_id `1543979222121419`) |
@@ -107,7 +107,7 @@ avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy co
 
 ### Testes (rode antes de todo commit que mexa no código)
 ```bash
-tests/sql/run.sh                 # banco: 306 de segurança + 160 de integração (Postgres local do hook)
+tests/sql/run.sh                 # banco: 306 de segurança + 181 de integração (Postgres local do hook)
 cd backend && npm test           # webhook: 55 testes, com Supabase falso e Meta simulada
 ```
 O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem.
@@ -433,3 +433,18 @@ select jobname, schedule, active from cron.job;
   (+ `meta_perfil_em`, `meta_perfil_erro`, que usa o `error_user_msg` da Meta). Pedido com a foto (data URL ≤ ~2 MB, 640 px) em
   `canais_perfil_pedidos` (só o backend lê; apagado após o envio). O nome exibido só muda pela Meta.
 - ✅ Topo do perfil do atendente: nome da empresa inteiro (até 2 linhas) + ramal; a função fica na dica e no cabeçalho do menu.
+- ✅ Aviso de pausa com o som da LigaZap (`som/pausa.mp3`, enviado pelo usuário; `tocarAlertaPausa` toca o MP3 e cai no toque
+  sintetizado se o navegador bloquear). Alerta da escala só com "Iniciar pausa agora" e "Postergar 5 min" (sem limite); **dispensar**
+  a pausa do dia é só de gestor (RPC `dispensar_pausa(escala, dispensar)`, tabela `pausas_dispensas`; botão em Configurações → Pausas
+  → escala). Pausa dispensada não alerta no painel nem pelo push.
+- ✅ Lembretes (aba com ícone de despertador, `js/lembretes.js`): tabela `lembretes` (cada um vê os seus; `usuario_id` padrão =
+  quem está logado; empresa forçada), urgência normal/alta/urgente (selo com bandeira), paciente opcional, concluir/adiar/editar.
+  Na hora: alerta central com o som da pausa + notificação; com o LigaZap fechado, push (entra em `reservar_alertas_pausa`, tag
+  `lembrete`, chave muda ao adiar). Contador na barra lateral e "Tarefas de hoje" na tela inicial.
+- ✅ Transcrição de áudio GRATUITA (aba com microfone, `js/transcricao.js` + `js/transcricao-worker.js` + `js/captura-worklet.js`):
+  Whisper (`onnx-community/whisper-{tiny|base|small}`) via Transformers.js 3.7.1 no próprio navegador (WebGPU ou WASM); o modelo
+  vem do huggingface.co uma vez e fica em cache; o áudio não sai do computador. Ativar/Desativar por usuário (localStorage).
+  Ligação no computador: microfone ("Você") + áudio do computador via `getDisplayMedia` ("Outra pessoa"); separa fala por energia,
+  descarta trechos de 25 s sem pausa (música/ruído) e o texto com marcas de música e as frases inventadas pelo Whisper
+  (`limparTexto`). Áudios do WhatsApp da conversa aberta: transcritos e gravados por `salvar_transcricao` em
+  `mensagens.transcricao` (aparece embaixo do áudio para a equipe). Neste ambiente de testes o huggingface.co é bloqueado.

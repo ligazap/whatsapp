@@ -39,6 +39,10 @@
       <button class="rail-btn ativo" data-view="atendimentos" title="Atendimentos"><span data-icone="mensagem"></span></button>
       <button class="rail-btn" data-view="contatos" title="Contatos"><span data-icone="usuarios"></span></button>
       <button class="rail-btn" data-view="relatorios" title="Relatórios"><span data-icone="grafico"></span></button>
+      <button class="rail-btn relative" data-view="lembretes" title="Lembretes"><span data-icone="alarme"></span>
+        <span id="rail-lembretes-badge" class="rail-badge hidden">0</span></button>
+      <button class="rail-btn relative" data-view="transcricao" title="Transcrição de áudio"><span data-icone="microfone"></span>
+        <span id="rail-transcricao-ponto" class="rail-ponto hidden" title="Transcrição ativa"></span></button>
       <button class="rail-btn" data-view="configuracoes" title="Configurações"><span data-icone="ajustes"></span></button>
       <div class="flex-1"></div>
       <button id="btn-tema" class="rail-btn" title="Alternar tema claro/escuro"><span data-icone="tema"></span></button>
@@ -151,6 +155,8 @@
             <button type="button" class="inicio-numero" data-inicio-grupo="naolidas">
               <span data-icone="sino" data-icone-classe="w-5 h-5"></span><b id="inicio-naolidas">0</b><small>Conversas não lidas</small></button>
           </div>
+
+          <div id="inicio-tarefas" class="inicio-tarefas hidden"></div>
 
           <p class="inicio-dica" id="inicio-dica">Escolha uma conversa na lista ao lado para responder.</p>
 
@@ -295,6 +301,113 @@
         </div>
       </div>
     </aside>
+
+    <!-- ================= Módulo Lembretes ================= -->
+    <section id="view-lembretes" class="hidden flex-1 min-w-0 flex flex-col min-h-0 bg-app">
+      <header class="modulo-topo">
+        <div class="min-w-0">
+          <h2 class="text-lg font-semibold">Lembretes</h2>
+          <p class="text-xs text-suave">Suas pendências com hora marcada. Na hora, o LigaZap toca o aviso e mostra uma notificação, mesmo minimizado.</p>
+        </div>
+      </header>
+      <div class="lembretes-grade">
+        <form id="form-lembrete" class="lembrete-form" autocomplete="off">
+          <h3 id="lembrete-form-titulo" class="text-base font-semibold">Novo lembrete</h3>
+          <div><label class="rotulo" for="lembrete-titulo">O que fazer</label>
+            <input id="lembrete-titulo" class="campo" maxlength="200" required placeholder="Ex.: Retornar o contato com o paciente" /></div>
+          <div><label class="rotulo" for="lembrete-detalhe">Detalhes (opcional)</label>
+            <textarea id="lembrete-detalhe" class="campo campo-sm resize-none" rows="3" maxlength="2000" placeholder="Ex.: Confirmar o horário do exame e pedir a carteirinha do convênio"></textarea></div>
+          <div class="grid grid-cols-2 gap-2">
+            <div><label class="rotulo" for="lembrete-data">Data</label><input id="lembrete-data" type="date" class="campo campo-sm" required /></div>
+            <div><label class="rotulo" for="lembrete-hora">Hora</label><input id="lembrete-hora" type="time" class="campo campo-sm" required /></div>
+          </div>
+          <div id="lembrete-atalhos" class="flex flex-wrap gap-1.5">
+            <button type="button" class="chip-filtro" data-quando="30min">Em 30 min</button>
+            <button type="button" class="chip-filtro" data-quando="1h">Em 1 hora</button>
+            <button type="button" class="chip-filtro" data-quando="fimdia">Hoje às 17h</button>
+            <button type="button" class="chip-filtro" data-quando="amanha9">Amanhã às 9h</button>
+          </div>
+          <div>
+            <span class="rotulo">Urgência</span>
+            <div id="lembrete-urgencias" class="urgencias" role="group" aria-label="Urgência">
+              <button type="button" class="urgencia-opcao urg-normal" data-urgencia="normal"><span data-icone="bandeira" data-icone-classe="w-4 h-4"></span>Normal</button>
+              <button type="button" class="urgencia-opcao urg-alta" data-urgencia="alta"><span data-icone="bandeira" data-icone-classe="w-4 h-4"></span>Alta</button>
+              <button type="button" class="urgencia-opcao urg-urgente" data-urgencia="urgente"><span data-icone="bandeira" data-icone-classe="w-4 h-4"></span>Urgente</button>
+            </div>
+          </div>
+          <div>
+            <label class="rotulo" for="lembrete-busca-contato">Paciente (opcional)</label>
+            <div id="lembrete-contato-escolhido"></div>
+            <input id="lembrete-busca-contato" class="campo campo-sm" placeholder="Buscar por nome ou telefone" />
+            <div id="lembrete-contatos" class="mt-1 space-y-0.5"></div>
+          </div>
+          <div class="flex justify-end gap-2 pt-1">
+            <button type="button" id="lembrete-cancelar" class="btn btn-secundario hidden">Cancelar edição</button>
+            <button id="lembrete-salvar" class="btn btn-primario">Criar lembrete</button>
+          </div>
+        </form>
+        <div class="min-w-0 flex flex-col min-h-0">
+          <div id="filtros-lembretes" class="flex flex-wrap gap-1.5 mb-3" role="tablist">
+            <button type="button" class="chip-filtro" data-filtro-lembretes="hoje">Hoje <span></span></button>
+            <button type="button" class="chip-filtro" data-filtro-lembretes="atrasados">Atrasados <span></span></button>
+            <button type="button" class="chip-filtro" data-filtro-lembretes="proximos">Próximos <span></span></button>
+            <button type="button" class="chip-filtro" data-filtro-lembretes="concluidos">Concluídos <span></span></button>
+          </div>
+          <div id="lista-lembretes" class="lista-lembretes"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= Módulo Transcrição de áudio ================= -->
+    <section id="view-transcricao" class="hidden flex-1 min-w-0 flex flex-col min-h-0 bg-app">
+      <header class="modulo-topo">
+        <div class="min-w-0 flex-1">
+          <h2 class="text-lg font-semibold">Transcrição de áudio</h2>
+          <p class="text-xs text-suave">Gratuita e feita no seu computador: o áudio não sai daqui. Transcreve as ligações e os áudios do WhatsApp.</p>
+        </div>
+        <label class="trans-chave">
+          <input id="trans-ativo" type="checkbox" class="sr-only" />
+          <span class="trans-chave-trilho"><span></span></span>
+          <span class="text-sm font-semibold">Transcrição ativada</span>
+        </label>
+      </header>
+      <div id="trans-corpo" class="trans-grade">
+        <aside class="trans-lado">
+          <section class="trans-cartao">
+            <h3><span data-icone="telefone" data-icone-classe="w-4 h-4"></span>Ligação no computador</h3>
+            <p class="text-xs text-suave">Transcreve o que é dito na ligação enquanto ela acontece. Continua com o LigaZap minimizado (não feche a aba).</p>
+            <label class="flex items-start gap-2 text-sm cursor-pointer">
+              <input id="trans-sistema" type="checkbox" class="w-4 h-4 mt-0.5" checked />
+              <span>Incluir o áudio do computador (a voz de quem liga)<br />
+                <small class="text-suave">O navegador pede para escolher o que compartilhar: prefira só a guia ou o aplicativo da ligação e marque "Compartilhar áudio". Músicas e vídeos de outras guias ficam de fora.</small></span>
+            </label>
+            <button type="button" id="trans-ligacao" class="btn btn-primario w-full justify-center"></button>
+            <p id="trans-ao-vivo" class="trans-ao-vivo hidden"><span></span>Captando e transcrevendo…</p>
+          </section>
+          <section class="trans-cartao">
+            <h3><span data-icone="mensagem" data-icone-classe="w-4 h-4"></span>Áudios do WhatsApp</h3>
+            <p class="text-xs text-suave">Com a transcrição ativada, os áudios das conversas que você abrir são transcritos sozinhos. O texto aparece embaixo do áudio, para toda a equipe.</p>
+          </section>
+          <section class="trans-cartao">
+            <h3><span data-icone="ajustes" data-icone-classe="w-4 h-4"></span>Qualidade</h3>
+            <select id="trans-modelo" class="campo campo-sm" aria-label="Modelo de voz"></select>
+            <p id="trans-estado" class="trans-estado"></p>
+            <p class="text-[11px] text-suave">Usa o Whisper, de código aberto. O modelo é baixado uma vez e fica guardado neste navegador. Funciona melhor no Chrome ou no Edge atualizados.</p>
+          </section>
+        </aside>
+        <section class="trans-texto">
+          <div class="trans-texto-topo">
+            <b>Transcrição da ligação</b>
+            <span id="trans-processando" class="text-xs text-suave hidden"><span class="spinner spinner-sm"></span> transcrevendo…</span>
+            <span class="flex-1"></span>
+            <button type="button" id="trans-copiar" class="btn btn-secundario btn-sm"><span data-icone="copiar" data-icone-classe="w-4 h-4"></span>Copiar</button>
+            <button type="button" id="trans-baixar" class="btn btn-secundario btn-sm"><span data-icone="arquivo" data-icone-classe="w-4 h-4"></span>Baixar .txt</button>
+            <button type="button" id="trans-limpar" class="btn btn-secundario btn-sm">Limpar</button>
+          </div>
+          <div id="trans-linhas" class="trans-linhas" aria-live="polite"></div>
+        </section>
+      </div>
+    </section>
 
     <!-- ================= Módulo Relatórios ================= -->
     <section id="view-relatorios" class="hidden flex-1 min-w-0 flex flex-col min-h-0 bg-app">

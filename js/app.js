@@ -25,6 +25,8 @@ import { inicializarAlteracoes, inicializarBusca, podeSair, limpar as limparAlte
 import { inicializarTextos, atualizarTextos } from './config/textos.js';
 import { inicializarRelatorios, mostrarRelatorios } from './relatorios.js';
 import { inicializarContatos, mostrarContatos, abrirFicha } from './contatos.js';
+import { inicializarLembretes, mostrarLembretes } from './lembretes.js';
+import { inicializarTranscricao, mostrarTranscricao } from './transcricao.js';
 import { inicializarMidias, htmlMidia, textoVisivel, hidratarMidias, abrirGaleria, limpar as limparAnexos } from './midias.js';
 import { alternarTema } from './tema.js';
 import { iniciarAlertaDemora } from './demora.js';
@@ -1574,13 +1576,15 @@ async function abrirAtendimentoPorId(id) {
 
 /** Alterna entre os módulos Atendimentos e Contatos. */
 function trocarView(v) {
-  for (const modulo of ['contatos', 'relatorios']) {
+  for (const modulo of ['contatos', 'relatorios', 'lembretes', 'transcricao']) {
     document.body.classList.toggle(`modo-${modulo}`, v === modulo);
     $(`view-${modulo}`).classList.toggle('hidden', v !== modulo);
   }
   document.querySelectorAll('.rail-btn[data-view]').forEach((b) => b.classList.toggle('ativo', b.dataset.view === v));
   if (v === 'contatos') mostrarContatos();
   if (v === 'relatorios') mostrarRelatorios();
+  if (v === 'lembretes') mostrarLembretes();
+  if (v === 'transcricao') mostrarTranscricao();
 }
 
 function abrirEdicaoContato() {
@@ -2036,7 +2040,7 @@ function vincularEventos() {
 
   document.querySelectorAll('.rail-btn[data-view]').forEach((b) => b.addEventListener('click', () => {
     const v = b.dataset.view;
-    if (['atendimentos', 'contatos', 'relatorios'].includes(v)) return trocarView(v);
+    if (['atendimentos', 'contatos', 'relatorios', 'lembretes', 'transcricao'].includes(v)) return trocarView(v);
     if (v === 'configuracoes' && (ehGestor() || pode('gerenciar_respostas'))) return abrirConfig();
     toast(`O módulo "${b.title}" chega na próxima etapa do projeto.`, 'info');
   }));
@@ -2119,6 +2123,20 @@ function vincularEventos() {
     abrirAtendimento: abrirAtendimentoPorId,
     agendar: (opcoes) => abrirAgendar(opcoes),
     iniciarConversa: (preset) => { trocarView('atendimentos'); abrirModalAtendimento(preset); },
+  });
+  inicializarLembretes({
+    perfil: () => estado.perfil,
+    abrirContato: async (id) => {
+      const { data } = await supabase.from('contatos').select('id, nome, ddi, numero_telefone, email, observacoes, criado_em, anonimizado_em').eq('id', id).maybeSingle();
+      if (data) abrirFicha(data);
+    },
+    irParaLembretes: () => trocarView('lembretes'),
+  });
+  inicializarTranscricao({
+    perfil: () => estado.perfil,
+    mensagens: () => estado.mensagens,
+    atual,
+    aoTranscrever: (m) => upsertMensagem(m),
   });
   $('form-convite').addEventListener('submit', enviarConvite);
   document.querySelectorAll('[data-config]').forEach((b) => b.addEventListener('click', () => trocarAbaConfig(b.dataset.config)));

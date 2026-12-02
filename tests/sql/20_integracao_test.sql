@@ -640,6 +640,95 @@ set role service_role;
 select count(*) as n5 from public.reservar_alertas_pausa() where usuario_id = :'u_push' and tag = 'pausa-fim' \gset
 reset role;
 select teste.ok('faltando 5 minutos para o fim da pausa: avisa', :n5 = 1);
+
+-- Pausa dispensada pelo gestor não gera aviso; atendente não dispensa
+update public.usuarios set status_online = true, pausa_motivo = null, pausa_motivo_id = null, pausa_desde = null, pausa_limite_min = null where id = :'u_push';
+set role service_role;
+insert into public.motivos (empresa_id, tipo, nome, duracao_max_min) values (:'emp', 'pausa', 'Café Dispensa', 10) returning id as mot_disp \gset
+insert into public.pausas_escala (empresa_id, usuario_id, motivo_id, horario, dias)
+values (:'emp', :'u_push', :'mot_disp', ((now() at time zone 'America/Fortaleza') - interval '1 minute')::time(0), '{1,2,3,4,5,6,7}')
+returning id as esc_disp \gset
+reset role;
+update public.usuarios set funcao = 'atendente' where email = 'sergio@loja-a.com';
+select set_config('request.jwt.claim.sub', teste.uid('sergio@loja-a.com'), false);
+set role authenticated;
+select teste.falha('atendente não dispensa a pausa (só gestor)', format($$select public.dispensar_pausa(%L)$$, :'esc_disp'), 'Apenas administradores e supervisores');
+reset role;
+update public.usuarios set funcao = 'admin' where email = 'sergio@loja-a.com';
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select teste.passa('gestor dispensa a pausa de hoje', format($$select public.dispensar_pausa(%L)$$, :'esc_disp'));
+select teste.ok('a dispensa aparece para a pessoa e para o gestor', (select count(*) = 1 from public.pausas_dispensas where escala_id = :'esc_disp'));
+reset role;
+set role service_role;
+select count(*) as n_disp from public.reservar_alertas_pausa() where usuario_id = :'u_push' and titulo = 'Hora da sua pausa: Café Dispensa' \gset
+reset role;
+select teste.ok('pausa dispensada não gera aviso no celular/computador', :n_disp = 0);
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select teste.passa('gestor desfaz a dispensa', format($$select public.dispensar_pausa(%L, false)$$, :'esc_disp'));
+reset role;
+delete from public.pausas_escala where id = :'esc_disp';
+
+-- Lembretes: cada pessoa só vê os seus; vencido gera aviso (uma vez por horário)
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select teste.passa('atendente cria um lembrete urgente', $$insert into public.lembretes (titulo, detalhe, quando, urgencia)
+  values ('Retornar a ligação do paciente', 'Confirmar o exame de amanhã', now() - interval '1 minute', 'urgente')$$);
+select teste.ok('o lembrete é da pessoa e da empresa dela (forçados pelo banco)',
+  (select usuario_id = :'u_push' and empresa_id = :'emp' from public.lembretes where titulo = 'Retornar a ligação do paciente'));
+select teste.falha('urgência inválida é recusada', $$insert into public.lembretes (titulo, quando, urgencia) values ('x', now(), 'altíssima')$$, 'check');
+select teste.falha('não cria lembrete em nome de outra pessoa', format($$insert into public.lembretes (titulo, quando, usuario_id) values ('x', now(), %L)$$, :'u_sergio'), 'permission denied');
+reset role;
+select set_config('request.jwt.claim.sub', teste.uid('sergio@loja-a.com'), false);
+set role authenticated;
+select teste.ok('outra pessoa da mesma empresa não vê o lembrete', (select count(*) = 0 from public.lembretes));
+update public.lembretes set concluido_em = now();
+reset role;
+select teste.ok('nem consegue concluir o lembrete dos outros',
+  (select concluido_em is null from public.lembretes where titulo = 'Retornar a ligação do paciente'));
+select teste.ok('lembrete vencido: há aviso pendente para o pg_cron', privado.fn_ha_alertas_pausa());
+set role service_role;
+select count(*) as nl1 from public.reservar_alertas_pausa() where usuario_id = :'u_push' and tag = 'lembrete' and titulo = 'URGENTE: Retornar a ligação do paciente' \gset
+select count(*) as nl2 from public.reservar_alertas_pausa() where usuario_id = :'u_push' and tag = 'lembrete' \gset
+reset role;
+select teste.ok('lembrete vencido avisa uma vez só', :nl1 = 1 and :nl2 = 0);
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+update public.lembretes set quando = now() - interval '10 seconds' where titulo = 'Retornar a ligação do paciente';
+reset role;
+set role service_role;
+select count(*) as nl3 from public.reservar_alertas_pausa() where usuario_id = :'u_push' and tag = 'lembrete' \gset
+reset role;
+select teste.ok('lembrete adiado avisa de novo no novo horário', :nl3 = 1);
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+update public.lembretes set concluido_em = now() where titulo = 'Retornar a ligação do paciente';
+reset role;
+set role service_role;
+select count(*) as nl4 from public.reservar_alertas_pausa() where tag = 'lembrete' \gset
+reset role;
+select teste.ok('lembrete concluído não avisa mais', :nl4 = 0);
+
+-- Transcrição de áudio: só em áudio, uma vez, por quem vê o atendimento
+set role service_role;
+insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, conteudo, tipo, status_leitura)
+values (:'ticket', 'cliente', 'Cliente', '🎤 Mensagem de voz', 'audio', 'entregue') returning id as msg_audio \gset
+insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, conteudo, tipo, status_leitura)
+values (:'ticket', 'cliente', 'Cliente', 'Texto comum', 'text', 'entregue') returning id as msg_texto \gset
+reset role;
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select teste.ok('transcrição do áudio gravada', public.salvar_transcricao(:'msg_audio', '  Bom dia, quero remarcar o exame.  '));
+select teste.ok('segunda transcrição não sobrescreve a primeira', not public.salvar_transcricao(:'msg_audio', 'Outro texto'));
+select teste.ok('a equipe vê a transcrição na mensagem', (select transcricao = 'Bom dia, quero remarcar o exame.' from public.mensagens where id = :'msg_audio'));
+select teste.falha('texto comum não recebe transcrição', format($$select public.salvar_transcricao(%L, 'x')$$, :'msg_texto'), 'Só áudios');
+select teste.falha('o painel não grava a transcrição direto na mensagem', format($$update public.mensagens set transcricao = 'x' where id = %L$$, :'msg_audio'), 'permission denied');
+reset role;
+select set_config('request.jwt.claim.sub', teste.uid('bruno@loja-b.com'), false);
+set role authenticated;
+select teste.falha('outra empresa não transcreve áudio de A', format($$select public.salvar_transcricao(%L, 'x')$$, :'msg_audio'), 'não encontrada');
+reset role;
 select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
 set role authenticated;
 select public.remover_inscricao_push('https://push.exemplo/abc');
