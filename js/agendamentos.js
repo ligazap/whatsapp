@@ -1,8 +1,9 @@
 /**
  * agendamentos.js
  * Mensagens agendadas para 1 ou mais contatos (vários: só admin e supervisor).
- *   • texto livre (com arquivo opcional): chega só a quem conversou nas últimas 24 h na hora do envio;
- *   • modelo aprovado: chega a todos. {{nome}} vira o primeiro nome de cada contato.
+ *   • sempre com modelo aprovado pela Meta (sem texto livre nem arquivo, para não arriscar o número):
+ *     chega a todos, mesmo fora da janela de 24 h. {{nome}} vira o primeiro nome de cada contato.
+ *   • ritmo de no máximo 60 por minuto (padrão 20) e quem pediu SAIR é pulado pelo banco.
  *   • repetição (todo dia, dias úteis, semanal, mensal) até uma data; ritmo de envio para listas grandes;
  *   • importação de contatos por planilha CSV (gestores) e edição enquanto o envio não começou.
  * O envio é feito pelo banco (pg_cron, a cada minuto) com a mesma fila das mensagens normais.
@@ -10,17 +11,14 @@
 import { supabase } from './supabase-client.js';
 import { escaparHtml, toast, abrirModal, fecharModal, formatarDataHora, debounce, formatarTelefone, confirmar, ic } from './utils.js';
 import { preencherSeletor, montarCampos, lerParametros, validarParametros } from './modelos.js';
-import { validarArquivo, nomeSeguro, tamanhoLegivel } from './midias.js';
 import { contatosDoCsv, variacoes } from './agendamentos-csv.js';
 
 const $ = (id) => document.getElementById(id);
 const MAX_CONTATOS = 500;
 let ctx = null;
 let destinos = new Map(); // contato_id → { id, nome, ddi, numero_telefone }
-let tipo = 'texto';
 let aba = 'proximas';
 let editandoId = null;
-let anexo = null; // { arquivo: File } (novo) ou { caminho, mime, nome, tamanho } (já enviado, na edição)
 
 export const REPETICAO = { nao: '', diario: 'Todo dia', dias_uteis: 'Dias úteis', semanal: 'Toda semana', mensal: 'Todo mês' };
 
@@ -44,19 +42,16 @@ export function inicializarAgendamentos(opcoes) {
     if (b) { destinos.delete(b.dataset.removerDestino); renderizarDestinos(); }
   });
   $('agendar-grupo').addEventListener('change', adicionarGrupo);
-  document.querySelectorAll('[data-tipo-agendamento]').forEach((b) => b.addEventListener('click', () => trocarTipo(b.dataset.tipoAgendamento)));
   $('agendar-canal').addEventListener('change', atualizarModelos);
   $('agendar-modelo').addEventListener('change', () => {
     const m = ctx.modelos().find((x) => x.id === $('agendar-modelo').value);
     montarCampos(m, $('agendar-campos'), $('agendar-previa'));
+    avisarMarketing(m);
   });
   document.querySelectorAll('[data-atalho-hora]').forEach((b) => b.addEventListener('click', () => definirQuando(b.dataset.atalhoHora)));
   $('form-agendar').addEventListener('submit', salvar);
   $('agendar-repetir').addEventListener('change', atualizarRepeticao);
   $('agendar-ritmo').addEventListener('change', atualizarRitmo);
-  $('agendar-anexar').addEventListener('click', () => $('agendar-arquivo').click());
-  $('agendar-arquivo').addEventListener('change', escolherArquivo);
-  $('agendar-anexo').addEventListener('click', (ev) => { if (ev.target.closest('[data-remover-anexo]')) { anexo = null; renderizarAnexo(); } });
   $('agendar-importar').addEventListener('click', () => $('agendar-csv').click());
   $('agendar-csv').addEventListener('change', importarCsv);
   document.querySelectorAll('[data-aba-agendadas]').forEach((b) => b.addEventListener('click', () => { aba = b.dataset.abaAgendadas; carregarLista(); }));
@@ -82,7 +77,6 @@ function definirQuando(atalho) {
 export async function abrirAgendar({ contatos = [], grupoId = null, editar = null } = {}) {
   destinos = new Map(contatos.map((c) => [c.id, c]));
   editandoId = editar?.id ?? null;
-  anexo = null;
   $('form-agendar').reset();
   $('titulo-agendar').textContent = editandoId ? 'Editar mensagem agendada' : 'Agendar mensagem';
   $('btn-salvar-agendamento').lastChild.textContent = editandoId ? 'Salvar alterações' : 'Agendar';
@@ -102,10 +96,10 @@ export async function abrirAgendar({ contatos = [], grupoId = null, editar = nul
     if (grupoId) { $('agendar-grupo').value = grupoId; await adicionarGrupo(); }
   }
   definirQuando('amanha9');
-  trocarTipo('texto');
+  $('agendar-ritmo').value = '20';
+  atualizarModelos();
   if (editar) preencherEdicao(editar);
   atualizarRepeticao();
-  renderizarAnexo();
   renderizarDestinos();
   abrirModal($('modal-agendar'));
 }
@@ -121,10 +115,9 @@ function preencherEdicao(a) {
   $('agendar-equipe').value = a.departamento_id ?? '';
   $('agendar-repetir').value = a.repetir ?? 'nao';
   $('agendar-ate').value = a.repetir_ate ?? '';
-  $('agendar-ritmo').value = String(a.por_minuto ?? 200);
-  if (a.midia_caminho) anexo = { caminho: a.midia_caminho, mime: a.midia_mime, nome: a.midia_nome, tamanho: a.midia_tamanho };
+  // Ritmos antigos (até 200 por minuto) passam ao mais próximo permitido
+  $('agendar-ritmo').value = String([5, 20, 60].find((v) => v >= Math.min(a.por_minuto ?? 20, 60)) ?? 20);
   if (a.tipo === 'modelo') {
-    trocarTipo('modelo');
     $('agendar-modelo').value = a.modelo_id ?? '';
     const m = ctx.modelos().find((x) => x.id === a.modelo_id);
     montarCampos(m, $('agendar-campos'), $('agendar-previa'));
@@ -132,8 +125,10 @@ function preencherEdicao(a) {
       el.value = a.parametros?.[i] ?? '';
       el.dispatchEvent(new Event('input'));
     });
+    avisarMarketing(m);
   } else {
-    $('agendar-texto').value = a.conteudo ?? '';
+    // Agendamento antigo de texto livre: para salvar, é preciso escolher um modelo aprovado
+    toast('Este agendamento foi criado com texto livre. Para salvar a alteração, escolha um modelo aprovado.', 'aviso', 7000);
   }
 }
 
@@ -155,39 +150,6 @@ function atualizarRitmo() {
   $('agendar-ritmo-dica').textContent = n < 2 ? '' : minutos <= 1
     ? `Os ${n} contatos recebem em cerca de 1 minuto.`
     : `Os ${n} contatos recebem ao longo de cerca de ${minutos} minutos. Um ritmo menor reduz o risco de bloqueio do número pelo WhatsApp.`;
-}
-
-// ---------------------------------------------------------------- arquivo anexo
-function escolherArquivo() {
-  const arquivo = $('agendar-arquivo').files?.[0];
-  $('agendar-arquivo').value = '';
-  if (!arquivo) return;
-  const problema = validarArquivo(arquivo);
-  if (problema) return toast(problema, 'aviso', 5000);
-  anexo = { arquivo };
-  renderizarAnexo();
-}
-
-function renderizarAnexo() {
-  const nome = anexo?.arquivo?.name ?? anexo?.nome;
-  const tam = anexo?.arquivo?.size ?? anexo?.tamanho;
-  $('agendar-anexo').innerHTML = anexo
-    ? `<span class="chip-destino">${ic('clipe')}${escaparHtml(nome ?? 'arquivo')}${tam ? ` · ${tamanhoLegivel(tam)}` : ''}
-        <button type="button" data-remover-anexo title="Remover arquivo">✕</button></span>`
-    : '';
-  $('agendar-anexar').classList.toggle('hidden', Boolean(anexo));
-}
-
-/** Envia o arquivo novo para o Storage (pasta de agendamentos da empresa) e devolve os dados para a RPC. */
-async function subirAnexo() {
-  if (!anexo) return {};
-  if (!anexo.arquivo) return { p_midia_caminho: anexo.caminho, p_midia_mime: anexo.mime, p_midia_nome: anexo.nome, p_midia_tamanho: anexo.tamanho };
-  const a = anexo.arquivo;
-  const caminho = `${ctx.empresaId()}/agendamentos/${crypto.randomUUID()}/${nomeSeguro(a.name)}`;
-  const { error } = await supabase.storage.from('midias').upload(caminho, a, { contentType: a.type, upsert: false });
-  if (error) throw new Error(`Não foi possível enviar o arquivo: ${error.message}`);
-  anexo = { caminho, mime: a.type, nome: a.name, tamanho: a.size }; // se a RPC falhar, não sobe de novo
-  return { p_midia_caminho: caminho, p_midia_mime: a.type, p_midia_nome: a.name, p_midia_tamanho: a.size };
 }
 
 // ---------------------------------------------------------------- planilha CSV
@@ -232,18 +194,14 @@ async function importarCsv() {
   toast(`${avisos.join(' · ')}.`, adicionados ? 'sucesso' : 'aviso', 7000);
 }
 
-function trocarTipo(t) {
-  tipo = t;
-  document.querySelectorAll('[data-tipo-agendamento]').forEach((b) => b.classList.toggle('ativa', b.dataset.tipoAgendamento === t));
-  $('agendar-texto-caixa').classList.toggle('hidden', t !== 'texto');
-  $('agendar-modelo-caixa').classList.toggle('hidden', t !== 'modelo');
-  $('agendar-texto').required = t === 'texto';
-  if (t === 'modelo') atualizarModelos();
+function avisarMarketing(m) {
+  $('agendar-marketing').classList.toggle('hidden', (m?.categoria ?? '') !== 'MARKETING');
 }
 
 function atualizarModelos() {
   preencherSeletor($('agendar-modelo'), ctx.modelos(), $('agendar-canal').value);
   montarCampos(null, $('agendar-campos'), $('agendar-previa'));
+  avisarMarketing(null);
 }
 
 function adicionar(c) {
@@ -312,38 +270,25 @@ async function salvar(ev) {
   if (repetir !== 'nao' && (!$('agendar-ate').value || $('agendar-ate').value < $('agendar-data').value)) {
     return falhar('Escolha até quando a mensagem se repete (depois do primeiro envio).');
   }
-  let modelo = null;
-  let params = null;
-  if (tipo === 'texto' && !$('agendar-texto').value.trim() && !anexo) return falhar('Escreva a mensagem ou anexe um arquivo.');
-  if (tipo === 'texto' && anexo && $('agendar-texto').value.trim().length > 1024) return falhar('Com arquivo, o texto (legenda) deve ter até 1024 caracteres.');
-  if (tipo === 'modelo') {
-    modelo = ctx.modelos().find((m) => m.id === $('agendar-modelo').value);
-    params = lerParametros($('agendar-campos'));
-    const problema = validarParametros(modelo, params);
-    if (problema) return falhar(problema);
-  }
+  const modelo = ctx.modelos().find((m) => m.id === $('agendar-modelo').value);
+  if (!modelo) return falhar('Escolha o modelo aprovado que será enviado.');
+  const params = lerParametros($('agendar-campos'));
+  const problema = validarParametros(modelo, params);
+  if (problema) return falhar(problema);
   const botao = $('btn-salvar-agendamento');
   botao.disabled = true;
-  let midia = {};
-  try {
-    if (tipo === 'texto') midia = await subirAnexo();
-  } catch (e) {
-    botao.disabled = false;
-    return falhar(e.message);
-  }
   const { error } = await supabase.rpc(editandoId ? 'editar_agendamento' : 'criar_agendamento', {
     ...(editandoId ? { p_agendamento_id: editandoId } : {}),
     p_enviar_em: quando.toISOString(),
     p_canal_id: $('agendar-canal').value,
     p_departamento_id: $('agendar-equipe').value || null,
     p_contatos: [...destinos.keys()],
-    p_conteudo: tipo === 'texto' ? $('agendar-texto').value.trim() : null,
-    p_modelo_id: modelo?.id ?? null,
+    p_conteudo: null,
+    p_modelo_id: modelo.id,
     p_parametros: params,
     p_repetir: repetir,
     p_repetir_ate: repetir === 'nao' ? null : $('agendar-ate').value,
-    p_por_minuto: destinos.size > 1 ? Number($('agendar-ritmo').value) : 200,
-    ...midia,
+    p_por_minuto: destinos.size > 1 ? Number($('agendar-ritmo').value) : 20,
   });
   botao.disabled = false;
   if (error) return falhar(error.message);

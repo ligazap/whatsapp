@@ -171,7 +171,10 @@
 
         <footer class="chat-rodape">
           <div id="aviso-janela" class="hidden aviso-janela">
-            <span data-icone="alarme" data-icone-classe="ic"></span>A janela de 24 h está fechada: o cliente não escreve há mais de 24 h. Pela regra da Meta, só é possível enviar um <strong>modelo aprovado</strong> (botão <span data-icone="documento" data-icone-classe="ic ic-so"></span>).
+            <span class="aviso-janela-icone" data-icone="cadeado" data-icone-classe="w-3.5 h-3.5"></span>
+            <span>A janela de 24 horas de atendimento está fechada. Pela política do WhatsApp Business, só é possível enviar um
+              <button type="button" class="aviso-janela-link" data-abrir-modelo>modelo de mensagem aprovado pela Meta</button>.
+              Quando o cliente responder, a conversa é liberada novamente.</span>
           </div>
           <div id="citacao-barra" class="citacao-barra hidden">
             <div class="min-w-0 flex-1">
@@ -252,7 +255,8 @@
             <input id="busca-respostas" type="search" placeholder="Pesquisar" autocomplete="off" />
             <span data-icone="busca" data-icone-classe="w-4 h-4 text-suave"></span>
           </label>
-          <div id="det-respostas" class="space-y-0.5"></div>
+          <div id="det-respostas-grupos" class="chips-grupos" role="tablist" aria-label="Grupos de respostas"></div>
+          <div id="det-respostas" class="lista-respostas"></div>
         </div>
       </div>
     </aside>
@@ -503,9 +507,8 @@
         <div id="agendar-ritmo-caixa" class="hidden">
           <label class="rotulo" for="agendar-ritmo">Ritmo de envio</label>
           <select id="agendar-ritmo" class="campo campo-sm">
-            <option value="200">O mais rápido possível (até 200 por minuto)</option>
+            <option value="20">20 contatos por minuto (recomendado)</option>
             <option value="60">60 contatos por minuto</option>
-            <option value="20">20 contatos por minuto</option>
             <option value="5">5 contatos por minuto</option>
           </select>
           <p id="agendar-ritmo-dica" class="dica"></p>
@@ -514,27 +517,24 @@
           <div><label class="rotulo" for="agendar-canal">Canal</label><select id="agendar-canal" class="campo campo-sm"></select></div>
           <div><label class="rotulo" for="agendar-equipe">Respostas vão para a equipe</label><select id="agendar-equipe" class="campo campo-sm"></select></div>
         </div>
-        <div class="abas" role="tablist">
-          <button type="button" class="aba ativa" data-tipo-agendamento="texto">Texto</button>
-          <button type="button" class="aba" data-tipo-agendamento="modelo">Modelo aprovado</button>
-        </div>
-        <div id="agendar-texto-caixa">
-          <textarea id="agendar-texto" rows="4" maxlength="4096" class="campo campo-sm resize-none" placeholder="Olá, {{nome}}! Lembramos que a sua consulta é amanhã, às 14h."></textarea>
-          <div class="flex flex-wrap items-center gap-2 mt-1.5">
-            <button type="button" id="agendar-anexar" class="btn btn-secundario btn-sm"><span data-icone="clipe" data-icone-classe="w-4 h-4"></span>Anexar arquivo</button>
-            <input id="agendar-arquivo" type="file" class="hidden"
-              accept="image/jpeg,image/png,audio/ogg,audio/mpeg,audio/mp4,audio/aac,video/mp4,video/3gpp,application/pdf,text/plain,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" />
-            <span id="agendar-anexo" class="text-xs"></span>
-          </div>
-          <p class="dica">{{nome}} vira o primeiro nome de cada contato. Com arquivo, o texto vai como legenda (até 1024 caracteres).
-            <b>Texto livre só chega a quem conversou com a empresa nas últimas 24 h</b> (regra do WhatsApp); para os demais, use um modelo aprovado.</p>
-        </div>
-        <div id="agendar-modelo-caixa" class="hidden space-y-2">
+        <div class="space-y-2">
+          <label class="rotulo" for="agendar-modelo">Modelo aprovado</label>
           <select id="agendar-modelo" class="campo campo-sm"></select>
+          <p id="agendar-marketing" class="config-alerta hidden"><span data-icone="alerta" data-icone-classe="ic"></span>Modelo de <b>marketing</b>: envie só para quem autorizou receber mensagens da empresa. Bloqueios e denúncias derrubam a qualidade do número e podem levar a Meta a restringir os envios.</p>
           <div id="agendar-campos" class="space-y-2"></div>
-          <p class="dica">Modelos chegam a todos, mesmo fora da janela de 24 h. Use {{nome}} em uma variável para incluir o primeiro nome.</p>
           <div class="previa-modelo"><span id="agendar-previa"></span></div>
+          <p class="dica">Mensagens agendadas usam sempre um modelo aprovado pela Meta, que chega mesmo fora da janela de 24 h. Use {{nome}} em uma variável para incluir o primeiro nome de cada contato.</p>
         </div>
+        <details class="boas-praticas">
+          <summary><span data-icone="info" data-icone-classe="ic"></span>Boas práticas para não ter o número restringido pela Meta</summary>
+          <ul>
+            <li>Envie só para pacientes que já são contatos da empresa e esperam receber a mensagem.</li>
+            <li>Prefira modelos de <b>utilidade</b> (lembretes, confirmações, resultados) aos de marketing.</li>
+            <li>Em listas grandes, use um ritmo menor: 20 contatos por minuto ou menos.</li>
+            <li>Quem respondeu SAIR é pulado automaticamente. Respeite também pedidos feitos por telefone (ficha do contato).</li>
+            <li>Acompanhe a qualidade do número em Configurações → Canais. Se cair, pause os envios em massa.</li>
+          </ul>
+        </details>
         <p id="erro-agendar" class="erro hidden" role="alert"></p>
         <div class="flex justify-end gap-2">
           <button type="button" class="btn btn-secundario" data-fechar-modal>Cancelar</button>
@@ -709,24 +709,26 @@
             <div>
               <span class="rotulo">Contatos vinculados</span>
               <div id="ficha-vinculos" class="space-y-1.5"></div>
-              <div class="mt-2 flex gap-1.5">
-                <input id="busca-vinculo" class="campo campo-sm flex-1" placeholder="Vincular: nome ou telefone" autocomplete="off" />
-                <input id="relacao-vinculo" class="campo campo-sm w-32" maxlength="40" placeholder="Relação (opcional)" />
+              <div class="mt-2 grid gap-1.5">
+                <input id="busca-vinculo" class="campo campo-sm" placeholder="Buscar contato por nome ou telefone" autocomplete="off" aria-label="Buscar contato para vincular" />
+                <input id="relacao-vinculo" class="campo campo-sm" maxlength="40" placeholder="Relação (opcional, ex.: responsável)" aria-label="Relação entre os contatos" />
               </div>
               <div id="resultado-vinculo" class="mt-1"></div>
               <p class="text-[11px] text-suave mt-1">Ex.: paciente e responsável, ou dois números da mesma pessoa.</p>
             </div>
             <div><span class="rotulo">Últimos atendimentos</span><div id="ficha-atendimentos" class="space-y-1"></div></div>
           </div>
-          <div class="md:col-span-2 flex flex-wrap gap-2 justify-end pt-1">
-            <span class="mr-auto flex flex-wrap gap-2">
-              <button id="btn-ficha-excluir" type="button" class="btn btn-secundario text-red-500">Excluir contato</button>
-              <button id="btn-ficha-exportar" type="button" class="btn btn-secundario" title="Baixa todos os dados que a empresa guarda deste contato (pedido do titular, LGPD)">Exportar dados</button>
-              <button id="btn-ficha-anonimizar" type="button" class="btn btn-secundario text-red-500" title="Apaga nome, telefone, e-mail, mensagens e arquivos; mantém só números para relatórios">Anonimizar</button>
-            </span>
-            <button id="btn-ficha-agendar" type="button" class="btn btn-secundario"><span data-icone="relogio" data-icone-classe="w-4 h-4"></span>Agendar</button>
-            <button id="btn-ficha-conversa" type="button" class="btn btn-secundario"><span data-icone="mensagem" data-icone-classe="w-4 h-4"></span>Conversar</button>
-            <button id="btn-salvar-ficha" type="submit" class="btn btn-primario">Salvar</button>
+          <div class="ficha-rodape md:col-span-2">
+            <div class="ficha-rodape-lgpd" aria-label="Dados do contato (LGPD)">
+              <button id="btn-ficha-exportar" type="button" class="ficha-acao" title="Baixa todos os dados que a empresa guarda deste contato (pedido do titular, LGPD)"><span data-icone="arquivo" data-icone-classe="w-3.5 h-3.5"></span>Exportar dados</button>
+              <button id="btn-ficha-anonimizar" type="button" class="ficha-acao perigo" title="Apaga nome, telefone, e-mail, mensagens e arquivos; mantém só números para relatórios"><span data-icone="cadeado" data-icone-classe="w-3.5 h-3.5"></span>Anonimizar</button>
+              <button id="btn-ficha-excluir" type="button" class="ficha-acao perigo"><span data-icone="fechar" data-icone-classe="w-3.5 h-3.5"></span>Excluir contato</button>
+            </div>
+            <div class="ficha-rodape-acoes">
+              <button id="btn-ficha-agendar" type="button" class="btn btn-secundario"><span data-icone="relogio" data-icone-classe="w-4 h-4"></span>Agendar</button>
+              <button id="btn-ficha-conversa" type="button" class="btn btn-secundario"><span data-icone="mensagem" data-icone-classe="w-4 h-4"></span>Conversar</button>
+              <button id="btn-salvar-ficha" type="submit" class="btn btn-primario">Salvar</button>
+            </div>
           </div>
         </form>
       </div>
@@ -954,14 +956,12 @@
             <input id="resposta-atalho" class="campo campo-sm w-40" maxlength="30" placeholder="atalho" pattern="[a-z0-9_\-]{1,30}" required />
             <span class="dica mt-0">letras minúsculas, números, - e _</span>
           </div>
-          <div class="flex gap-2 items-center">
-            <label class="text-xs text-suave w-14" for="resposta-grupo">Grupo</label>
-            <input id="resposta-grupo" class="campo campo-sm flex-1" maxlength="40" list="grupos-respostas" placeholder="Ex.: Agendamento, Exames (opcional)" />
-            <datalist id="grupos-respostas"></datalist>
-          </div>
-          <div class="flex gap-2 items-center">
-            <label class="text-xs text-suave w-14" for="resposta-equipe">Equipe</label>
-            <select id="resposta-equipe" class="campo campo-sm flex-1"></select>
+          <div class="grid sm:grid-cols-2 gap-2">
+            <div><label class="rotulo" for="resposta-grupo">Grupo (opcional)</label>
+              <input id="resposta-grupo" class="campo campo-sm" maxlength="40" list="grupos-respostas" placeholder="Ex.: Agendamento" />
+              <datalist id="grupos-respostas"></datalist></div>
+            <div><label class="rotulo" for="resposta-equipe">Equipe</label>
+              <select id="resposta-equipe" class="campo campo-sm"></select></div>
           </div>
           <label class="rotulo" for="resposta-conteudo">Texto da resposta</label>
           <textarea id="resposta-conteudo" rows="6" maxlength="4096" class="campo campo-sm resize-y" required
@@ -996,7 +996,7 @@
           <section class="config-bloco ">
             <div class="config-bloco-topo"><h5>Criar etiqueta</h5><p>Escolha um nome curto e uma cor. Para marcar um contato: ficha do contato → Etiquetas.</p></div>
             <form id="form-etiqueta" class="flex gap-2 items-center">
-          <input id="etiqueta-nome" class="campo campo-sm flex-1" maxlength="40" placeholder="Nova etiqueta (ex.: VIP, Retorno, Convênio)" required />
+          <input id="etiqueta-nome" class="campo campo-sm flex-1" maxlength="40" placeholder="Nome (ex.: VIP, Retorno)" required />
           <input id="etiqueta-cor" type="color" value="#53bdeb" class="w-10 h-9 rounded cursor-pointer" title="Cor" />
           <button class="btn btn-primario btn-sm">Criar</button>
         </form>
@@ -1017,7 +1017,7 @@
           <p class="config-bloco text-sm text-suave">Os motivos de <b>pausa</b> têm seção própria, com limite de tempo, horário e alertas: <b>Pessoas → Pausas</b>.</p>
           </div>
           <section class="config-bloco ">
-            <div class="config-bloco-topo"><h5>Adicionar motivo</h5><p>Escolha o tipo e escreva o nome.</p></div>
+            <div class="config-bloco-topo"><h5>Adicionar motivo</h5><p>Escreva o nome do motivo de encerramento.</p></div>
             <form id="form-motivo" class="flex flex-wrap gap-2 items-center">
           <input type="hidden" id="motivo-tipo" value="encerramento" />
           <input id="motivo-nome" class="campo campo-sm flex-1" maxlength="80" placeholder="Novo motivo" required />
@@ -1068,9 +1068,9 @@
         <div>
           <label class="rotulo" for="convite-funcao">Função</label>
           <select id="convite-funcao" class="campo">
-            <option value="atendente">Atendente: as próprias conversas e a fila das suas equipes</option>
-            <option value="supervisor">Supervisor: vê todos os atendimentos</option>
-            <option value="admin">Administrador: acesso total</option>
+            <option value="atendente">Atendente (próprias conversas e filas)</option>
+            <option value="supervisor">Supervisor (vê todos os atendimentos)</option>
+            <option value="admin">Administrador (acesso total)</option>
           </select>
         </div>
         <p id="erro-convite" class="erro hidden" role="alert"></p>
@@ -1122,11 +1122,15 @@
           </section>
           <section class="config-bloco">
             <div class="config-bloco-topo"><h5>Nova pausa</h5></div>
-            <form id="form-pausa" class="pausa-linha pausa-nova">
-              <input id="pausa-nova-nome" class="campo campo-sm" maxlength="80" required placeholder="Nome (ex.: Almoço)" />
-              <input id="pausa-nova-limite" class="campo campo-sm" type="number" min="1" max="480" placeholder="Limite (min)" />
-              <input id="pausa-nova-inicio" class="campo campo-sm" type="time" aria-label="Pode usar a partir de" />
-              <input id="pausa-nova-fim" class="campo campo-sm" type="time" aria-label="Pode usar até" />
+            <form id="form-pausa" class="pausa-nova">
+              <div><label class="rotulo" for="pausa-nova-nome">Nome</label>
+                <input id="pausa-nova-nome" class="campo campo-sm" maxlength="80" required placeholder="Ex.: Almoço" /></div>
+              <div><label class="rotulo" for="pausa-nova-limite">Limite (min)</label>
+                <input id="pausa-nova-limite" class="campo campo-sm" type="number" min="1" max="480" placeholder="Sem limite" /></div>
+              <div><label class="rotulo" for="pausa-nova-inicio">Pode usar das</label>
+                <input id="pausa-nova-inicio" class="campo campo-sm" type="time" /></div>
+              <div><label class="rotulo" for="pausa-nova-fim">Até</label>
+                <input id="pausa-nova-fim" class="campo campo-sm" type="time" /></div>
               <button class="btn btn-primario btn-sm">Criar pausa</button>
             </form>
           </section>
@@ -1201,8 +1205,8 @@
           <div class="grid sm:grid-cols-2 gap-2">
             <input id="canal-nome" class="campo campo-sm" maxlength="80" required placeholder="Nome (ex.: WhatsApp Principal)" />
             <input id="canal-numero" class="campo campo-sm" maxlength="30" required placeholder="Número (ex.: +55 84 4000-1000)" />
-            <input id="canal-phone-id" class="campo campo-sm font-mono" maxlength="40" inputmode="numeric" placeholder="Phone number ID" />
-            <input id="canal-waba" class="campo campo-sm font-mono" maxlength="40" inputmode="numeric" placeholder="ID da conta WhatsApp (WABA)" />
+            <input id="canal-phone-id" class="campo campo-sm" maxlength="40" inputmode="numeric" placeholder="Phone number ID" />
+            <input id="canal-waba" class="campo campo-sm" maxlength="40" inputmode="numeric" placeholder="ID da conta WhatsApp (WABA)" />
           </div>
           <div class="flex justify-end"><button class="btn btn-primario btn-sm">Criar canal</button></div>
         </form>
@@ -1324,7 +1328,7 @@
             <form id="form-modelo-novo" class="space-y-2">
               <div><label class="rotulo" for="mod-titulo">Nome do modelo</label>
                 <input id="mod-titulo" class="campo campo-sm" maxlength="80" required placeholder="Ex.: Lembrete de consulta" />
-                <p class="dica">Na Meta fica como <code id="mod-nome"></code></p></div>
+                <p class="dica">Na Meta fica como <code id="mod-nome" class="codigo-nome">—</code></p></div>
               <div><span class="rotulo">Categoria</span>
                 <div class="grid grid-cols-2 gap-2">
                   <label class="mod-cat"><input type="radio" name="mod-categoria" value="UTILITY" checked /> <span><b>Utilidade</b><small>Lembretes, confirmações, resultados e avisos do atendimento.</small></span></label>

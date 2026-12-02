@@ -154,9 +154,30 @@ set role service_role;
 insert into public.atendimentos (empresa_id, contato_id, canal_id, status, ultima_msg_cliente_em) values (:'emp', :'c_joana', :'canal', 'encerrado', now() - interval '2 hours');
 reset role;
 
+-- Agendamento de texto livre/arquivo criado antes da regra "só modelo": entra direto na tabela,
+-- para continuar testando o envio dos agendamentos antigos que ainda existem
+create or replace function teste.agendar_legado(p_email text, p_canal uuid, p_contatos uuid[], p_texto text,
+  p_enviar_em timestamptz default now() + interval '1 hour', p_por_minuto int default 200, p_repetir text default 'nao',
+  p_repetir_ate date default null, p_midia text default null, p_mime text default null, p_nome text default null, p_tam bigint default null)
+returns uuid language plpgsql as $f$
+declare v_u public.usuarios; v_id uuid;
+begin
+  select * into v_u from public.usuarios where email = p_email;
+  insert into public.agendamentos (empresa_id, criado_por, canal_id, enviar_em, tipo, conteudo, repetir, repetir_ate, por_minuto,
+                                   midia_caminho, midia_mime, midia_nome, midia_tamanho)
+  values (v_u.empresa_id, v_u.id, p_canal, p_enviar_em, 'texto', nullif(btrim(coalesce(p_texto, '')), ''), p_repetir,
+          case when p_repetir <> 'nao' then p_repetir_ate end, p_por_minuto, p_midia, p_mime, p_nome, p_tam)
+  returning id into v_id;
+  update public.agendamentos set serie_id = v_id where id = v_id;
+  insert into public.agendamento_destinos (agendamento_id, empresa_id, contato_id) select v_id, v_u.empresa_id, unnest(p_contatos);
+  return v_id;
+end $f$;
+
+select teste.agendar_legado('ana@loja-a.com', :'canal', array[:'c_joana', :'c_pedro']::uuid[], 'Olá {{nome}}, lembrete da sua consulta amanhã.') as ag_texto \gset
 select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
 set role authenticated;
-select public.criar_agendamento(now() + interval '1 hour', :'canal', null, array[:'c_joana', :'c_pedro']::uuid[], 'Olá {{nome}}, lembrete da sua consulta amanhã.') as ag_texto \gset
+select teste.falha('agendamento de texto livre é recusado (só modelo aprovado)',
+  format($$select public.criar_agendamento(now() + interval '1 hour', %L, null, array[%L]::uuid[], 'Olá!')$$, :'canal', :'c_joana'), 'modelo aprovado');
 select public.criar_agendamento(now() + interval '1 hour', :'canal', null, array[:'c_pedro']::uuid[], null, :'modelo', array['{{nome}}', 'A1']) as ag_modelo \gset
 select teste.falha('agendamento no passado é recusado', format($$select public.criar_agendamento(now() - interval '1 day', %L, null, array[%L]::uuid[], 'x')$$, :'canal', :'c_joana'), 'futuro');
 select teste.falha('modelo com variáveis faltando é recusado', format($$select public.criar_agendamento(now() + interval '1 hour', %L, null, array[%L]::uuid[], null, %L, array['só uma'])$$, :'canal', :'c_joana', :'modelo'), 'variável');
@@ -201,7 +222,7 @@ select teste.ok('mensagem agendada é processada uma vez só',
 
 select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
 set role authenticated;
-select public.criar_agendamento(now() + interval '2 hours', :'canal', null, array[:'c_joana']::uuid[], 'cancelar') as ag_cancel \gset
+select public.criar_agendamento(now() + interval '2 hours', :'canal', null, array[:'c_joana']::uuid[], null, :'modelo', array['a', 'b']) as ag_cancel \gset
 select teste.passa('quem agendou cancela antes do envio', format($$select public.cancelar_agendamento(%L)$$, :'ag_cancel'));
 select teste.falha('não cancela o que já foi enviado', format($$select public.cancelar_agendamento(%L)$$, :'ag_texto'), 'já enviado');
 reset role;
@@ -221,29 +242,27 @@ insert into public.atendimentos (empresa_id, contato_id, canal_id, status, ultim
 reset role;
 select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
 set role authenticated;
-select public.criar_agendamento(now() + interval '1 hour', :'canal', null, array[:'c_joana']::uuid[], 'Primeira versão') as ag_ed \gset
-select teste.passa('quem agendou edita texto, contatos e ritmo antes do envio',
-  format($$select public.editar_agendamento(%L, now() + interval '2 hours', %L, null, array[%L, %L]::uuid[], 'Versão nova', null, null, 'nao', null, 1)$$,
-         :'ag_ed', :'canal', :'c_joana', :'c_lia'));
-select teste.ok('edição gravada (texto, 2 contatos, 1 por minuto)',
-  (select conteudo = 'Versão nova' and por_minuto = 1 and editado_em is not null from public.agendamentos where id = :'ag_ed')
+select public.criar_agendamento(now() + interval '1 hour', :'canal', null, array[:'c_joana']::uuid[], null, :'modelo', array['a', 'b']) as ag_ed \gset
+select teste.ok('ritmo padrão do agendamento é 20 por minuto', (select por_minuto = 20 from public.agendamentos where id = :'ag_ed'));
+select teste.passa('quem agendou edita variáveis, contatos e ritmo antes do envio',
+  format($$select public.editar_agendamento(%L, now() + interval '2 hours', %L, null, array[%L, %L]::uuid[], null, %L, array['Nova', 'B2'], 'nao', null, 1)$$,
+         :'ag_ed', :'canal', :'c_joana', :'c_lia', :'modelo'));
+select teste.ok('edição gravada (variáveis, 2 contatos, 1 por minuto)',
+  (select parametros = array['Nova', 'B2'] and por_minuto = 1 and editado_em is not null from public.agendamentos where id = :'ag_ed')
   and (select count(*) = 2 from public.agendamento_destinos where agendamento_id = :'ag_ed'));
 select teste.falha('repetir sem data final é recusado',
   format($$select public.criar_agendamento(now() + interval '1 hour', %L, null, array[%L]::uuid[], 'x', null, null, 'semanal')$$, :'canal', :'c_joana'), 'até quando');
 select teste.falha('repetição por mais de 1 ano é recusada',
   format($$select public.criar_agendamento(now() + interval '1 hour', %L, null, array[%L]::uuid[], 'x', null, null, 'diario', (current_date + 400))$$, :'canal', :'c_joana'), '1 ano');
-select teste.falha('ritmo acima de 200 por minuto é recusado',
-  format($$select public.criar_agendamento(now() + interval '1 hour', %L, null, array[%L]::uuid[], 'x', null, null, 'nao', null, 500)$$, :'canal', :'c_joana'), 'ritmo');
-select teste.falha('arquivo fora da pasta de agendamentos da empresa é recusado',
-  format($$select public.criar_agendamento(now() + interval '1 hour', %L, null, array[%L]::uuid[], null, null, null, 'nao', null, 200, %L, 'application/pdf')$$,
-         :'canal', :'c_joana', gen_random_uuid()::text || '/agendamentos/' || gen_random_uuid()::text || '/a.pdf'), 'Arquivo inválido');
-select teste.falha('arquivo junto com modelo é recusado',
-  format($$select public.criar_agendamento(now() + interval '1 hour', %L, null, array[%L]::uuid[], null, %L, array['a','b'], 'nao', null, 200, %L, 'application/pdf')$$,
-         :'canal', :'c_joana', :'modelo', :'emp' || '/agendamentos/' || gen_random_uuid()::text || '/a.pdf'), 'só vale para mensagens de texto');
-select :'emp' || '/agendamentos/' || gen_random_uuid()::text || '/folheto.pdf' as arq \gset
-select public.criar_agendamento(now() + interval '1 hour', :'canal', null, array[:'c_joana', :'c_lia']::uuid[], '  ', null, null,
-  'semanal', (current_date + 20), 200, :'arq', 'application/pdf', 'folheto.pdf', 2048) as ag_arq \gset
+select teste.falha('ritmo acima de 60 por minuto é recusado',
+  format($$select public.criar_agendamento(now() + interval '1 hour', %L, null, array[%L]::uuid[], null, %L, array['a','b'], 'nao', null, 200)$$, :'canal', :'c_joana', :'modelo'), 'ritmo');
+select teste.falha('agendamento com arquivo anexo é recusado',
+  format($$select public.criar_agendamento(now() + interval '1 hour', %L, null, array[%L]::uuid[], null, %L, array['a','b'], 'nao', null, 20, %L, 'application/pdf')$$,
+         :'canal', :'c_joana', :'modelo', :'emp' || '/agendamentos/' || gen_random_uuid()::text || '/a.pdf'), 'arquivo anexo');
 reset role;
+select :'emp' || '/agendamentos/' || gen_random_uuid()::text || '/folheto.pdf' as arq \gset
+select teste.agendar_legado('ana@loja-a.com', :'canal', array[:'c_joana', :'c_lia']::uuid[], '  ', now() + interval '1 hour', 200,
+  'semanal', (current_date + 20), :'arq', 'application/pdf', 'folheto.pdf', 2048) as ag_arq \gset
 select teste.ok('arquivo agendado: série começa nela mesma', (select serie_id = id and ocorrencia = 1 from public.agendamentos where id = :'ag_arq'));
 
 -- Atendente não edita o agendamento da Ana

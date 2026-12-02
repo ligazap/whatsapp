@@ -16,6 +16,7 @@ let respostas = [];
 let ctx = null;
 let sugestoes = [];
 let indice = 0;
+let grupoPainel = ''; // grupo escolhido nos chips do painel ('' = todos)
 let anexo = null; // { arquivo } novo ou { caminho, mime, nome, tamanho } já salvo (formulário das Configurações)
 
 /**
@@ -42,6 +43,12 @@ export function inicializarRespostas(opcoes) {
     escolher(Number(item.dataset.indice));
   });
   $('busca-respostas').addEventListener('input', renderizarPainel);
+  $('det-respostas-grupos').addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-grupo-painel]');
+    if (!b) return;
+    grupoPainel = b.dataset.grupoPainel;
+    renderizarPainel();
+  });
   $('det-respostas').addEventListener('click', (ev) => {
     const item = ev.target.closest('[data-resposta]');
     const r = respostas.find((x) => x.id === item?.dataset.resposta);
@@ -184,24 +191,33 @@ function escolher(i) {
 
 // ---------------------------------------------------------------- painel lateral
 function renderizarPainel() {
+  // Muitas respostas: chips por grupo (rolagem horizontal) + lista com rolagem própria, em vez de grupos empilhados
   const termo = $('busca-respostas').value.trim().toLowerCase();
-  const lista = visiveis().filter((r) => !termo || r.atalho.includes(termo)
-    || `${r.conteudo} ${r.grupo ?? ''}`.toLowerCase().includes(termo));
-  const grupos = agrupar(lista);
-  const item = (r) => `
+  const todas = visiveis();
+  const grupos = agrupar(todas);
+  if (grupoPainel && !grupos.some(([g]) => g === grupoPainel)) grupoPainel = '';
+  const chips = grupos.length > 1;
+  $('det-respostas-grupos').classList.toggle('hidden', !chips);
+  if (chips) {
+    $('det-respostas-grupos').innerHTML = [['', todas.length], ...grupos.map(([g, rs]) => [g, rs.length])]
+      .map(([g, n]) => `<button type="button" role="tab" class="chip-grupo ${g === grupoPainel ? 'ativo' : ''}" aria-selected="${g === grupoPainel}"
+        data-grupo-painel="${escaparHtml(g)}">${g ? escaparHtml(g) : 'Todas'} <span>${n}</span></button>`).join('');
+  }
+  // Na pesquisa, procura em todos os grupos
+  const lista = todas.filter((r) => (termo || !grupoPainel || nomeGrupo(r) === grupoPainel)
+    && (!termo || r.atalho.includes(termo) || `${r.conteudo} ${r.grupo ?? ''}`.toLowerCase().includes(termo)));
+  const mostrarGrupo = chips && (!grupoPainel || termo);
+  $('det-respostas').innerHTML = lista.length
+    ? lista.map((r) => `
         <button type="button" class="item-resposta" data-resposta="${r.id}" title="Inserir no campo de mensagem">
-          <span class="sugestao-atalho">/${escaparHtml(r.atalho)}</span>${r.midia_caminho ? ` <span title="Tem arquivo anexo">${ic('clipe', 'ic-so')}</span>` : ''}
-          <span class="sugestao-texto">${escaparHtml(r.conteudo.slice(0, 90))}${r.conteudo.length > 90 ? '…' : ''}</span>
-        </button>`;
-  $('det-respostas').innerHTML = !lista.length
-    ? `<p class="text-xs text-suave">${respostas.length ? 'Nada encontrado.' : 'Nenhuma resposta cadastrada.'}</p>`
-    : grupos.length === 1 && grupos[0][0] === GERAL
-      ? lista.map(item).join('')
-      : grupos.map(([g, rs]) => `
-        <details class="grupo-respostas" ${termo || grupos.length <= 3 ? 'open' : ''}>
-          <summary>${escaparHtml(g)} <span class="text-suave font-normal">(${rs.length})</span></summary>
-          ${rs.map(item).join('')}
-        </details>`).join('');
+          <span class="item-resposta-topo">
+            <span class="sugestao-atalho">/${escaparHtml(r.atalho)}</span>
+            ${r.midia_caminho ? `<span class="text-suave" title="Tem arquivo anexo">${ic('clipe', 'ic-so')}</span>` : ''}
+            ${mostrarGrupo ? `<span class="item-resposta-grupo">${escaparHtml(nomeGrupo(r))}</span>` : ''}
+          </span>
+          <span class="item-resposta-texto">${escaparHtml(r.conteudo)}</span>
+        </button>`).join('')
+    : `<p class="text-xs text-suave px-1 py-2">${respostas.length ? 'Nada encontrado.' : 'Nenhuma resposta cadastrada.'}</p>`;
 }
 
 // ---------------------------------------------------------------- configurações
@@ -221,7 +237,7 @@ function renderizarConfig() {
             <span class="sugestao-atalho">/${escaparHtml(r.atalho)}</span>
             ${r.departamento_id ? `<span class="selo-ag">só ${escaparHtml(nomeEquipe(r.departamento_id) ?? 'equipe')}</span>` : ''}
             ${r.midia_caminho ? `<span class="selo-ag">${ic('clipe')}${escaparHtml(r.midia_nome ?? 'arquivo')}</span>` : ''}
-            <span class="sugestao-texto whitespace-pre-wrap">${escaparHtml(r.conteudo)}</span>
+            <span class="item-resposta-texto mt-0.5" title="${escaparHtml(r.conteudo)}">${escaparHtml(r.conteudo)}</span>
           </div>
           ${gerencia ? `
             <button type="button" class="link text-xs" data-editar="${r.id}">Editar</button>

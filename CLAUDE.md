@@ -107,7 +107,7 @@ avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy co
 
 ### Testes (rode antes de todo commit que mexa no código)
 ```bash
-tests/sql/run.sh                 # banco: 305 de segurança + 136 de integração (Postgres local do hook)
+tests/sql/run.sh                 # banco: 305 de segurança + 137 de integração (Postgres local do hook)
 cd backend && npm test           # webhook: 53 testes, com Supabase falso e Meta simulada
 ```
 O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem.
@@ -396,3 +396,10 @@ select jobname, schedule, active from cron.job;
   (`departamentos.cor_identificacao`), selo do WhatsApp no avatar e barra de destaque à esquerda (selecionada/não lida).
 - ✅ Revisão de textos (dez/2026): ortografia, regência e coerência da interface e das mensagens de erro do banco
   ("equipe" no lugar de "departamento" na interface; "automaticamente" no lugar de "sozinho").
+- ✅ Agendamentos **só com modelo aprovado** (sem texto livre nem arquivo, para não arriscar o número): `privado.fn_validar_agendamento`
+  recusa sem `p_modelo_id` ou com arquivo; ritmo de 1 a 60 por minuto (padrão 20; os antigos podiam ir a 200). Os agendamentos
+  de texto já existentes continuam sendo enviados pelo pg_cron (testes usam `teste.agendar_legado`). O painel mostra aviso em
+  modelos de marketing e "Boas práticas" contra restrição do número.
+- ✅ Aviso da janela de 24 h no padrão do WhatsApp (amarelo-claro, link para o modelo) e campo de mensagem sem o bug de altura
+  0 px (`autoAjustarAltura` ignora campo escondido; rascunho some com a janela fechada). Mensagens predefinidas no painel com
+  chips por grupo e lista com rolagem própria. Ficha do contato com rodapé em duas partes (LGPD à esquerda, ações à direita).

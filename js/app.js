@@ -723,6 +723,9 @@ function renderizarCabecalho() {
     : 'Janela de 24 h fechada: use o botão de modelo';
   $('btn-emoji').disabled = pode && !janela;
   $('btn-modelo').classList.toggle('text-destaque', pode && !janela);
+  // Fora da janela, o rascunho não pode ser enviado: some do campo (e não fica cortado atrás do aviso)
+  if (pode && !janela) input.value = '';
+  autoAjustarAltura(input);
   if (!pode) {
     const textos = {
       pendente: 'Este atendimento está na fila. Assuma para responder ao cliente.',
@@ -1923,8 +1926,12 @@ function tratarStatusRealtime(status) {
 // Eventos de interface
 // ---------------------------------------------------------------------------
 function autoAjustarAltura(el) {
+  // Com o campo escondido, scrollHeight é 0: deixar a altura natural evita o campo com 0 px e o texto cortado
+  if (!el.offsetParent) { el.style.height = ''; el.style.overflowY = 'hidden'; return; }
   el.style.height = 'auto';
-  el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+  const alvo = Math.min(el.scrollHeight, 160);
+  el.style.height = `${alvo}px`;
+  el.style.overflowY = el.scrollHeight > 160 ? 'auto' : 'hidden';
 }
 
 function vincularEventos() {
@@ -1966,6 +1973,7 @@ function vincularEventos() {
   const input = $('input-mensagem');
   $('form-mensagem').addEventListener('submit', enviarMensagem);
   input.addEventListener('input', () => autoAjustarAltura(input));
+  document.querySelector('[data-abrir-modelo]')?.addEventListener('click', () => $('btn-modelo').click());
   input.addEventListener('keydown', (ev) => {
     if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); enviarMensagem(); }
   });

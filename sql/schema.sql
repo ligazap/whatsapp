@@ -3179,25 +3179,16 @@ begin
       raise exception 'A repetição pode durar no máximo 1 ano.' using errcode = '22023';
     end if;
   end if;
-  if coalesce(p_por_minuto, 200) not between 1 and 200 then
-    raise exception 'O ritmo de envio deve ser de 1 a 200 contatos por minuto.' using errcode = '22023';
+  -- Ritmo menor protege a qualidade do número na Meta (agendamentos antigos podiam ir até 200 por minuto)
+  if coalesce(p_por_minuto, 20) not between 1 and 60 then
+    raise exception 'O ritmo de envio deve ser de 1 a 60 contatos por minuto.' using errcode = '22023';
   end if;
+  -- Agendamento só com modelo aprovado: texto livre e arquivo ficam de fora para não arriscar o número
   if p_midia_caminho is not null then
-    if p_modelo_id is not null then
-      raise exception 'Arquivo anexo só vale para mensagens de texto.' using errcode = '22023';
-    end if;
-    if split_part(p_midia_caminho, '/', 1) <> v_eu.empresa_id::text
-       or split_part(p_midia_caminho, '/', 2) <> 'agendamentos'
-       or privado.fn_uuid_ou_nulo(split_part(p_midia_caminho, '/', 3)) is null
-       or split_part(p_midia_caminho, '/', 4) = '' or split_part(p_midia_caminho, '/', 5) <> '' then
-      raise exception 'Arquivo inválido.' using errcode = '22023';
-    end if;
-    if coalesce(p_midia_mime, '') = '' then
-      raise exception 'Tipo do arquivo não informado.' using errcode = '22023';
-    end if;
-    if char_length(coalesce(v_texto, '')) > 1024 then
-      raise exception 'Com arquivo, o texto (legenda) deve ter até 1024 caracteres.' using errcode = '22023';
-    end if;
+    raise exception 'Agendamentos não aceitam arquivo anexo: use um modelo aprovado.' using errcode = '22023';
+  end if;
+  if p_modelo_id is null then
+    raise exception 'Escolha um modelo aprovado: mensagens agendadas usam sempre um modelo aprovado pela Meta.' using errcode = '22023';
   end if;
   if p_modelo_id is not null then
     select * into v_modelo from public.modelos_mensagem where id = p_modelo_id and empresa_id = v_eu.empresa_id;
@@ -3207,8 +3198,6 @@ begin
     if coalesce(array_length(p_parametros, 1), 0) <> v_modelo.qtd_parametros then
       raise exception 'O modelo "%" precisa de % variável(is).', v_modelo.nome, v_modelo.qtd_parametros using errcode = '22023';
     end if;
-  elsif v_texto is null and p_midia_caminho is null then
-    raise exception 'Escreva a mensagem, anexe um arquivo ou escolha um modelo.' using errcode = '22023';
   end if;
 end $$;
 
@@ -3218,7 +3207,7 @@ drop function if exists public.criar_agendamento(timestamptz, uuid, uuid, uuid[]
 create or replace function public.criar_agendamento(
   p_enviar_em timestamptz, p_canal_id uuid, p_departamento_id uuid, p_contatos uuid[],
   p_conteudo text default null, p_modelo_id uuid default null, p_parametros text[] default null,
-  p_repetir text default 'nao', p_repetir_ate date default null, p_por_minuto int default 200,
+  p_repetir text default 'nao', p_repetir_ate date default null, p_por_minuto int default 20,
   p_midia_caminho text default null, p_midia_mime text default null, p_midia_nome text default null,
   p_midia_tamanho bigint default null
 ) returns uuid language plpgsql security definer set search_path = '' as $$
@@ -3238,7 +3227,7 @@ begin
           case when p_modelo_id is null then 'texto' else 'modelo' end,
           case when p_modelo_id is null then v_texto end, p_modelo_id, p_parametros,
           coalesce(p_repetir, 'nao'), case when coalesce(p_repetir, 'nao') <> 'nao' then p_repetir_ate end,
-          coalesce(p_por_minuto, 200), v_midia, case when v_midia is not null then p_midia_mime end,
+          coalesce(p_por_minuto, 20), v_midia, case when v_midia is not null then p_midia_mime end,
           case when v_midia is not null then left(p_midia_nome, 200) end, case when v_midia is not null then p_midia_tamanho end)
   returning id into v_id;
   update public.agendamentos set serie_id = v_id where id = v_id;
@@ -3251,7 +3240,7 @@ end $$;
 create or replace function public.editar_agendamento(
   p_agendamento_id uuid, p_enviar_em timestamptz, p_canal_id uuid, p_departamento_id uuid, p_contatos uuid[],
   p_conteudo text default null, p_modelo_id uuid default null, p_parametros text[] default null,
-  p_repetir text default 'nao', p_repetir_ate date default null, p_por_minuto int default 200,
+  p_repetir text default 'nao', p_repetir_ate date default null, p_por_minuto int default 20,
   p_midia_caminho text default null, p_midia_mime text default null, p_midia_nome text default null,
   p_midia_tamanho bigint default null
 ) returns void language plpgsql security definer set search_path = '' as $$
@@ -3280,7 +3269,7 @@ begin
     tipo = case when p_modelo_id is null then 'texto' else 'modelo' end,
     conteudo = case when p_modelo_id is null then v_texto end, modelo_id = p_modelo_id, parametros = p_parametros,
     repetir = coalesce(p_repetir, 'nao'), repetir_ate = case when coalesce(p_repetir, 'nao') <> 'nao' then p_repetir_ate end,
-    por_minuto = coalesce(p_por_minuto, 200), midia_caminho = v_midia,
+    por_minuto = coalesce(p_por_minuto, 20), midia_caminho = v_midia,
     midia_mime = case when v_midia is not null then p_midia_mime end,
     midia_nome = case when v_midia is not null then left(p_midia_nome, 200) end,
     midia_tamanho = case when v_midia is not null then p_midia_tamanho end,

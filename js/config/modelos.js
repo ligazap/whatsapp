@@ -83,7 +83,7 @@ async function criar(ev) {
   if (error) { erro.textContent = error.message; erro.classList.remove('hidden'); return; }
   $('form-modelo-novo').reset();
   renderizarExemplos();
-  $('mod-nome').textContent = '';
+  $('mod-nome').textContent = '—';
   toast('Modelo enviado para a Meta. A análise costuma levar de minutos a 24 h; a situação aparece na lista.', 'sucesso', 6000);
   setTimeout(carregarLista, 4000);
   await carregarLista();

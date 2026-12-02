@@ -302,10 +302,12 @@ async function carregarAtendimentosDaFicha() {
     .eq('contato_id', ficha.id).order('criado_em', { ascending: false }).limit(5);
   el.innerHTML = (data ?? []).map((a) => `
     <button type="button" class="ficha-atendimento" data-atendimento="${a.id}">
-      <span class="situacao situacao-${a.status}">${SITUACAO[a.status]}</span>
-      <b>${escaparHtml(a.codigo_ticket)}</b>
-      <span class="text-suave truncate">${escaparHtml(a.departamento?.nome ?? 'Fila geral')}${a.responsavel ? ` · ${escaparHtml(a.responsavel.nome)}` : ''}</span>
-      <span class="ml-auto text-suave shrink-0">${formatarDataHora(a.criado_em)}</span>
+      <span class="ficha-atendimento-topo">
+        <span class="situacao situacao-${a.status}">${SITUACAO[a.status]}</span>
+        <b>${escaparHtml(a.codigo_ticket)}</b>
+        <span class="ml-auto text-suave shrink-0">${formatarDataHora(a.criado_em)}</span>
+      </span>
+      <span class="ficha-atendimento-sub truncate">${escaparHtml(a.departamento?.nome ?? 'Fila geral')}${a.responsavel ? ` · ${escaparHtml(a.responsavel.nome)}` : ''}</span>
     </button>`).join('') || '<p class="text-xs text-suave">Nenhum atendimento que você possa ver.</p>';
 }
 
