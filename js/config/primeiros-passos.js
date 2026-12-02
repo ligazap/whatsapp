@@ -105,8 +105,8 @@ async function renderizarPacotes() {
           ${st.aplicado ? `<span class="pp-selo">${ic('check')}${st.em ? `Aplicado em ${new Date(st.em).toLocaleDateString('pt-BR')}` : 'Aplicado'}</span>` : ''}</div>
         <small>${escaparHtml(p.descricao)}</small>
         ${st.aplicado
-          ? `<button type="button" class="btn btn-secundario btn-sm mt-2 text-red-500" data-remover-pacote="${chave}" data-legado="${st.legado ? '1' : ''}">Remover pacote</button>`
-          : `<button type="button" class="btn btn-primario btn-sm mt-2" data-pacote="${chave}">Aplicar pacote</button>`}
+          ? `<button type="button" class="btn btn-secundario btn-sm text-red-500" data-remover-pacote="${chave}" data-legado="${st.legado ? '1' : ''}">Remover pacote</button>`
+          : `<button type="button" class="btn btn-primario btn-sm" data-pacote="${chave}">Aplicar pacote</button>`}
       </div>`;
   }).join('');
 }

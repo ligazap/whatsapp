@@ -965,7 +965,11 @@ body.modo-relatorios #painel-lista, body.modo-relatorios #painel-chat, body.modo
 .pp-marca { width: 24px; height: 24px; border-radius: 999px; display: grid; place-items: center; flex-shrink: 0; font-size: .8rem; font-weight: 800;
   border: 2px solid rgb(var(--cor-borda)); color: rgb(var(--texto-no-destaque)); }
 .pp-item.feito .pp-marca { background: rgb(var(--cor-destaque)); border-color: rgb(var(--cor-destaque)); }
-.pp-pacote { padding: .75rem; border-radius: 10px; border: 1px solid rgb(var(--cor-borda)); }
+.pp-pacote { padding: .75rem; border-radius: 10px; border: 1px solid rgb(var(--cor-borda));
+  display: flex; flex-direction: column; align-items: flex-start; height: 100%; }
+/* Botão sempre no pé do cartão, alinhado entre os pacotes mesmo com descrições de tamanhos diferentes */
+.pp-pacote > .btn { margin-top: auto; }
+.pp-pacote > small { margin-bottom: .6rem; }
 .pp-pacote b { display: block; }
 .pp-pacote small { display: block; font-size: .74rem; color: rgb(var(--cor-suave)); line-height: 1.4; margin-top: .15rem; }
 .mod-cat { display: flex; gap: .5rem; align-items: flex-start; padding: .55rem .65rem; border-radius: 10px; border: 1px solid rgb(var(--cor-borda)); cursor: pointer; font-size: .82rem; }
