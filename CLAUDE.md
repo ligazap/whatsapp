@@ -107,7 +107,7 @@ avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy co
 
 ### Testes (rode antes de todo commit que mexa no código)
 ```bash
-tests/sql/run.sh                 # banco: 305 de segurança + 137 de integração (Postgres local do hook)
+tests/sql/run.sh                 # banco: 306 de segurança + 149 de integração (Postgres local do hook)
 cd backend && npm test           # webhook: 53 testes, com Supabase falso e Meta simulada
 ```
 O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem.
@@ -403,3 +403,15 @@ select jobname, schedule, active from cron.job;
 - ✅ Aviso da janela de 24 h no padrão do WhatsApp (amarelo-claro, link para o modelo) e campo de mensagem sem o bug de altura
   0 px (`autoAjustarAltura` ignora campo escondido; rascunho some com a janela fechada). Mensagens predefinidas no painel com
   chips por grupo e lista com rolagem própria. Ficha do contato com rodapé em duas partes (LGPD à esquerda, ações à direita).
+- ✅ Anonimização (LGPD) encerra os atendimentos em andamento (sem mensagem ao paciente) e cancela envios agendados;
+  `contatos.anonimizado_em` + trava em `privado.fn_atendimento_status` impedem reabrir, assumir ou transferir atendimento
+  de contato anonimizado. `perguntar(texto, {valor, exigir})` em `js/utils.js` substitui o `prompt()` nativo (variáveis e
+  "digite ANONIMIZAR").
+- ✅ Mensagens automáticas novas: `empresas.mensagem_transferencia` (ao mudar equipe/atendente, com {{equipe}}) e
+  `empresas.mensagem_encerramento` (ao finalizar, antes do NPS; não sai na inatividade); {{protocolo}} também na saudação.
+  Envio comum por `privado.fn_enviar_automatica` (só com a janela de 24 h aberta).
+- ✅ Pacotes prontos com Aplicar/Remover: RPCs `aplicar_pacote(chave, nome, config)` / `remover_pacote(chave, config)` /
+  `pacotes_aplicados()` (só admin) e tabela `pacotes_aplicados` (sem acesso direto; guarda ids criados e textos antes/depois).
+  Remover apaga o que o pacote criou; equipes com atendimentos e motivos já usados ficam (motivos desativados); textos voltam ao
+  anterior se ninguém os editou. Pacote aplicado antes do registro é reconhecido pelas respostas iguais e removido por nome.
+  Núcleo da importação em `privado.fn_importar_configuracao` (devolve contagem e ids). Pacotes têm feriados nacionais fixos.

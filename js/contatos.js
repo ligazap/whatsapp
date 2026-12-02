@@ -8,7 +8,7 @@
  */
 import { supabase } from './supabase-client.js';
 import {
-  escaparHtml, toast, abrirModal, fecharModal, icone, iniciais, corAvatar, formatarTelefone, formatarDataHora, debounce, confirmar, ic } from './utils.js';
+  escaparHtml, toast, abrirModal, fecharModal, icone, iniciais, corAvatar, formatarTelefone, formatarDataHora, debounce, confirmar, ic, perguntar } from './utils.js';
 
 const $ = (id) => document.getElementById(id);
 const POR_PAGINA = 50;
@@ -108,7 +108,7 @@ async function carregarGrupos() {
 }
 
 const SELECAO_ATENDIMENTO = 'id, codigo_ticket, status, criado_em, atualizado_em, contato_id';
-const SELECAO_CONTATO = 'id, nome, ddi, numero_telefone, email, observacoes, criado_em';
+const SELECAO_CONTATO = 'id, nome, ddi, numero_telefone, email, observacoes, criado_em, anonimizado_em';
 
 async function carregar({ mais = false } = {}) {
   pagina = mais ? pagina + 1 : 0;
@@ -269,7 +269,11 @@ export async function abrirFicha(contato) {
   $('ficha-observacoes').value = contato.observacoes ?? '';
   $('btn-ficha-excluir').classList.toggle('hidden', !ctx.podeGerenciar());
   $('btn-ficha-exportar').classList.toggle('hidden', !ctx.ehAdmin());
-  $('btn-ficha-anonimizar').classList.toggle('hidden', !ctx.ehAdmin() || contato.nome === 'Titular anonimizado');
+  // Contato anonimizado: sem conversa, agendamento ou nova anonimização (o banco também bloqueia)
+  const anonimo = Boolean(contato.anonimizado_em) || contato.nome === 'Titular anonimizado';
+  $('btn-ficha-anonimizar').classList.toggle('hidden', !ctx.ehAdmin() || anonimo);
+  $('btn-ficha-conversa').classList.toggle('hidden', anonimo);
+  $('btn-ficha-agendar').classList.toggle('hidden', anonimo);
   carregarOptout(contato.id);
   $('busca-vinculo').value = '';
   $('relacao-vinculo').value = '';
@@ -437,7 +441,8 @@ async function exportarDados() {
 }
 
 async function anonimizar() {
-  const confirmacao = prompt(`Anonimizar ${ficha.nome}?\n\nO nome, o telefone, o e-mail, as observações, o texto de todas as mensagens e os arquivos serão apagados para sempre. Ficam só datas e números para os relatórios.\n\nPara confirmar, digite ANONIMIZAR:`);
+  const confirmacao = await perguntar(`Anonimizar ${ficha.nome}?\n\nO nome, o telefone, o e-mail, as observações, o texto de todas as mensagens e os arquivos serão apagados para sempre. Atendimentos em andamento são encerrados (sem mensagem ao paciente) e envios agendados para ele são cancelados. Ficam só datas e números para os relatórios. Para confirmar, digite ANONIMIZAR.`,
+    { ok: 'Anonimizar', perigo: true, exigir: 'ANONIMIZAR', placeholder: 'ANONIMIZAR', max: 20 });
   if (confirmacao?.trim().toUpperCase() !== 'ANONIMIZAR') return;
   const { data, error } = await supabase.rpc('anonimizar_contato', { p_contato_id: ficha.id });
   if (error) return toast(error.message, 'erro', 7000);

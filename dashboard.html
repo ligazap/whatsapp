@@ -1248,7 +1248,17 @@
           <section class="config-bloco ">
             <div class="config-bloco-topo"><h5>Saudação ao assumir</h5><p>Enviada quando um atendente assume uma conversa da fila.</p></div>
             <textarea id="saudacao-texto" rows="3" maxlength="1000" class="campo resize-none"
-              placeholder="Ex.: Olá {{cliente}}, meu nome é {{atendente}}. Como posso ajudar?"></textarea>
+              placeholder="Ex.: Olá {{cliente}}, meu nome é {{atendente}}. Seu protocolo é {{protocolo}}. Como posso ajudar?"></textarea>
+          </section>
+          <section class="config-bloco ">
+            <div class="config-bloco-topo"><h5>Aviso de transferência</h5><p>Enviado ao paciente quando a conversa muda de equipe ou de atendente, para ele saber que não foi esquecido.</p></div>
+            <textarea id="transferencia-texto" rows="3" maxlength="1000" class="campo resize-none"
+              placeholder="Ex.: {{cliente}}, estamos transferindo você para a equipe {{equipe}}. Em instantes alguém continua o seu atendimento."></textarea>
+          </section>
+          <section class="config-bloco ">
+            <div class="config-bloco-topo"><h5>Mensagem de encerramento</h5><p>Enviada quando o atendente finaliza a conversa (antes da pesquisa de satisfação). Não sai no encerramento por inatividade, que tem mensagem própria em Automações.</p></div>
+            <textarea id="encerramento-texto" rows="3" maxlength="1000" class="campo resize-none"
+              placeholder="Ex.: Seu atendimento foi finalizado. Protocolo: {{protocolo}}. Se precisar, é só mandar uma nova mensagem!"></textarea>
           </section>
           <section class="config-bloco ">
             <div class="config-bloco-topo"><h5>Posição na fila de espera</h5><p>Avisa o paciente da posição e atualiza quando ela melhora. Use <b>{{posicao}}</b>.</p></div>
@@ -1297,7 +1307,7 @@
           </section>
           <div class="config-grade">
           <section class="config-bloco">
-            <div class="config-bloco-topo"><h5>Começar com um pacote pronto</h5><p>Equipes, motivos, pausas, respostas, etiquetas, variáveis, menu de boas-vindas e textos para pacientes, de uma vez. Só acrescenta: o que já existe com o mesmo nome continua igual. Depois, ajuste o que quiser.</p></div>
+            <div class="config-bloco-topo"><h5>Começar com um pacote pronto</h5><p>Equipes, motivos, pausas, respostas, etiquetas, variáveis, menu de boas-vindas e textos para pacientes, de uma vez. Só acrescenta: o que já existe com o mesmo nome continua igual. Depois, ajuste o que quiser; se não gostar, use "Remover pacote".</p></div>
             <div id="pp-pacotes" class="grid sm:grid-cols-2 gap-2"></div>
           </section>
           <section class="config-bloco">

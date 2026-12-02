@@ -1320,3 +1320,10 @@ body.modo-relatorios #painel-lista, body.modo-relatorios #painel-chat, body.modo
 .codigo-nome { font-size: .72rem; padding: .05rem .35rem; border-radius: 5px; background: rgb(var(--cor-elevado)); }
 .pausa-nova .campo { height: 2.15rem; }
 #lista-respostas-config .item-resposta-texto { display: -webkit-box; }
+.zap-confirmar-campo { width: 100%; margin-top: .9rem; padding: .55rem .75rem; border-radius: 8px; font-size: .9rem;
+  border: 1px solid rgb(var(--cor-borda)); background: rgb(var(--cor-elevado)); color: rgb(var(--cor-texto)); outline: none; }
+.zap-confirmar-campo:focus { border-color: #008069; box-shadow: 0 0 0 2px rgb(0 128 105 / .2); }
+.zap-botao:disabled { opacity: .45; cursor: not-allowed; }
+.pp-pacote.aplicado { border-color: rgb(var(--cor-destaque) / .45); background: rgb(var(--cor-destaque) / .05); }
+.pp-selo { white-space: nowrap; display: inline-flex; align-items: center; font-size: .68rem; font-weight: 600; padding: .1rem .45rem; border-radius: 999px;
+  background: rgb(var(--cor-destaque) / .15); color: rgb(var(--cor-destaque-forte)); }

@@ -319,6 +319,11 @@ create index if not exists anotacoes_atendimento_idx on public.anotacoes (atendi
 -- Variáveis: {{atendente}} e {{cliente}} (primeiro nome). Vazio = desligada.
 alter table public.empresas add column if not exists saudacao_automatica text
   check (saudacao_automatica is null or char_length(saudacao_automatica) <= 1000);
+-- Mensagens automáticas de encerramento (ao finalizar) e de transferência (ao mudar de equipe/atendente)
+alter table public.empresas add column if not exists mensagem_encerramento text
+  check (mensagem_encerramento is null or char_length(mensagem_encerramento) <= 1000);
+alter table public.empresas add column if not exists mensagem_transferencia text
+  check (mensagem_transferencia is null or char_length(mensagem_transferencia) <= 1000);
 
 -- Quando o responsável atual assumiu (cronômetro do atendimento no painel)
 alter table public.atendimentos add column if not exists assumido_em timestamptz;
@@ -781,9 +786,27 @@ create table if not exists public.push_enviados (
 );
 create index if not exists push_enviados_em_idx on public.push_enviados (enviado_em);
 
+-- Pacotes prontos aplicados: o que cada pacote criou (ids) e os textos que ele substituiu, para poder remover depois.
+-- Sem acesso direto do painel: só pelas RPCs aplicar_pacote/remover_pacote/pacotes_aplicados (admin).
+create table if not exists public.pacotes_aplicados (
+  id           uuid primary key default gen_random_uuid(),
+  empresa_id   uuid not null references public.empresas (id) on delete cascade,
+  chave        text not null check (chave ~ '^[a-z0-9_]{1,40}$'),
+  nome         text not null check (char_length(nome) between 1 and 80),
+  aplicado_por uuid references public.usuarios (id) on delete set null,
+  aplicado_em  timestamptz not null default now(),
+  criados      jsonb not null default '{}',
+  textos_antes jsonb not null default '{}',
+  textos_pacote jsonb not null default '{}',
+  unique (empresa_id, chave)
+);
+create index if not exists pacotes_aplicados_usuario_idx on public.pacotes_aplicados (aplicado_por);
+
 -- Opt-out: o paciente pede para não receber mensagens programadas (agendamentos, lembretes, pesquisa).
 -- Conversas iniciadas por ele continuam sendo atendidas normalmente.
 alter table public.contatos add column if not exists opt_out_em timestamptz;
+-- Contato anonimizado (LGPD): nunca mais tem atendimento em andamento (trigger em fn_atendimento_status)
+alter table public.contatos add column if not exists anonimizado_em timestamptz;
 alter table public.contatos add column if not exists opt_out_origem text
   check (opt_out_origem is null or opt_out_origem in ('paciente', 'equipe'));
 alter table public.empresas add column if not exists optout_mensagem text
@@ -1018,6 +1041,11 @@ create trigger trg_contatos_atualizado
 create or replace function privado.fn_atendimento_status()
 returns trigger language plpgsql set search_path = '' as $$
 begin
+  -- Contato anonimizado não pode ter atendimento aberto (nem reaberto, assumido ou transferido)
+  if new.status <> 'encerrado'
+     and exists (select 1 from public.contatos c where c.id = new.contato_id and c.anonimizado_em is not null) then
+    raise exception 'Este contato foi anonimizado (LGPD) e não pode ter atendimento em andamento.' using errcode = '55000';
+  end if;
   if new.status = 'encerrado' and (tg_op = 'INSERT' or old.status is distinct from 'encerrado') then
     new.encerrado_em := now();
     new.nao_lidas := 0;
@@ -1713,6 +1741,7 @@ begin
     'formato', 'ligazap-configuracao', 'versao', 1, 'gerado_em', now(),
     'empresa', jsonb_strip_nulls(jsonb_build_object(
       'saudacao_automatica', v_e.saudacao_automatica, 'fila_mensagem', v_e.fila_mensagem, 'fila_intervalo_min', v_e.fila_intervalo_min,
+      'mensagem_encerramento', v_e.mensagem_encerramento, 'mensagem_transferencia', v_e.mensagem_transferencia,
       'horario_inicio', v_e.horario_inicio, 'horario_fim', v_e.horario_fim, 'dias_semana', v_e.dias_semana,
       'mensagem_fora_expediente', v_e.mensagem_fora_expediente, 'mensagem_feriado', v_e.mensagem_feriado,
       'nps_ativo', v_e.nps_ativo, 'nps_pergunta', v_e.nps_pergunta, 'nps_agradecimento', v_e.nps_agradecimento,
@@ -1739,24 +1768,25 @@ begin
       from public.menu_opcoes o join public.departamentos d on d.id = o.departamento_id where o.empresa_id = v_e.id), '[]'));
 end $$;
 
-create or replace function public.importar_configuracao(p_config jsonb)
+create or replace function privado.fn_importar_configuracao(p_emp uuid, p_config jsonb)
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
-  v_eu  public.usuarios := privado.fn_exigir_usuario();
-  v_emp uuid;
+  v_emp uuid := p_emp;
+  v_criados jsonb := '{}';
+  v_ids jsonb;
   e     jsonb := coalesce(p_config -> 'empresa', '{}');
   v_n   jsonb := '{}';
   c     int;
 begin
-  if v_eu.funcao <> 'admin' then raise exception 'Apenas administradores importam configurações.' using errcode = '42501'; end if;
   if coalesce(p_config ->> 'formato', '') <> 'ligazap-configuracao' then
     raise exception 'Arquivo não reconhecido: use um arquivo exportado pelo LigaZap ou um pacote pronto.' using errcode = '22023';
   end if;
-  v_emp := v_eu.empresa_id;
 
   -- Textos e opções da empresa: só os campos que vieram no arquivo
   update public.empresas set
     saudacao_automatica = case when e ? 'saudacao_automatica' then e ->> 'saudacao_automatica' else saudacao_automatica end,
+    mensagem_encerramento = case when e ? 'mensagem_encerramento' then e ->> 'mensagem_encerramento' else mensagem_encerramento end,
+    mensagem_transferencia = case when e ? 'mensagem_transferencia' then e ->> 'mensagem_transferencia' else mensagem_transferencia end,
     fila_mensagem = case when e ? 'fila_mensagem' then e ->> 'fila_mensagem' else fila_mensagem end,
     fila_intervalo_min = case when e ? 'fila_intervalo_min' then (e ->> 'fila_intervalo_min')::int else fila_intervalo_min end,
     horario_inicio = case when e ? 'horario_inicio' then (e ->> 'horario_inicio')::time else horario_inicio end,
@@ -1782,18 +1812,20 @@ begin
     select v_emp, btrim(x ->> 'nome'), coalesce(x ->> 'cor', '#00a884'), (x ->> 'horario_inicio')::time, (x ->> 'horario_fim')::time
     from jsonb_array_elements(coalesce(p_config -> 'equipes', '[]')) x
     where coalesce(btrim(x ->> 'nome'), '') <> ''
-    on conflict (empresa_id, nome) do nothing returning 1)
-  select count(*) into c from ins;
+    on conflict (empresa_id, nome) do nothing returning id)
+  select count(*), coalesce(jsonb_agg(id), '[]') into c, v_ids from ins;
   v_n := v_n || jsonb_build_object('equipes', c);
+  v_criados := v_criados || jsonb_build_object('departamentos', v_ids);
 
   with ins as (
     insert into public.motivos (empresa_id, tipo, nome, pesquisa_nps, duracao_max_min)
     select v_emp, x ->> 'tipo', btrim(x ->> 'nome'), coalesce((x ->> 'pesquisa_nps')::boolean, true), (x ->> 'duracao_max_min')::int
     from jsonb_array_elements(coalesce(p_config -> 'motivos', '[]')) x
     where x ->> 'tipo' in ('encerramento', 'pausa') and coalesce(btrim(x ->> 'nome'), '') <> ''
-    on conflict (empresa_id, tipo, nome) do nothing returning 1)
-  select count(*) into c from ins;
+    on conflict (empresa_id, tipo, nome) do nothing returning id)
+  select count(*), coalesce(jsonb_agg(id), '[]') into c, v_ids from ins;
   v_n := v_n || jsonb_build_object('motivos', c);
+  v_criados := v_criados || jsonb_build_object('motivos', v_ids);
 
   with ins as (
     insert into public.respostas_rapidas (empresa_id, atalho, conteudo, grupo, departamento_id)
@@ -1801,36 +1833,40 @@ begin
            (select d.id from public.departamentos d where d.empresa_id = v_emp and d.nome = x ->> 'equipe')
     from jsonb_array_elements(coalesce(p_config -> 'respostas', '[]')) x
     where coalesce(x ->> 'atalho', '') ~ '^[a-zA-Z0-9_-]{1,30}$' and coalesce(btrim(x ->> 'conteudo'), '') <> ''
-    on conflict (empresa_id, atalho) do nothing returning 1)
-  select count(*) into c from ins;
+    on conflict (empresa_id, atalho) do nothing returning id)
+  select count(*), coalesce(jsonb_agg(id), '[]') into c, v_ids from ins;
   v_n := v_n || jsonb_build_object('respostas', c);
+  v_criados := v_criados || jsonb_build_object('respostas_rapidas', v_ids);
 
   with ins as (
     insert into public.etiquetas (empresa_id, nome, cor_identificacao)
     select v_emp, btrim(x ->> 'nome'), coalesce(x ->> 'cor', '#00a884')
     from jsonb_array_elements(coalesce(p_config -> 'etiquetas', '[]')) x
     where coalesce(btrim(x ->> 'nome'), '') <> ''
-    on conflict (empresa_id, nome) do nothing returning 1)
-  select count(*) into c from ins;
+    on conflict (empresa_id, nome) do nothing returning id)
+  select count(*), coalesce(jsonb_agg(id), '[]') into c, v_ids from ins;
   v_n := v_n || jsonb_build_object('etiquetas', c);
+  v_criados := v_criados || jsonb_build_object('etiquetas', v_ids);
 
   with ins as (
     insert into public.campos_personalizados (empresa_id, rotulo, ordem)
     select v_emp, btrim(x ->> 'rotulo'), coalesce((x ->> 'ordem')::int, 0)
     from jsonb_array_elements(coalesce(p_config -> 'variaveis', '[]')) x
     where coalesce(btrim(x ->> 'rotulo'), '') <> ''
-    on conflict (empresa_id, rotulo) do nothing returning 1)
-  select count(*) into c from ins;
+    on conflict (empresa_id, rotulo) do nothing returning id)
+  select count(*), coalesce(jsonb_agg(id), '[]') into c, v_ids from ins;
   v_n := v_n || jsonb_build_object('variaveis', c);
+  v_criados := v_criados || jsonb_build_object('campos_personalizados', v_ids);
 
   with ins as (
     insert into public.feriados (empresa_id, data, nome, anual)
     select v_emp, (x ->> 'data')::date, btrim(x ->> 'nome'), coalesce((x ->> 'anual')::boolean, false)
     from jsonb_array_elements(coalesce(p_config -> 'feriados', '[]')) x
     where x ->> 'data' is not null and coalesce(btrim(x ->> 'nome'), '') <> ''
-    on conflict (empresa_id, data) do nothing returning 1)
-  select count(*) into c from ins;
+    on conflict (empresa_id, data) do nothing returning id)
+  select count(*), coalesce(jsonb_agg(id), '[]') into c, v_ids from ins;
   v_n := v_n || jsonb_build_object('feriados', c);
+  v_criados := v_criados || jsonb_build_object('feriados', v_ids);
 
   -- Menu: só se a empresa ainda não tem opções (não mistura dois menus)
   c := 0;
@@ -1841,11 +1877,158 @@ begin
       from jsonb_array_elements(coalesce(p_config -> 'menu', '[]')) with ordinality as t(x, o)
       join public.departamentos d on d.empresa_id = v_emp and d.nome = x ->> 'equipe'
       where coalesce(btrim(x ->> 'rotulo'), '') <> ''
-      limit 9 returning 1)
-    select count(*) into c from ins;
+      limit 9 returning id)
+    select count(*), coalesce(jsonb_agg(id), '[]') into c, v_ids from ins;
+    v_criados := v_criados || jsonb_build_object('menu_opcoes', v_ids);
   end if;
   v_n := v_n || jsonb_build_object('menu', c);
-  return v_n;
+  return jsonb_build_object('contagem', v_n, 'criados', v_criados);
+end $$;
+
+create or replace function public.importar_configuracao(p_config jsonb)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_eu public.usuarios := privado.fn_exigir_usuario();
+begin
+  if v_eu.funcao <> 'admin' then raise exception 'Apenas administradores importam configurações.' using errcode = '42501'; end if;
+  return privado.fn_importar_configuracao(v_eu.empresa_id, p_config) -> 'contagem';
+end $$;
+
+-- Textos da empresa que um pacote pode trocar (a remoção devolve o valor anterior se ninguém mexeu depois)
+create or replace function privado.fn_textos_empresa(p_emp uuid, p_chaves text[])
+returns jsonb language sql stable security definer set search_path = '' as $$
+  select coalesce(jsonb_object_agg(k, j -> k), '{}') from (select to_jsonb(e) j from public.empresas e where e.id = p_emp) x,
+         unnest(p_chaves) k where j ? k;
+$$;
+
+-- Aplica um pacote pronto e guarda o que ele criou. Aplicar de novo o mesmo pacote: recusado (remova antes).
+create or replace function public.aplicar_pacote(p_chave text, p_nome text, p_config jsonb)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_eu    public.usuarios := privado.fn_exigir_usuario();
+  v_chaves text[] := array(select jsonb_object_keys(coalesce(p_config -> 'empresa', '{}')));
+  v_antes jsonb;
+  v_r     jsonb;
+begin
+  if v_eu.funcao <> 'admin' then raise exception 'Apenas administradores aplicam pacotes.' using errcode = '42501'; end if;
+  if coalesce(p_chave, '') !~ '^[a-z0-9_]{1,40}$' or char_length(coalesce(btrim(p_nome), '')) not between 1 and 80 then
+    raise exception 'Pacote inválido.' using errcode = '22023';
+  end if;
+  if exists (select 1 from public.pacotes_aplicados where empresa_id = v_eu.empresa_id and chave = p_chave) then
+    raise exception 'Este pacote já está aplicado. Para aplicar de novo, remova-o antes.' using errcode = '23505';
+  end if;
+  v_antes := privado.fn_textos_empresa(v_eu.empresa_id, v_chaves);
+  v_r := privado.fn_importar_configuracao(v_eu.empresa_id, p_config);
+  insert into public.pacotes_aplicados (empresa_id, chave, nome, aplicado_por, criados, textos_antes, textos_pacote)
+  values (v_eu.empresa_id, p_chave, btrim(p_nome), v_eu.id, v_r -> 'criados', v_antes,
+          privado.fn_textos_empresa(v_eu.empresa_id, v_chaves));
+  return v_r -> 'contagem';
+end $$;
+
+-- Remove o que o pacote criou. Equipes e motivos já usados em atendimentos/pausas ficam (motivos são desativados)
+-- para não apagar histórico e relatórios. Textos voltam ao valor anterior se ninguém os alterou depois.
+-- Pacote aplicado antes deste controle (sem registro): remove os itens com o mesmo nome do pacote (respostas: mesmo texto).
+create or replace function public.remover_pacote(p_chave text, p_config jsonb default null)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_eu   public.usuarios := privado.fn_exigir_usuario();
+  v_emp  uuid := v_eu.empresa_id;
+  v_p    public.pacotes_aplicados;
+  v_cfg  jsonb := coalesce(p_config, '{}');
+  v_ids  jsonb;
+  v_n    jsonb := '{}';
+  v_mant int := 0;
+  c      int;
+  r      record;
+  k      text;
+begin
+  if v_eu.funcao <> 'admin' then raise exception 'Apenas administradores removem pacotes.' using errcode = '42501'; end if;
+  select * into v_p from public.pacotes_aplicados where empresa_id = v_emp and chave = p_chave for update;
+  if found then
+    v_ids := v_p.criados;
+  else
+    if v_cfg = '{}' then raise exception 'Pacote não encontrado.' using errcode = '22023'; end if;
+    v_ids := jsonb_build_object(
+      'departamentos', (select coalesce(jsonb_agg(d.id), '[]') from public.departamentos d where d.empresa_id = v_emp
+                         and d.nome in (select x ->> 'nome' from jsonb_array_elements(coalesce(v_cfg -> 'equipes', '[]')) x)),
+      'motivos', (select coalesce(jsonb_agg(m.id), '[]') from public.motivos m where m.empresa_id = v_emp
+                   and (m.tipo::text, m.nome) in (select x ->> 'tipo', x ->> 'nome' from jsonb_array_elements(coalesce(v_cfg -> 'motivos', '[]')) x)),
+      'respostas_rapidas', (select coalesce(jsonb_agg(rr.id), '[]') from public.respostas_rapidas rr where rr.empresa_id = v_emp
+                   and (rr.atalho, rr.conteudo) in (select lower(x ->> 'atalho'), x ->> 'conteudo' from jsonb_array_elements(coalesce(v_cfg -> 'respostas', '[]')) x)),
+      'etiquetas', (select coalesce(jsonb_agg(t.id), '[]') from public.etiquetas t where t.empresa_id = v_emp
+                   and t.nome in (select x ->> 'nome' from jsonb_array_elements(coalesce(v_cfg -> 'etiquetas', '[]')) x)),
+      'campos_personalizados', (select coalesce(jsonb_agg(cp.id), '[]') from public.campos_personalizados cp where cp.empresa_id = v_emp
+                   and cp.rotulo in (select x ->> 'rotulo' from jsonb_array_elements(coalesce(v_cfg -> 'variaveis', '[]')) x)),
+      'feriados', (select coalesce(jsonb_agg(f.id), '[]') from public.feriados f where f.empresa_id = v_emp
+                   and (f.data, f.nome) in (select (x ->> 'data')::date, x ->> 'nome' from jsonb_array_elements(coalesce(v_cfg -> 'feriados', '[]')) x)),
+      'menu_opcoes', (select coalesce(jsonb_agg(o.id), '[]') from public.menu_opcoes o where o.empresa_id = v_emp
+                   and o.rotulo in (select x ->> 'rotulo' from jsonb_array_elements(coalesce(v_cfg -> 'menu', '[]')) x)));
+  end if;
+
+  -- Itens simples: apaga
+  with d as (delete from public.respostas_rapidas where empresa_id = v_emp and id in (select (jsonb_array_elements_text(coalesce(v_ids -> 'respostas_rapidas', '[]')))::uuid) returning 1)
+  select count(*) into c from d; v_n := v_n || jsonb_build_object('respostas', c);
+  with d as (delete from public.menu_opcoes where empresa_id = v_emp and id in (select (jsonb_array_elements_text(coalesce(v_ids -> 'menu_opcoes', '[]')))::uuid) returning 1)
+  select count(*) into c from d; v_n := v_n || jsonb_build_object('menu', c);
+  with d as (delete from public.etiquetas where empresa_id = v_emp and id in (select (jsonb_array_elements_text(coalesce(v_ids -> 'etiquetas', '[]')))::uuid) returning 1)
+  select count(*) into c from d; v_n := v_n || jsonb_build_object('etiquetas', c);
+  with d as (delete from public.campos_personalizados where empresa_id = v_emp and id in (select (jsonb_array_elements_text(coalesce(v_ids -> 'campos_personalizados', '[]')))::uuid) returning 1)
+  select count(*) into c from d; v_n := v_n || jsonb_build_object('variaveis', c);
+  with d as (delete from public.feriados where empresa_id = v_emp and id in (select (jsonb_array_elements_text(coalesce(v_ids -> 'feriados', '[]')))::uuid) returning 1)
+  select count(*) into c from d; v_n := v_n || jsonb_build_object('feriados', c);
+
+  -- Motivos: apaga os nunca usados; os usados em atendimentos ou pausas são só desativados (relatórios intactos)
+  c := 0;
+  for r in select m.id, (exists (select 1 from public.atendimentos a where a.motivo_encerramento_id = m.id)
+                         or exists (select 1 from public.pausas_registro pr where pr.motivo_id = m.id)) as usado
+           from public.motivos m where m.empresa_id = v_emp
+            and m.id in (select (jsonb_array_elements_text(coalesce(v_ids -> 'motivos', '[]')))::uuid) loop
+    if r.usado then update public.motivos set ativo = false where id = r.id; v_mant := v_mant + 1;
+    else delete from public.motivos where id = r.id; c := c + 1; end if;
+  end loop;
+  v_n := v_n || jsonb_build_object('motivos', c);
+
+  -- Equipes: apaga só as que nunca tiveram atendimento
+  c := 0;
+  for r in select d.id, exists (select 1 from public.atendimentos a where a.departamento_id = d.id) as usado
+           from public.departamentos d where d.empresa_id = v_emp
+            and d.id in (select (jsonb_array_elements_text(coalesce(v_ids -> 'departamentos', '[]')))::uuid) loop
+    if r.usado then v_mant := v_mant + 1;
+    else delete from public.departamentos where id = r.id; c := c + 1; end if;
+  end loop;
+  v_n := v_n || jsonb_build_object('equipes', c);
+
+  -- Textos: volta ao valor anterior só se ainda estiver igual ao do pacote
+  if v_p.id is not null then
+    for k in select jsonb_object_keys(v_p.textos_pacote) loop
+      if privado.fn_textos_empresa(v_emp, array[k]) -> k is not distinct from v_p.textos_pacote -> k then
+        perform privado.fn_restaurar_texto_empresa(v_emp, k, v_p.textos_antes -> k);
+      end if;
+    end loop;
+    delete from public.pacotes_aplicados where id = v_p.id;
+  end if;
+  return v_n || jsonb_build_object('mantidos', v_mant);
+end $$;
+
+-- Devolve um campo de texto/opção da empresa ao valor anterior (só campos que pacotes podem trocar)
+create or replace function privado.fn_restaurar_texto_empresa(p_emp uuid, p_campo text, p_valor jsonb)
+returns void language plpgsql security definer set search_path = '' as $$
+begin
+  if p_campo not in ('saudacao_automatica', 'fila_mensagem', 'fila_intervalo_min', 'mensagem_fora_expediente', 'mensagem_feriado',
+                     'nps_pergunta', 'nps_agradecimento', 'inatividade_mensagem', 'menu_mensagem', 'optout_mensagem', 'optin_mensagem',
+                     'mensagem_encerramento', 'mensagem_transferencia', 'alerta_espera_min') then
+    return;
+  end if;
+  execute format('update public.empresas set %I = (jsonb_populate_record(null::public.empresas, jsonb_build_object(%L, $1))).%I where id = $2',
+                 p_campo, p_campo, p_campo) using p_valor, p_emp;
+end $$;
+
+-- Pacotes aplicados na empresa (para o painel mostrar Aplicar ou Remover)
+create or replace function public.pacotes_aplicados()
+returns table (chave text, nome text, aplicado_em timestamptz) language plpgsql stable security definer set search_path = '' as $$
+declare v_eu public.usuarios := privado.fn_exigir_usuario();
+begin
+  if v_eu.funcao <> 'admin' then raise exception 'Apenas administradores veem os pacotes.' using errcode = '42501'; end if;
+  return query select p.chave, p.nome, p.aplicado_em from public.pacotes_aplicados p where p.empresa_id = v_eu.empresa_id order by p.aplicado_em;
 end $$;
 
 -- 4.4l Alertas de pausa por Web Push --------------------------------------------
@@ -2555,6 +2738,35 @@ begin
   return jsonb_build_object('id', v_at.id, 'codigo', v_at.codigo_ticket, 'existente', v_existente);
 end $$;
 
+-- Helper interno: envia uma mensagem automática ("Automático") com as variáveis preenchidas.
+-- Só com a janela de 24 h aberta (fora dela a Meta recusaria o texto livre). Texto vazio = desligada.
+-- Variáveis: {{cliente}} (primeiro nome), {{atendente}} (codinome de p_eu), {{protocolo}}, {{equipe}}.
+create or replace function privado.fn_enviar_automatica(p_atendimento_id uuid, p_texto text, p_eu public.usuarios,
+  p_equipe text default null)
+returns boolean language plpgsql security definer set search_path = '' as $$
+declare
+  v_at      public.atendimentos;
+  v_cliente text;
+  v_texto   text := btrim(coalesce(p_texto, ''));
+begin
+  if v_texto = '' then return false; end if;
+  select * into v_at from public.atendimentos where id = p_atendimento_id;
+  if not found or v_at.ultima_msg_cliente_em is null or v_at.ultima_msg_cliente_em < now() - interval '24 hours' then
+    return false;
+  end if;
+  select nome into v_cliente from public.contatos where id = v_at.contato_id;
+  v_cliente := case when v_cliente ~ '^[+0-9 ()-]+$' then '' else split_part(btrim(v_cliente), ' ', 1) end;
+  v_texto := replace(v_texto, '{{cliente}}', v_cliente);
+  v_texto := replace(v_texto, '{{atendente}}', coalesce(nullif(btrim(p_eu.codinome), ''), p_eu.nome, ''));
+  v_texto := replace(v_texto, '{{protocolo}}', coalesce(v_at.codigo_ticket, ''));
+  v_texto := replace(v_texto, '{{equipe}}', coalesce(p_equipe,
+    (select nome from public.departamentos where id = v_at.departamento_id), 'atendimento'));
+  v_texto := btrim(regexp_replace(v_texto, '\s+([,.!?])', '\1', 'g'));
+  insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, remetente_usuario_id, conteudo, status_leitura)
+  values (p_atendimento_id, 'atendente', 'Automático', p_eu.id, left(v_texto, 4096), 'pendente');
+  return true;
+end $$;
+
 -- Helper interno: saudação automática ao assumir (só com a janela de 24 h aberta)
 create or replace function privado.fn_enviar_saudacao(p_atendimento_id uuid, p_eu public.usuarios)
 returns void language plpgsql security definer set search_path = '' as $$
@@ -2564,20 +2776,7 @@ declare
   v_cliente text;
 begin
   select saudacao_automatica into v_texto from public.empresas where id = p_eu.empresa_id;
-  if coalesce(btrim(v_texto), '') = '' then return; end if;
-
-  select * into v_at from public.atendimentos where id = p_atendimento_id;
-  if v_at.ultima_msg_cliente_em is null or v_at.ultima_msg_cliente_em < now() - interval '24 hours' then
-    return; -- fora da janela a Meta recusaria o texto livre
-  end if;
-
-  select nome into v_cliente from public.contatos where id = v_at.contato_id;
-  v_cliente := case when v_cliente ~ '^[+0-9 ()-]+$' then '' else split_part(btrim(v_cliente), ' ', 1) end;
-  v_texto := replace(replace(v_texto, '{{atendente}}', coalesce(nullif(btrim(p_eu.codinome), ''), p_eu.nome)), '{{cliente}}', v_cliente);
-  v_texto := btrim(regexp_replace(v_texto, '\s+([,.!?])', '\1', 'g'));
-
-  insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, remetente_usuario_id, conteudo, status_leitura)
-  values (p_atendimento_id, 'atendente', 'Automático', p_eu.id, left(v_texto, 4096), 'pendente');
+  perform privado.fn_enviar_automatica(p_atendimento_id, v_texto, p_eu);
 end $$;
 
 -- 5.2 Assumir da fila (atômico: dois atendentes nunca assumem o mesmo ticket)
@@ -2643,6 +2842,11 @@ begin
       usuario_id      = p_usuario_id,
       status          = case when p_usuario_id is null then 'pendente' else 'ativo' end::public.status_atendimento
   where id = p_atendimento_id;
+  -- Aviso ao paciente quando muda a equipe ou o atendente
+  if p_departamento_id is distinct from v_at.departamento_id or p_usuario_id is distinct from v_at.usuario_id then
+    perform privado.fn_enviar_automatica(p_atendimento_id,
+      (select mensagem_transferencia from public.empresas where id = v_at.empresa_id), v_eu, coalesce(v_dep, 'atendimento'));
+  end if;
 end $$;
 
 -- 5.4 Encerrar
@@ -2668,10 +2872,12 @@ begin
   end if;
   perform privado.fn_registrar_sistema(p_atendimento_id,
     'Atendimento encerrado por ' || v_eu.nome || coalesce(' · Motivo: ' || v_motivo, ''));
+  -- Mensagem de encerramento (antes de fechar, para sair na ordem certa: despedida e depois a pesquisa)
+  select * into v_emp from public.empresas where id = v_eu.empresa_id;
+  perform privado.fn_enviar_automatica(p_atendimento_id, v_emp.mensagem_encerramento, v_eu);
   update public.atendimentos set status = 'encerrado', motivo_encerramento_id = p_motivo_id where id = p_atendimento_id;
 
   -- Pesquisa de satisfação: empresa com NPS ligado, motivo que pede pesquisa e janela de 24 h aberta
-  select * into v_emp from public.empresas where id = v_eu.empresa_id;
   if v_emp.nps_ativo and v_pesquisa and v_at.ultima_msg_cliente_em > now() - interval '24 hours'
      and not exists (select 1 from public.contatos c where c.id = v_at.contato_id and c.opt_out_em is not null) then
     insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, conteudo, status_leitura)
@@ -3078,9 +3284,10 @@ begin
   end if;
   select * into v_c from public.contatos where id = p_contato_id and empresa_id = v_eu.empresa_id for update;
   if not found then raise exception 'Contato não encontrado.' using errcode = '22023'; end if;
-  if exists (select 1 from public.atendimentos where contato_id = v_c.id and status <> 'encerrado') then
-    raise exception 'Encerre os atendimentos em andamento deste contato antes de anonimizar.' using errcode = '55000';
-  end if;
+  -- Atendimentos em andamento são encerrados sem mensagem ao paciente; envios agendados para ele, cancelados
+  update public.atendimentos set status = 'encerrado' where contato_id = v_c.id and status <> 'encerrado';
+  update public.agendamento_destinos set status = 'cancelado', processado_em = now(), detalhe = 'Contato anonimizado (LGPD)'
+   where contato_id = v_c.id and status = 'pendente';
 
   select coalesce(array_agg(id), '{}') into v_ids from public.atendimentos where contato_id = v_c.id;
   v_n := privado.fn_limpar_conteudo_atendimentos(v_ids);
@@ -3091,13 +3298,20 @@ begin
   update public.contatos
      set nome = 'Titular anonimizado', ddi = '0',
          numero_telefone = lpad((floor(random() * 1e14))::bigint::text, 14, '0'),
-         email = null, observacoes = null
+         email = null, observacoes = null, anonimizado_em = now()
    where id = v_c.id;
 
   perform privado.fn_registrar_lgpd(v_eu.empresa_id, 'anonimizar_contato', v_c.id,
     jsonb_build_object('atendimentos', coalesce(array_length(v_ids, 1), 0), 'mensagens', v_n));
   return v_n;
 end $$;
+
+-- Contatos anonimizados antes da marca anonimizado_em: marca e encerra o que ficou aberto (idempotente)
+update public.contatos set anonimizado_em = coalesce(atualizado_em, now())
+ where anonimizado_em is null and ddi = '0' and nome = 'Titular anonimizado';
+update public.atendimentos a set status = 'encerrado'
+  from public.contatos c
+ where c.id = a.contato_id and c.anonimizado_em is not null and a.status <> 'encerrado';
 
 -- Prazo de guarda: limpa o conteúdo de atendimentos encerrados há mais de N dias (pg_cron, diário)
 create or replace function privado.fn_aplicar_prazo_guarda()
@@ -3607,7 +3821,8 @@ grant update (nome, saudacao_automatica, fila_mensagem, fila_intervalo_min,
               nps_ativo, nps_pergunta, nps_agradecimento, assinar_mensagens, retencao_dias,
               confirmar_leitura, fuso, mensagem_feriado, inatividade_min, inatividade_mensagem,
               inatividade_motivo_id, menu_ativo, menu_mensagem, distribuicao_automatica,
-              alerta_espera_min, optout_mensagem, optin_mensagem) on public.empresas to authenticated;
+              alerta_espera_min, optout_mensagem, optin_mensagem, mensagem_encerramento,
+              mensagem_transferencia) on public.empresas to authenticated;
 grant select                        on public.menu_opcoes to authenticated;
 grant select, delete                on public.feriados to authenticated;
 grant insert (data, nome, anual), update (data, nome, anual) on public.feriados to authenticated;
@@ -3721,6 +3936,7 @@ grant execute on function
   public.salvar_menu_opcoes(jsonb), public.definir_opt_out(uuid, boolean), public.painel_supervisao(),
   public.minhas_permissoes(), public.definir_perfil_acesso(uuid, uuid),
   public.salvar_inscricao_push(text, text, text, text), public.remover_inscricao_push(text), public.exportar_configuracao(), public.importar_configuracao(jsonb),
+  public.aplicar_pacote(text, text, jsonb), public.remover_pacote(text, jsonb), public.pacotes_aplicados(),
   public.fornecedor_eu(), public.fornecedor_empresas(), public.fornecedor_criar_empresa(text, text, uuid, int),
   public.fornecedor_atualizar_empresa(uuid, text, uuid, int, date, boolean), public.fornecedor_convite_admin(uuid, text),
   public.fornecedor_planos(), public.fornecedor_salvar_plano(uuid, text, numeric, numeric, boolean), public.minha_licenca(),
@@ -3789,6 +4005,7 @@ alter table public.perfis_acesso         enable row level security;
 alter table public.modelos_pedidos       enable row level security;
 alter table public.push_inscricoes       enable row level security;
 alter table public.push_enviados         enable row level security;  -- sem políticas: só o backend
+alter table public.pacotes_aplicados     enable row level security;  -- sem políticas: só pelas RPCs de pacotes
 alter table public.planos                enable row level security;  -- sem políticas: só pelas RPCs do fornecedor
 alter table public.config_registros      enable row level security;
 

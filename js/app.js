@@ -34,7 +34,7 @@ import { janelaAberta, carregarModelos, preencherSeletor, montarCampos, lerParam
 import {
   escaparHtml, iniciais, corAvatar, formatarTelefone, formatarHora,
   formatarSeparador, formatarDataHora, debounce, toast, abrirModal, fecharModal,
-  registrarModaisGlobais, hidratarIcones, icone, ic, comIconeDeMidia, tocarNotificacao, confirmar } from './utils.js';
+  registrarModaisGlobais, hidratarIcones, icone, ic, comIconeDeMidia, tocarNotificacao, confirmar, perguntar } from './utils.js';
 
 // ---------------------------------------------------------------------------
 // Estado
@@ -1039,7 +1039,8 @@ async function cliqueVariaveis(ev) {
   if (!editar || !a) return;
   const campo = estado.campos.find((c) => c.id === editar.dataset.editarVar);
   const atualValor = a.variaveis?.[campo.id] ?? '';
-  const novo = prompt(`${campo.rotulo}:`, atualValor);
+  const novo = await perguntar(`${campo.rotulo}\n\nValor desta variável no atendimento ${a.codigo_ticket}. Em branco, apaga o valor.`,
+    { valor: atualValor, placeholder: campo.rotulo, max: 500 });
   if (novo === null || novo.trim() === atualValor) return;
   const { error } = await supabase.rpc('definir_variavel', { p_atendimento_id: a.id, p_campo_id: campo.id, p_valor: novo });
   if (error) return toast(error.message, 'erro');
@@ -1256,8 +1257,10 @@ async function abrirConfig(aba) {
 
 async function carregarSaudacaoConfig() {
   const { data } = await supabase.from('empresas')
-    .select('saudacao_automatica, fila_mensagem, fila_intervalo_min, nps_ativo, nps_pergunta, nps_agradecimento, assinar_mensagens, confirmar_leitura').eq('id', estado.perfil.empresa_id).maybeSingle();
+    .select('saudacao_automatica, mensagem_transferencia, mensagem_encerramento, fila_mensagem, fila_intervalo_min, nps_ativo, nps_pergunta, nps_agradecimento, assinar_mensagens, confirmar_leitura').eq('id', estado.perfil.empresa_id).maybeSingle();
   $('saudacao-texto').value = data?.saudacao_automatica ?? '';
+  $('transferencia-texto').value = data?.mensagem_transferencia ?? '';
+  $('encerramento-texto').value = data?.mensagem_encerramento ?? '';
   $('fila-texto').value = data?.fila_mensagem ?? '';
   $('fila-intervalo').value = data?.fila_intervalo_min ?? 10;
   $('nps-ativo').checked = Boolean(data?.nps_ativo);
@@ -1275,6 +1278,8 @@ async function salvarSaudacao() {
   const { error } = await supabase.from('empresas')
     .update({
       saudacao_automatica: texto || null, fila_mensagem: fila || null, fila_intervalo_min: intervalo,
+      mensagem_transferencia: $('transferencia-texto').value.trim() || null,
+      mensagem_encerramento: $('encerramento-texto').value.trim() || null,
       nps_ativo: $('nps-ativo').checked,
       assinar_mensagens: $('assinar-mensagens').checked,
       confirmar_leitura: $('confirmar-leitura').checked,

@@ -768,12 +768,12 @@ select public.exportar_dados_contato(:'ct_lgpd') as exp_lgpd \gset
 select teste.ok('admin exporta os dados do titular (contato, atendimentos e mensagens)',
   (:'exp_lgpd'::jsonb #>> '{contato,email}') = 'titular@x.com'
   and jsonb_array_length(:'exp_lgpd'::jsonb #> '{atendimentos,0,mensagens}') = 2);
-select teste.falha('não anonimiza com atendimento em andamento', format($$select public.anonimizar_contato(%L)$$, :'ct_lgpd'), 'Encerre');
-reset role;
-update public.atendimentos set status = 'encerrado', encerrado_em = now() where id = :'tk_lgpd';
-select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
-set role authenticated;
-select teste.passa('admin anonimiza o titular', format($$select public.anonimizar_contato(%L)$$, :'ct_lgpd'));
+select teste.passa('admin anonimiza o titular mesmo com atendimento em andamento', format($$select public.anonimizar_contato(%L)$$, :'ct_lgpd'));
+select teste.ok('anonimizar encerra o atendimento em andamento e marca o contato',
+  (select status = 'encerrado' from public.atendimentos where id = :'tk_lgpd')
+  and (select anonimizado_em is not null from public.contatos where id = :'ct_lgpd'));
+select teste.falha('contato anonimizado não pode ter atendimento reaberto',
+  format($$select public.reabrir_atendimento(%L)$$, :'tk_lgpd'), 'anonimizado');
 select teste.ok('registros LGPD visíveis para o admin (exportar e anonimizar)',
   (select count(*) = 2 from public.registros_lgpd where contato_id = :'ct_lgpd'));
 select teste.falha('ninguém grava registro LGPD pelo painel', format($$insert into public.registros_lgpd (empresa_id, acao) values (%L, 'excluir_contato')$$, :'emp_a'), 'permission denied');

@@ -460,6 +460,34 @@ select teste.ok('quem espera resposta é a equipe (última do paciente): nunca e
 update public.empresas set menu_ativo = false, distribuicao_automatica = false, inatividade_min = null, inatividade_motivo_id = null, nps_ativo = false where id = :'emp';
 update public.usuarios set funcao = 'admin', status_online = false where id = :'u_sergio';
 
+-- Mensagens automáticas de transferência e de encerramento (com {{protocolo}} e {{equipe}})
+update public.empresas set mensagem_transferencia = 'Olá {{cliente}}, você foi para a equipe {{equipe}}. Protocolo {{protocolo}}.',
+  mensagem_encerramento = 'Atendimento {{protocolo}} finalizado por {{atendente}}.' where id = :'emp';
+select codigo_ticket as cod_nome from public.atendimentos where id = :'t_nome' \gset
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select public.transferir_atendimento(:'t_nome', :'d_ag', null);
+select teste.ok('transferência avisa o paciente com a equipe nova e o protocolo',
+  exists (select 1 from public.mensagens where atendimento_id = :'t_nome' and remetente_nome = 'Automático'
+          and conteudo like '%equipe Agendamento Menu. Protocolo ' || :'cod_nome' || '.'));
+select public.assumir_atendimento(:'t_nome');
+select public.encerrar_atendimento(:'t_nome', :'mot_inat');
+select teste.ok('encerrar envia a mensagem de encerramento com o protocolo e o codinome',
+  exists (select 1 from public.mensagens where atendimento_id = :'t_nome' and remetente_nome = 'Automático'
+          and conteudo = 'Atendimento ' || :'cod_nome' || ' finalizado por Ana Admin.'));
+reset role;
+set role service_role;
+update public.atendimentos set ultima_msg_cliente_em = now() - interval '2 days' where id = :'t_conf';
+reset role;
+select count(*) as auto_antes from public.mensagens where atendimento_id = :'t_conf' and remetente_nome = 'Automático' \gset
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select public.transferir_atendimento(:'t_conf', :'d_ex', null);
+reset role;
+select teste.ok('fora da janela de 24 h não sai mensagem automática (a Meta recusaria)',
+  (select count(*) = :auto_antes from public.mensagens where atendimento_id = :'t_conf' and remetente_nome = 'Automático'));
+update public.empresas set mensagem_transferencia = null, mensagem_encerramento = null where id = :'emp';
+
 -- Opt-out ("SAIR"/"VOLTAR") e painel de supervisão
 set role service_role;
 insert into public.contatos (empresa_id, nome, ddi, numero_telefone) values (:'emp', 'Paulo Optout', '55', '84911110020') returning id as c_opt \gset
@@ -618,6 +646,53 @@ set role authenticated;
 select teste.ok('ninguém vê as favoritas dos outros', (select count(*) = 0 from public.mensagens_favoritas));
 select teste.falha('outra empresa não favorita mensagem de A', format($$insert into public.mensagens_favoritas (mensagem_id) values (%L)$$, :'msg_cli'), 'row-level security');
 reset role;
+
+-- Pacotes prontos: aplicar guarda o que foi criado; remover desfaz sem apagar histórico
+update public.empresas set mensagem_encerramento = 'Texto meu de antes' where id = :'emp';
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select public.aplicar_pacote('teste_pct', 'Pacote de teste', '{"formato": "ligazap-configuracao", "versao": 1,
+  "empresa": {"mensagem_encerramento": "Texto do pacote", "mensagem_transferencia": "Transferência do pacote"},
+  "equipes": [{"nome": "Equipe Pct"}, {"nome": "Equipe Pct Usada"}],
+  "motivos": [{"tipo": "encerramento", "nome": "Motivo Pct"}, {"tipo": "encerramento", "nome": "Motivo Pct Usado"}],
+  "respostas": [{"atalho": "pctola", "conteudo": "Olá do pacote"}],
+  "etiquetas": [{"nome": "Etiqueta Pct"}], "variaveis": [{"rotulo": "Variável Pct"}],
+  "feriados": [{"data": "2026-11-02", "nome": "Finados Pct", "anual": true}]}'::jsonb) as pct \gset
+select teste.ok('aplicar pacote cria os itens e troca os textos',
+  (:'pct'::jsonb ->> 'equipes')::int = 2 and (:'pct'::jsonb ->> 'respostas')::int = 1
+  and (select mensagem_encerramento = 'Texto do pacote' from public.empresas where id = :'emp'));
+select teste.ok('painel vê o pacote como aplicado', exists (select 1 from public.pacotes_aplicados() where chave = 'teste_pct'));
+select teste.falha('o mesmo pacote não é aplicado duas vezes', $$select public.aplicar_pacote('teste_pct', 'Pacote de teste', '{"formato": "ligazap-configuracao"}'::jsonb)$$, 'já está aplicado');
+select teste.falha('painel não lê a tabela de pacotes direto', $$select * from public.pacotes_aplicados$$, 'permission denied');
+reset role;
+-- Uso real depois de aplicar: um atendimento na equipe e com o motivo; e a pessoa edita a transferência
+update public.atendimentos set departamento_id = (select id from public.departamentos where empresa_id = :'emp' and nome = 'Equipe Pct Usada'),
+  motivo_encerramento_id = (select id from public.motivos where empresa_id = :'emp' and nome = 'Motivo Pct Usado') where id = :'t_menu';
+update public.empresas set mensagem_transferencia = 'Editada depois' where id = :'emp';
+update public.usuarios set funcao = 'atendente' where id = :'u_sergio';
+select set_config('request.jwt.claim.sub', teste.uid('sergio@loja-a.com'), false);
+set role authenticated;
+select teste.falha('atendente não remove pacote', $$select public.remover_pacote('teste_pct')$$, 'administradores');
+reset role;
+update public.usuarios set funcao = 'admin' where id = :'u_sergio';
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select public.remover_pacote('teste_pct') as rem \gset
+reset role;
+select teste.ok('remover apaga o que o pacote criou e não foi usado',
+  not exists (select 1 from public.respostas_rapidas where empresa_id = :'emp' and atalho = 'pctola')
+  and not exists (select 1 from public.etiquetas where empresa_id = :'emp' and nome = 'Etiqueta Pct')
+  and not exists (select 1 from public.departamentos where empresa_id = :'emp' and nome = 'Equipe Pct')
+  and not exists (select 1 from public.feriados where empresa_id = :'emp' and nome = 'Finados Pct')
+  and not exists (select 1 from public.motivos where empresa_id = :'emp' and nome = 'Motivo Pct'));
+select teste.ok('equipe e motivo já usados ficam (motivo desativado), preservando relatórios',
+  exists (select 1 from public.departamentos where empresa_id = :'emp' and nome = 'Equipe Pct Usada')
+  and (select not ativo from public.motivos where empresa_id = :'emp' and nome = 'Motivo Pct Usado')
+  and (:'rem'::jsonb ->> 'mantidos')::int = 2);
+select teste.ok('textos voltam ao anterior, mas o que foi editado depois fica',
+  (select mensagem_encerramento = 'Texto meu de antes' and mensagem_transferencia = 'Editada depois' from public.empresas where id = :'emp'));
+select teste.ok('depois de remover, o pacote pode ser aplicado de novo', not exists (select 1 from public.pacotes_aplicados where empresa_id = :'emp'));
+update public.empresas set mensagem_encerramento = null, mensagem_transferencia = null where id = :'emp';
 
 \o
 \pset footer off

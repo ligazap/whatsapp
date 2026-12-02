@@ -22,7 +22,7 @@ export const SECOES = {
 };
 
 const CAMPOS = {
-  nome: 'Nome', fuso: 'Fuso horário', plano: 'Plano', ativa: 'Ativa', saudacao_automatica: 'Saudação ao assumir',
+  nome: 'Nome', fuso: 'Fuso horário', plano: 'Plano', ativa: 'Ativa', saudacao_automatica: 'Saudação ao assumir', mensagem_transferencia: 'Aviso de transferência', mensagem_encerramento: 'Mensagem de encerramento',
   fila_mensagem: 'Mensagem da fila', fila_intervalo_min: 'Intervalo da fila (min)', horario_inicio: 'Início do expediente',
   horario_fim: 'Fim do expediente', dias_semana: 'Dias de atendimento', mensagem_fora_expediente: 'Mensagem fora do expediente',
   mensagem_feriado: 'Mensagem de feriado', nps_ativo: 'Pesquisa NPS', nps_pergunta: 'Pergunta do NPS',

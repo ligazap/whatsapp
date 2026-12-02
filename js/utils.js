@@ -224,6 +224,7 @@ export function confirmar(texto, opcoes = {}) {
       <div class="zap-confirmar-caixa" role="alertdialog" aria-modal="true" aria-labelledby="zap-confirmar-titulo" aria-describedby="zap-confirmar-texto">
         <h2 id="zap-confirmar-titulo" class="zap-confirmar-titulo"></h2>
         <p id="zap-confirmar-texto" class="zap-confirmar-texto"></p>
+        ${opcoes.campo ? '<input class="zap-confirmar-campo" autocomplete="off" />' : ''}
         <div class="zap-confirmar-botoes">
           <button type="button" class="zap-botao zap-botao-secundario" data-resposta="nao"></button>
           <button type="button" class="zap-botao ${perigo ? 'zap-botao-perigo' : 'zap-botao-primario'}" data-resposta="sim"></button>
@@ -234,7 +235,20 @@ export function confirmar(texto, opcoes = {}) {
     fundo.querySelector('.zap-confirmar-texto').textContent = corpo;
     fundo.querySelector('[data-resposta="nao"]').textContent = opcoes.cancelar ?? 'Cancelar';
     fundo.querySelector('[data-resposta="sim"]').textContent = ok;
-    const fechar = (resposta) => {
+    // Com campo (perguntar): devolve o texto digitado; "exigir" só libera o botão com a palavra certa
+    const campo = fundo.querySelector('.zap-confirmar-campo');
+    const botaoSim = fundo.querySelector('[data-resposta="sim"]');
+    if (campo) {
+      campo.value = opcoes.campo.valor ?? '';
+      campo.placeholder = opcoes.campo.placeholder ?? '';
+      campo.maxLength = opcoes.campo.max ?? 500;
+      campo.setAttribute('aria-label', opcoes.campo.rotulo ?? titulo ?? 'Resposta');
+      const liberar = () => { botaoSim.disabled = Boolean(opcoes.campo.exigir) && campo.value.trim().toUpperCase() !== opcoes.campo.exigir; };
+      campo.addEventListener('input', liberar);
+      liberar();
+    }
+    const fechar = (sim) => {
+      const resposta = campo ? (sim ? campo.value : null) : sim;
       document.removeEventListener('keydown', teclas, true);
       fundo.classList.remove('aberto');
       setTimeout(() => fundo.remove(), 140);
@@ -243,9 +257,12 @@ export function confirmar(texto, opcoes = {}) {
     };
     const teclas = (ev) => {
       if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); fechar(false); }
-      if (ev.key === 'Enter' && document.activeElement?.dataset?.resposta !== 'nao') { ev.preventDefault(); ev.stopPropagation(); fechar(true); }
+      if (ev.key === 'Enter' && document.activeElement?.dataset?.resposta !== 'nao') {
+        ev.preventDefault(); ev.stopPropagation();
+        if (!botaoSim.disabled) fechar(true);
+      }
       if (ev.key === 'Tab') { // mantém o foco dentro da caixa
-        const bs = [...fundo.querySelectorAll('button')];
+        const bs = [...fundo.querySelectorAll('input, button:not(:disabled)')];
         const i = bs.indexOf(document.activeElement);
         ev.preventDefault();
         bs[(i + (ev.shiftKey ? -1 : 1) + bs.length) % bs.length].focus();
@@ -253,14 +270,22 @@ export function confirmar(texto, opcoes = {}) {
     };
     fundo.addEventListener('click', (ev) => {
       const b = ev.target.closest('[data-resposta]');
-      if (b) fechar(b.dataset.resposta === 'sim');
+      if (b && !b.disabled) fechar(b.dataset.resposta === 'sim');
       else if (ev.target === fundo) fechar(false);
     });
     document.addEventListener('keydown', teclas, true);
     document.body.appendChild(fundo);
     requestAnimationFrame(() => fundo.classList.add('aberto'));
-    fundo.querySelector('[data-resposta="sim"]').focus();
+    if (campo) { campo.focus(); campo.select(); } else botaoSim.focus();
   });
+}
+
+/**
+ * Pergunta com campo de texto, no mesmo diálogo do confirmar (substitui o prompt() do navegador).
+ * Devolve o texto digitado ou null se cancelar. `exigir` = palavra que libera o botão (ex.: ANONIMIZAR).
+ */
+export function perguntar(texto, { valor = '', placeholder = '', ok = 'Salvar', exigir = null, perigo = false, max = 500 } = {}) {
+  return confirmar(texto, { ok, perigo, campo: { valor, placeholder, exigir, max } });
 }
 
 export function fecharModal(el) {

@@ -75,13 +75,71 @@ async function aplicar(config, rotulo) {
   await renderizar();
 }
 
-async function aplicarPacote(ev) {
-  const b = ev.target.closest('[data-pacote]');
-  if (!b) return;
-  const p = PACOTES[b.dataset.pacote];
-  if (!await confirmar(`Aplicar o pacote "${p.nome}"?\n\nEle ACRESCENTA equipes, motivos, pausas, respostas, etiquetas, variáveis e o menu (se ainda não houver). `
-    + 'O que já existe com o mesmo nome fica como está. Os textos automáticos do pacote substituem os atuais.')) return;
-  await aplicar(p.config, `Pacote "${p.nome}" aplicado`);
+// ---------------------------------------------------------------- pacotes prontos (aplicar e remover)
+const conteudo = (c) => [['equipes', 'equipes'], ['motivos', 'motivos e pausas'], ['respostas', 'respostas rápidas'],
+  ['etiquetas', 'etiquetas'], ['variaveis', 'variáveis'], ['feriados', 'feriados'], ['menu', 'opções de menu']]
+  .filter(([k]) => (c[k] ?? []).length).map(([k, r]) => `${c[k].length} ${r}`).join(', ');
+
+/** Pacotes aplicados (registro do banco) e os aplicados antes do registro existir (detectados pelas respostas iguais). */
+async function situacaoPacotes() {
+  const [{ data: aplicados }, { data: respostas }] = await Promise.all([
+    supabase.rpc('pacotes_aplicados'),
+    supabase.from('respostas_rapidas').select('atalho, conteudo'),
+  ]);
+  const existentes = new Set((respostas ?? []).map((r) => `${r.atalho}\u0000${r.conteudo}`));
+  return Object.fromEntries(Object.entries(PACOTES).map(([chave, p]) => {
+    const reg = (aplicados ?? []).find((a) => a.chave === chave);
+    if (reg) return [chave, { aplicado: true, em: reg.aplicado_em }];
+    const iguais = (p.config.respostas ?? []).filter((r) => existentes.has(`${r.atalho}\u0000${r.conteudo}`)).length;
+    return [chave, { aplicado: iguais >= 3, legado: iguais >= 3 }];
+  }));
+}
+
+async function renderizarPacotes() {
+  const sit = await situacaoPacotes().catch(() => ({}));
+  $('pp-pacotes').innerHTML = Object.entries(PACOTES).map(([chave, p]) => {
+    const st = sit[chave] ?? {};
+    return `
+      <div class="pp-pacote ${st.aplicado ? 'aplicado' : ''}">
+        <div class="flex flex-wrap items-center gap-x-2 gap-y-1"><b>${escaparHtml(p.nome)}</b>
+          ${st.aplicado ? `<span class="pp-selo">${ic('check')}${st.em ? `Aplicado em ${new Date(st.em).toLocaleDateString('pt-BR')}` : 'Aplicado'}</span>` : ''}</div>
+        <small>${escaparHtml(p.descricao)}</small>
+        ${st.aplicado
+          ? `<button type="button" class="btn btn-secundario btn-sm mt-2 text-red-500" data-remover-pacote="${chave}" data-legado="${st.legado ? '1' : ''}">Remover pacote</button>`
+          : `<button type="button" class="btn btn-primario btn-sm mt-2" data-pacote="${chave}">Aplicar pacote</button>`}
+      </div>`;
+  }).join('');
+}
+
+async function cliquePacote(ev) {
+  const aplicarB = ev.target.closest('[data-pacote]');
+  const removerB = ev.target.closest('[data-remover-pacote]');
+  if (aplicarB) {
+    const chave = aplicarB.dataset.pacote;
+    const p = PACOTES[chave];
+    if (!await confirmar(`Aplicar o pacote "${p.nome}"?\n\nAcrescenta ${conteudo(p.config)}, além dos textos automáticos. `
+      + 'O que já existe com o mesmo nome fica como está; os textos automáticos do pacote substituem os atuais. '
+      + 'Se mudar de ideia, use "Remover pacote".', { ok: 'Aplicar pacote' })) return;
+    aplicarB.disabled = true;
+    const { data, error } = await supabase.rpc('aplicar_pacote', { p_chave: chave, p_nome: p.nome, p_config: p.config });
+    if (error) { aplicarB.disabled = false; return toast(error.message, 'erro', 6000); }
+    toast(`Pacote "${p.nome}" aplicado: ${resumo(data)}.`, 'sucesso', 7000);
+  } else if (removerB) {
+    const chave = removerB.dataset.removerPacote;
+    const p = PACOTES[chave];
+    if (!await confirmar(`Remover o pacote "${p.nome}"?\n\nApaga o que o pacote criou. Equipes e motivos já usados em atendimentos ficam (os motivos são `
+      + 'desativados) para não perder o histórico dos relatórios. Os textos automáticos voltam ao que eram, exceto os que foram editados depois.',
+      { ok: 'Remover pacote', perigo: true })) return;
+    removerB.disabled = true;
+    const { data, error } = await supabase.rpc('remover_pacote', { p_chave: chave, p_config: removerB.dataset.legado ? p.config : null });
+    if (error) { removerB.disabled = false; return toast(error.message, 'erro', 6000); }
+    const mantidos = data?.mantidos ? ` · ${data.mantidos} item(ns) mantido(s) por já terem uso` : '';
+    const { mantidos: _m, ...removidos } = data ?? {};
+    toast(`Pacote "${p.nome}" removido: ${resumo(removidos).replace('nada novo (tudo já existia)', 'nada a apagar')}${mantidos}.`, 'sucesso', 8000);
+  } else return;
+  await ctx.aoMudar?.();
+  await renderizar();
+  await renderizarPacotes();
 }
 
 async function exportar() {
@@ -110,16 +168,14 @@ async function importar() {
 export async function carregar(opcoes) {
   ctx = opcoes;
   if (!pronto) {
-    $('pp-pacotes').innerHTML = Object.entries(PACOTES).map(([chave, p]) => `
-      <div class="pp-pacote"><b>${escaparHtml(p.nome)}</b><small>${escaparHtml(p.descricao)}</small>
-        <button type="button" class="btn btn-secundario btn-sm mt-2" data-pacote="${chave}">Aplicar pacote</button></div>`).join('');
-    $('pp-pacotes').addEventListener('click', aplicarPacote);
+    $('pp-pacotes').addEventListener('click', cliquePacote);
     $('pp-lista').addEventListener('click', (ev) => { const b = ev.target.closest('[data-ir-secao]'); if (b) ctx.irPara(b.dataset.irSecao); });
     $('btn-pp-exportar').addEventListener('click', exportar);
     $('btn-pp-importar').addEventListener('click', () => $('pp-arquivo').click());
     $('pp-arquivo').addEventListener('change', importar);
     pronto = true;
   }
+  renderizarPacotes();
   return renderizar();
 }
 
