@@ -698,6 +698,7 @@ details[open] > summary::before { content: '▾ '; }
 body.modo-contatos #painel-lista, body.modo-contatos #painel-chat, body.modo-contatos #painel-detalhes,
 body.modo-relatorios #painel-lista, body.modo-relatorios #painel-chat, body.modo-relatorios #painel-detalhes { display: none !important; }
 body.modo-lembretes #painel-lista, body.modo-lembretes #painel-chat, body.modo-lembretes #painel-detalhes,
+body.modo-agenda #painel-lista, body.modo-agenda #painel-chat, body.modo-agenda #painel-detalhes,
 body.modo-transcricao #painel-lista, body.modo-transcricao #painel-chat, body.modo-transcricao #painel-detalhes { display: none !important; }
 .filtro-contatos { display: flex; align-items: center; gap: .6rem; margin: 0 .5rem; padding: .5rem .75rem; border-radius: 8px; font-size: .875rem; text-align: left; cursor: pointer; color: rgb(var(--cor-texto)); }
 .filtro-contatos:hover { background: rgb(var(--cor-elevado)); }
@@ -1509,3 +1510,69 @@ body.modo-transcricao #painel-lista, body.modo-transcricao #painel-chat, body.mo
 .audio-transcricao.carregando { align-items: center; color: rgb(var(--cor-suave)); }
 #filtros-lembretes span:not(:empty) { margin-left: .35rem; font-size: .7rem; font-weight: 700; padding: 0 .4rem; border-radius: 999px; background: rgb(var(--cor-texto) / .08); }
 #filtros-lembretes .ativo span:not(:empty) { background: rgb(var(--cor-destaque) / .2); }
+
+/* ===================== Agenda de consultas e assistente virtual ===================== */
+.btn-xs { padding: .22rem .55rem; font-size: .72rem; border-radius: 6px; }
+.girar-180 { transform: rotate(180deg); }
+.config-bloco-largo { grid-column: 1 / -1; }
+.agenda-barra { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: .6rem 1rem;
+  border-bottom: 1px solid rgb(var(--cor-borda)); background: rgb(var(--cor-painel)); }
+.agenda-dia { display: flex; align-items: center; gap: .25rem; }
+.agenda-resumo { margin-left: auto; font-size: .75rem; color: rgb(var(--cor-suave)); }
+.agenda-vazia { display: flex; flex-direction: column; align-items: center; gap: .4rem; text-align: center;
+  padding: 3rem 1rem; color: rgb(var(--cor-texto)); }
+.agenda-vazia > span:first-child { color: rgb(var(--cor-destaque)); }
+.agenda-nada { padding: 2.5rem 1rem; text-align: center; font-size: .875rem; color: rgb(var(--cor-suave)); }
+.agenda-lista { flex: 1; min-height: 0; overflow-y: auto; padding: 1rem; display: grid; gap: 1rem;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 26rem), 1fr)); align-content: start; }
+.agenda-grupo { background: rgb(var(--cor-painel)); border: 1px solid rgb(var(--cor-borda)); border-radius: 12px; overflow: hidden; }
+.agenda-grupo > header { display: flex; align-items: baseline; flex-wrap: wrap; gap: .1rem .5rem; padding: .65rem .85rem;
+  border-bottom: 1px solid rgb(var(--cor-borda)); }
+.agenda-grupo > header small { color: rgb(var(--cor-suave)); font-size: .75rem; }
+.agenda-grupo-n { margin-left: auto; min-width: 1.5rem; padding: 0 .45rem; border-radius: 999px; text-align: center;
+  font-size: .72rem; font-weight: 600; background: rgb(var(--cor-destaque) / .14); color: rgb(var(--cor-destaque-forte)); }
+.consulta-linha { --st: var(--cor-destaque); display: flex; gap: .7rem; padding: .6rem .85rem; border-left: 3px solid rgb(var(--st));
+  border-top: 1px solid rgb(var(--cor-borda) / .6); }
+.consulta-linha:first-of-type { border-top: 0; }
+.consulta-hora { display: flex; flex-direction: column; min-width: 3rem; line-height: 1.2; }
+.consulta-hora small { color: rgb(var(--cor-suave)); font-size: .7rem; }
+.consulta-corpo { flex: 1; min-width: 0; font-size: .8125rem; }
+.consulta-corpo small { color: rgb(var(--cor-suave)); }
+.consulta-paciente { overflow-wrap: anywhere; }
+.consulta-status { display: inline-block; margin-left: .35rem; padding: .05rem .45rem; border-radius: 999px; font-size: .68rem; font-weight: 600;
+  background: rgb(var(--st) / .14); color: rgb(var(--st)); }
+.consulta-origem { display: inline-flex; align-items: center; gap: .2rem; margin-left: .35rem; font-size: .68rem; color: rgb(var(--cor-suave)); }
+.consulta-acoes { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: flex-end; gap: .25rem; max-width: 45%; }
+.st-agendada { --st: var(--cor-avatar); }
+.st-confirmada { --st: var(--cor-destaque); }
+.st-realizada { --st: var(--cor-suave); }
+.st-faltou { --st: var(--cor-alerta); }
+.st-cancelada { --st: var(--cor-perigo); opacity: .65; }
+.st-cancelada .consulta-paciente { text-decoration: line-through; }
+.horarios-livres { display: flex; flex-wrap: wrap; gap: .4rem; max-height: 13rem; overflow-y: auto; padding: .1rem; }
+.horario-opcao { display: flex; flex-direction: column; align-items: center; padding: .35rem .65rem; border-radius: 8px; font-size: .8125rem;
+  font-weight: 600; border: 1px solid rgb(var(--cor-borda)); background: rgb(var(--cor-painel)); color: rgb(var(--cor-texto)); }
+.horario-opcao small { font-weight: 400; font-size: .65rem; color: rgb(var(--cor-suave)); max-width: 8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.horario-opcao:hover { border-color: rgb(var(--cor-destaque)); }
+.horario-opcao.ativo { background: rgb(var(--cor-destaque)); border-color: rgb(var(--cor-destaque)); color: #fff; }
+.horario-opcao.ativo small { color: rgb(255 255 255 / .85); }
+.contato-escolhido { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; padding: .45rem .65rem; border-radius: 8px;
+  background: rgb(var(--cor-destaque) / .1); font-size: .8125rem; }
+/* Configurações → Agenda e assistente */
+.prof-cartao { padding: .75rem; border: 1px solid rgb(var(--cor-borda)); border-radius: 10px; background: rgb(var(--cor-painel)); }
+.prof-cartao + .prof-cartao { margin-top: .6rem; }
+.chip-check { display: inline-flex; align-items: center; gap: .3rem; padding: .2rem .55rem; border-radius: 999px; font-size: .75rem;
+  border: 1px solid rgb(var(--cor-borda)); cursor: pointer; }
+.chip-check:has(input:checked) { background: rgb(var(--cor-destaque) / .12); border-color: rgb(var(--cor-destaque)); }
+.grade-linhas { display: grid; gap: .3rem; margin-bottom: .3rem; }
+.grade-linha { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
+.grade-linha .campo { width: auto; }
+.grade-nova { padding-top: .35rem; border-top: 1px dashed rgb(var(--cor-borda)); }
+.sim-mensagens { height: 22rem; overflow-y: auto; display: flex; flex-direction: column; gap: .35rem; padding: .75rem;
+  border-radius: 10px; background: rgb(var(--cor-chat)); }
+.sim-balao { max-width: 85%; padding: .4rem .6rem; border-radius: 8px; font-size: .8125rem; white-space: pre-wrap; overflow-wrap: anywhere;
+  box-shadow: 0 1px .5px rgb(0 0 0 / .13); }
+.sim-paciente { align-self: flex-end; background: rgb(var(--cor-bolha-saida)); color: rgb(var(--cor-texto)); }
+.sim-robo { align-self: flex-start; background: rgb(var(--cor-bolha-entrada)); color: rgb(var(--cor-texto)); }
+.sim-sistema { align-self: center; max-width: 95%; background: rgb(var(--cor-painel) / .85); color: rgb(var(--cor-suave)); font-size: .72rem; text-align: center; }
+@media (max-width: 640px) { .consulta-linha { flex-wrap: wrap; } .consulta-acoes { max-width: none; width: 100%; justify-content: flex-start; } }

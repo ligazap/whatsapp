@@ -30,8 +30,9 @@ ligazap/
 │   ├── modal-atendimento.js # "Iniciar conversa"
 │   ├── contatos.js          # Módulo Contatos (ficha, grupos, vínculos, LGPD)
 │   ├── relatorios.js        # Relatórios (TME, TMA, NPS, CSV)
+│   ├── agenda.js            # Agenda de consultas (dia, status, nova consulta e remarcação)
 │   ├── config-cadastros.js  # Configurações: usuários, equipes, canais, privacidade
-│   ├── config/              # Seções sob demanda: primeiros passos, pacotes, empresa, feriados, automações, modelos, histórico, prévia de textos, aviso de não salvo e busca
+│   ├── config/              # Seções sob demanda: primeiros passos, pacotes, empresa, agenda e assistente, feriados, automações, modelos, histórico, prévia de textos, aviso de não salvo e busca
 │   ├── pausas.js            # Pausas, escala por atendente e alertas
 │   ├── anotacoes.js         # Anotações do paciente (tipos, fixar, lembrete)
 │   ├── agendamentos.js      # Mensagens agendadas (repetição, ritmo, arquivo, edição)
@@ -46,6 +47,7 @@ ligazap/
 │   ├── schema.sql           # Tabelas, triggers, RPCs, grants, RLS, Realtime
 │   ├── integracao.sql       # Aviso ao backend (pg_net) e varredura (pg_cron)
 │   └── seed.sql             # Dados de teste para UMA empresa
+├── docs/INTEGRACAO-AGENDA.md # Contrato da agenda para a TI do hospital (caixa de saída, IA paga depois)
 ├── tests/sql/               # Testes de segurança do banco (Postgres local e CI)
 ├── .github/workflows/       # CI: testes + publicação só do front-end no Pages
 └── backend/
@@ -181,6 +183,7 @@ A cada minuto, uma **varredura** (`pg_cron`) cobre falhas: reenvia mensagens pen
 - **Notas internas:** no painel de detalhes; a equipe vê e o cliente nunca recebe.
 - **Saudação automática:** ⚙️ Configurações → Saudação (admin). É enviada quando alguém assume uma conversa da fila, se o cliente escreveu nas últimas 24 h.
 - **Protocolo e cronômetro:** o painel mostra o protocolo do atendimento e há quanto tempo o responsável atual o assumiu.
+- **Agenda e assistente virtual (gratuito, por regras):** ⚙️ Configurações → Agenda e assistente: cadastre especialidades, convênios, profissionais, grade semanal e bloqueios, teste no simulador e ligue o assistente (admin). Ele responde o paciente no WhatsApp 24 h: marca, mostra, confirma, remarca e cancela consultas e passa para a equipe quando o paciente pede um atendente. A equipe acompanha na aba **Agenda**. Integração com o sistema do hospital: [`docs/INTEGRACAO-AGENDA.md`](docs/INTEGRACAO-AGENDA.md).
 
 ### 7. Modelos de mensagem (templates)
 Pela regra da Meta, a empresa só pode mandar **texto livre** até 24 h depois da última mensagem do cliente. Fora dessa janela, e para **iniciar** conversas, é preciso um **modelo aprovado**.
@@ -211,7 +214,7 @@ cd backend && cp .env.example .env && npm install && npm run dev
 ```
 
 ### Testes
-Banco: roda `schema.sql` e `integracao.sql` (duas vezes cada, para provar que são reexecutáveis), o `seed.sql` e mais de 270 verificações de RLS e integração num Postgres local, com uma imitação mínima do Supabase (`tests/sql/00_supabase_stub.sql`):
+Banco: roda `schema.sql` e `integracao.sql` (duas vezes cada, para provar que são reexecutáveis), o `seed.sql` e mais de 520 verificações de RLS e integração num Postgres local, com uma imitação mínima do Supabase (`tests/sql/00_supabase_stub.sql`):
 
 ```bash
 PGHOST=localhost PGUSER=postgres tests/sql/run.sh
@@ -269,4 +272,5 @@ Os dois rodam automaticamente no GitHub Actions a cada push.
 - **Licença mista** ✅ planos com valor fixo + valor por atendente, limite de licenças e validade
 - **Supervisão e opt-out** ✅ painel para TV com fila, equipe e números do dia; paciente sai das mensagens programadas com SAIR e volta com VOLTAR
 - **Configurações, lote 2** ✅ primeiros passos, pacotes prontos e backup, prévia das mensagens e variáveis, respostas por equipe e com anexo, saúde do número, criação de modelos e perfis de permissão
-- **Próximas:** atendimento inteligente (IA) · cobrança automática (boletos/Pix)
+- **Agenda e assistente virtual** ✅ consultas com grade, bloqueios e convênios; assistente por regras no WhatsApp; caixa de saída para o sistema do hospital
+- **Próximas:** exames e procedimentos na agenda · assistente com IA (paga) · cobrança automática (boletos/Pix)

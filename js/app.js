@@ -26,6 +26,7 @@ import { inicializarTextos, atualizarTextos } from './config/textos.js';
 import { inicializarRelatorios, mostrarRelatorios } from './relatorios.js';
 import { inicializarContatos, mostrarContatos, abrirFicha } from './contatos.js';
 import { inicializarLembretes, mostrarLembretes } from './lembretes.js';
+import { inicializarAgenda, mostrarAgenda, abrirModalConsulta } from './agenda.js';
 import { inicializarTranscricao, mostrarTranscricao } from './transcricao.js';
 import { inicializarMidias, htmlMidia, textoVisivel, hidratarMidias, abrirGaleria, limpar as limparAnexos } from './midias.js';
 import { alternarTema } from './tema.js';
@@ -43,7 +44,7 @@ import {
 // ---------------------------------------------------------------------------
 const CAMPOS_ATENDIMENTO = `
   id, codigo_ticket, status, contato_id, canal_id, departamento_id, usuario_id,
-  ultima_mensagem, ultima_mensagem_em, ultima_msg_cliente_em, entrou_fila_em, ultima_remetente, ultima_status, ultima_mensagem_id, assumido_em, primeiro_atendimento_em, variaveis, nps_status, nps_nota, nao_lidas, criado_em, atualizado_em, encerrado_em,
+  ultima_mensagem, ultima_mensagem_em, ultima_msg_cliente_em, entrou_fila_em, ultima_remetente, ultima_status, ultima_mensagem_id, assumido_em, primeiro_atendimento_em, variaveis, nps_status, nps_nota, nao_lidas, assistente_status, criado_em, atualizado_em, encerrado_em,
   contato:contatos ( id, nome, ddi, numero_telefone, email, observacoes, opt_out_em ),
   canal:canais ( id, nome, numero_whatsapp ),
   departamento:departamentos ( id, nome, cor_identificacao ),
@@ -336,10 +337,13 @@ function preencherFiltros() {
 // ---------------------------------------------------------------------------
 // Lista / caixa de entrada
 // ---------------------------------------------------------------------------
+/** Conversa sendo atendida pelo assistente virtual (agendamento): fica fora da fila até ele passar para a equipe. */
+const comAssistente = (a) => a.status === 'pendente' && a.assistente_status === 'conversando';
+
 function pertenceAba(a, aba) {
   switch (aba) {
     case 'meus': return a.status === 'ativo' && a.usuario_id === estado.perfil.id;
-    case 'fila': return a.status === 'pendente';
+    case 'fila': return a.status === 'pendente' && !comAssistente(a);
     case 'todos': return a.status !== 'encerrado';
     case 'encerrados': return a.status === 'encerrado';
     default: return false;
@@ -370,7 +374,8 @@ const dataOrdem = (a) => new Date(a.ultima_mensagem_em || a.atualizado_em || a.c
 /** Grupos da lista, como no WhatsApp/IZ.chat: recolhíveis e com contador. */
 const GRUPOS = [
   { id: 'meus', titulo: 'Em atendimento', icone: 'mensagem', filtro: (a) => pertenceAba(a, 'meus') },
-  { id: 'fila', titulo: 'Em espera', icone: 'relogio', filtro: (a) => a.status === 'pendente' },
+  { id: 'fila', titulo: 'Em espera', icone: 'relogio', filtro: (a) => pertenceAba(a, 'fila') },
+  { id: 'assistente', titulo: 'Com o assistente virtual', icone: 'robo', filtro: comAssistente },
   { id: 'outros', titulo: 'Com outros atendentes', icone: 'usuarios', soGestor: true,
     filtro: (a) => a.status === 'ativo' && a.usuario_id !== estado.perfil.id },
   { id: 'encerrados', titulo: 'Encerrados', icone: 'check', filtro: (a) => a.status === 'encerrado' },
@@ -389,7 +394,7 @@ function salvarRecolhidos() {
 function atualizarInicio(todos) {
   if (!$('inicio-meus')) return;
   const meus = todos.filter((a) => pertenceAba(a, 'meus')).length;
-  const fila = todos.filter((a) => a.status === 'pendente').length;
+  const fila = todos.filter((a) => pertenceAba(a, 'fila')).length;
   const naoLidas = todos.filter((a) => a.status !== 'encerrado' && a.nao_lidas > 0).length;
   $('inicio-meus').textContent = meus;
   $('inicio-fila').textContent = fila;
@@ -417,7 +422,7 @@ function renderizarLista() {
       const fix = fixadas();
       const itens = filtrados.filter(g.filtro)
         .sort((x, y) => (fix.includes(y.id) - fix.includes(x.id)) || (dataOrdem(y) - dataOrdem(x)));
-      if (!itens.length && (buscando || g.id === 'outros' || g.id === 'encerrados')) return '';
+      if (!itens.length && (buscando || ['outros', 'assistente', 'encerrados'].includes(g.id))) return '';
       const recolhido = recolhidos.has(g.id) && !buscando;
       return `
         <section class="grupo ${recolhido ? 'recolhido' : ''}" data-grupo="${g.id}">
@@ -733,6 +738,7 @@ function renderizarCabecalho() {
   mostrar('btn-assumir', a.status === 'pendente');
   mostrar('btn-transferir', a.status !== 'encerrado');
   mostrar('btn-editar-chat', true);
+  mostrar('btn-marcar-consulta', a.status !== 'encerrado');
   mostrar('btn-encerrar', a.status === 'ativo' && (meu || gestor));
   mostrar('btn-reabrir', a.status === 'encerrado' && (meu || gestor));
 
@@ -1229,6 +1235,7 @@ const CARREGAR_CONFIG = {
   empresa: () => import('./config/empresa.js').then((m) => m.carregar(ctxConfig)),
   feriados: () => import('./config/feriados.js').then((m) => m.carregar(ctxConfig)),
   historico: () => import('./config/historico.js').then((m) => m.carregar(ctxConfig)),
+  agenda: () => import('./config/agenda.js').then((m) => m.carregar(ctxConfig)),
 };
 
 async function carregarSecaoConfig(aba) {
@@ -1576,13 +1583,14 @@ async function abrirAtendimentoPorId(id) {
 
 /** Alterna entre os módulos Atendimentos e Contatos. */
 function trocarView(v) {
-  for (const modulo of ['contatos', 'relatorios', 'lembretes', 'transcricao']) {
+  for (const modulo of ['contatos', 'relatorios', 'agenda', 'lembretes', 'transcricao']) {
     document.body.classList.toggle(`modo-${modulo}`, v === modulo);
     $(`view-${modulo}`).classList.toggle('hidden', v !== modulo);
   }
   document.querySelectorAll('.rail-btn[data-view]').forEach((b) => b.classList.toggle('ativo', b.dataset.view === v));
   if (v === 'contatos') mostrarContatos();
   if (v === 'relatorios') mostrarRelatorios();
+  if (v === 'agenda') mostrarAgenda();
   if (v === 'lembretes') mostrarLembretes();
   if (v === 'transcricao') mostrarTranscricao();
 }
@@ -1890,7 +1898,7 @@ function tratarEventoAtendimento(payload) {
     return;
   }
   const novo = payload.new;
-  if (payload.eventType === 'INSERT' && novo.status === 'pendente') tocarNotificacao();
+  if (payload.eventType === 'INSERT' && novo.status === 'pendente' && novo.assistente_status !== 'conversando') tocarNotificacao();
   // Mudança só de prévia/contadores (a cada mensagem): aplica o próprio evento, sem nova consulta.
   // Mudou dono, situação, equipe, contato ou canal: busca a linha completa (com relacionamentos).
   const atual = estado.atendimentos.get(novo.id);
@@ -1931,7 +1939,7 @@ function tratarEventoMensagem(payload) {
 
   if (payload.eventType === 'INSERT' && m.remetente_tipo === 'cliente') {
     const a = estado.atendimentos.get(m.atendimento_id);
-    const relevante = !a || a.usuario_id === estado.perfil.id || a.status === 'pendente';
+    const relevante = !a || a.usuario_id === estado.perfil.id || (a.status === 'pendente' && !comAssistente(a));
     const naoEstaVendo = document.hidden || m.atendimento_id !== estado.selecionadoId;
     if (relevante && naoEstaVendo) {
       tocarNotificacao();
@@ -2040,7 +2048,7 @@ function vincularEventos() {
 
   document.querySelectorAll('.rail-btn[data-view]').forEach((b) => b.addEventListener('click', () => {
     const v = b.dataset.view;
-    if (['atendimentos', 'contatos', 'relatorios', 'lembretes', 'transcricao'].includes(v)) return trocarView(v);
+    if (['atendimentos', 'contatos', 'relatorios', 'agenda', 'lembretes', 'transcricao'].includes(v)) return trocarView(v);
     if (v === 'configuracoes' && (ehGestor() || pode('gerenciar_respostas'))) return abrirConfig();
     toast(`O módulo "${b.title}" chega na próxima etapa do projeto.`, 'info');
   }));
@@ -2132,6 +2140,15 @@ function vincularEventos() {
     },
     irParaLembretes: () => trocarView('lembretes'),
   });
+  inicializarAgenda({
+    perfil: () => estado.perfil,
+    ehGestor,
+    abrirConfigAgenda: () => abrirConfig('agenda'),
+    abrirContato: async (id) => {
+      const { data } = await supabase.from('contatos').select('id, nome, ddi, numero_telefone, email, observacoes, criado_em, anonimizado_em').eq('id', id).maybeSingle();
+      if (data) abrirFicha(data);
+    },
+  });
   inicializarTranscricao({
     perfil: () => estado.perfil,
     mensagens: () => estado.mensagens,
@@ -2215,6 +2232,10 @@ function vincularEventos() {
   $('historico-filtros').addEventListener('submit', carregarLinhaDoTempo);
   $('btn-editar-contato').addEventListener('click', abrirEdicaoContato);
   $('btn-editar-chat').addEventListener('click', abrirEdicaoContato);
+  $('btn-marcar-consulta').addEventListener('click', () => {
+    const a = atual();
+    if (a?.contato) abrirModalConsulta(null, { contato: { ...a.contato, id: a.contato_id }, atendimentoId: a.id });
+  });
   $('menu-contexto').addEventListener('click', executarAcaoMenu);
   $('form-etiqueta').addEventListener('submit', criarEtiqueta);
   $('lista-etiquetas-config').addEventListener('click', apagarEtiqueta);

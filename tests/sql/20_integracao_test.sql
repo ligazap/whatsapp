@@ -823,6 +823,171 @@ select teste.ok('textos voltam ao anterior, mas o que foi editado depois fica',
 select teste.ok('depois de remover, o pacote pode ser aplicado de novo', not exists (select 1 from public.pacotes_aplicados where empresa_id = :'emp'));
 update public.empresas set mensagem_encerramento = null, mensagem_transferencia = null where id = :'emp';
 
+-- =============================================================================
+-- Agenda de consultas e assistente virtual (por regras)
+-- =============================================================================
+select funcao as f_sergio_ag from public.usuarios where email = 'sergio@loja-a.com' \gset
+update public.usuarios set funcao = 'atendente' where email = 'sergio@loja-a.com';
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+insert into public.especialidades (nome, orientacoes) values ('Cardiologia', 'Chegue 15 minutos antes e traga seus exames.') returning id as esp_card \gset
+insert into public.especialidades (nome) values ('Dermatologia') returning id as esp_derm \gset
+insert into public.convenios (nome) values ('Particular') returning id as conv_part \gset
+insert into public.convenios (nome) values ('Unimed') returning id as conv_uni \gset
+insert into public.profissionais (nome, registro, especialidade_id) values ('Dra. Teste', 'CRM 1', :'esp_card') returning id as prof_a \gset
+insert into public.profissionais (nome, especialidade_id) values ('Dr. Outro', :'esp_card') returning id as prof_b \gset
+insert into public.profissionais (nome, especialidade_id) values ('Dr. Pele', :'esp_derm') returning id as prof_c \gset
+insert into public.profissional_convenios (profissional_id, convenio_id) values (:'prof_a', :'conv_uni');
+insert into public.agenda_grade (profissional_id, dia_semana, hora_inicio, hora_fim, duracao_min)
+select p, d, '08:00', '12:00', 30 from unnest(array[:'prof_a', :'prof_b', :'prof_c']::uuid[]) p, generate_series(0, 6) d;
+reset role;
+select teste.ok('cadastro da agenda força a empresa da sessão',
+  (select bool_and(empresa_id = :'emp') from public.profissionais where id in (:'prof_a', :'prof_b', :'prof_c')));
+select set_config('request.jwt.claim.sub', teste.uid('sergio@loja-a.com'), false);
+set role authenticated;
+select teste.falha('atendente não cadastra especialidade', $$insert into public.especialidades (nome) values ('X')$$, 'row-level security');
+select teste.ok('atendente vê os horários livres do dia', (select count(*) = 8 from public.agenda_horarios_livres(:'esp_card', :'prof_b', null, current_date + 2)));
+select teste.ok('convênio filtra o profissional', (select count(*) = 0 from public.agenda_horarios_livres(:'esp_card', :'prof_a', :'conv_part', current_date + 2))
+  and (select count(*) = 8 from public.agenda_horarios_livres(:'esp_card', :'prof_a', :'conv_uni', current_date + 2)));
+select inicio as slot1 from public.agenda_horarios_livres(:'esp_card', :'prof_b', null, current_date + 2) order by inicio limit 1 \gset
+select public.marcar_consulta(:'c_joana', :'prof_b', :'slot1', :'conv_part', 'Joana Souza', '1985-05-10') as cons1 \gset
+select teste.ok('consulta marcada pela equipe', (select status = 'agendada' and origem = 'equipe' and especialidade_id = :'esp_card' from public.consultas where id = :'cons1'));
+select teste.falha('o mesmo horário não é marcado duas vezes', format($$select public.marcar_consulta(%L, %L, %L, null, 'Outra Pessoa', null)$$, :'c_pedro', :'prof_b', :'slot1'), 'não está disponível');
+select teste.ok('horário ocupado sai da lista', (select count(*) = 7 from public.agenda_horarios_livres(:'esp_card', :'prof_b', null, current_date + 2)));
+select teste.falha('painel não grava consulta direto', $$insert into public.consultas (profissional_id, especialidade_id, inicio, fim, paciente_nome) values (gen_random_uuid(), gen_random_uuid(), now(), now() + interval '1 hour', 'X')$$, 'permission denied');
+select teste.falha('painel não lê a caixa de saída da integração', $$select * from public.agenda_eventos$$, 'permission denied');
+select public.definir_status_consulta(:'cons1', 'confirmada');
+select inicio as slot2 from public.agenda_horarios_livres(:'esp_card', :'prof_b', null, current_date + 2) order by inicio offset 2 limit 1 \gset
+select public.remarcar_consulta(:'cons1', :'prof_b', :'slot2') as cons2 \gset
+reset role;
+select teste.ok('remarcar cancela a antiga e cria a nova com o mesmo paciente',
+  (select status = 'cancelada' from public.consultas where id = :'cons1')
+  and (select paciente_nome = 'Joana Souza' and inicio = :'slot2'::timestamptz and status = 'agendada' from public.consultas where id = :'cons2'));
+select teste.ok('integração recebe os eventos (agendada, status, cancelada, remarcada)',
+  (select array_agg(tipo order by id) = array['agendada', 'status', 'cancelada', 'remarcada'] from public.agenda_eventos where consulta_id in (:'cons1', :'cons2'))
+  and (select dados ->> 'anterior_id' = :'cons1' and dados ->> 'telefone' like '%84911110001' from public.agenda_eventos where tipo = 'remarcada' and consulta_id = :'cons2'));
+insert into public.agenda_bloqueios (empresa_id, profissional_id, inicio, fim, motivo)
+values (:'emp', :'prof_b', (current_date + 2)::timestamp at time zone 'America/Fortaleza', (current_date + 3)::timestamp at time zone 'America/Fortaleza', 'Congresso');
+select set_config('request.jwt.claim.sub', teste.uid('sergio@loja-a.com'), false);
+set role authenticated;
+select teste.ok('bloqueio tira os horários do dia', (select count(*) = 0 from public.agenda_horarios_livres(:'esp_card', :'prof_b', null, current_date + 2)));
+reset role;
+delete from public.agenda_bloqueios where motivo = 'Congresso';
+select set_config('request.jwt.claim.sub', teste.uid('bruno@loja-b.com'), false);
+set role authenticated;
+select teste.ok('outra empresa não vê a agenda nem as consultas de A',
+  (select count(*) = 0 from public.especialidades) and (select count(*) = 0 from public.consultas)
+  and (select count(*) = 0 from public.agenda_horarios_livres(null, null, null, current_date + 2)));
+reset role;
+
+-- Simulador do assistente (painel): mesma conversa, sem gravar nada
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select public.simular_assistente(null, 'oi') as s1 \gset
+select teste.ok('simulador começa com saudação e menu', (:'s1'::jsonb -> 'estado' ->> 'etapa') = 'menu' and (:'s1'::jsonb ->> 'respostas') like '%Agendar consulta%');
+select public.simular_assistente(:'s1'::jsonb -> 'estado', '1') as s2 \gset
+select teste.ok('lista as especialidades com agenda', (:'s2'::jsonb ->> 'respostas') like '%Cardiologia%' and (:'s2'::jsonb ->> 'respostas') like '%Dermatologia%');
+select public.simular_assistente(:'s2'::jsonb -> 'estado', 'cardio') as s3 \gset
+select teste.ok('entende a especialidade pelo nome e pergunta o convênio', (:'s3'::jsonb -> 'estado' ->> 'etapa') = 'convenio');
+select public.simular_assistente(:'s3'::jsonb -> 'estado', '2') as s4 \gset
+select teste.ok('com Unimed, oferece os dois cardiologistas e "qualquer profissional"',
+  (:'s4'::jsonb -> 'estado' ->> 'etapa') = 'profissional' and (:'s4'::jsonb ->> 'respostas') like '%Dra. Teste%' and (:'s4'::jsonb ->> 'respostas') like '%Primeiro horário%');
+select public.simular_assistente(:'s4'::jsonb -> 'estado', '1') as s5 \gset
+select teste.ok('mostra 5 horários', (:'s5'::jsonb -> 'estado' ->> 'etapa') = 'horario' and jsonb_array_length(:'s5'::jsonb -> 'estado' -> 'opts') = 5);
+select public.simular_assistente(:'s5'::jsonb -> 'estado', '9') as s5b \gset
+select teste.ok('"9" mostra mais horários', (:'s5b'::jsonb -> 'estado' -> 'opts' -> 0) <> (:'s5'::jsonb -> 'estado' -> 'opts' -> 0));
+select public.simular_assistente(:'s5b'::jsonb -> 'estado', '2') as s6 \gset
+select public.simular_assistente(:'s6'::jsonb -> 'estado', '123') as s6b \gset
+select teste.ok('nome com números é recusado', (:'s6b'::jsonb -> 'estado' ->> 'etapa') = 'nome' and (:'s6b'::jsonb ->> 'respostas') like '%Não entendi%');
+select public.simular_assistente(:'s6b'::jsonb -> 'estado', 'Maria da Silva') as s7 \gset
+select public.simular_assistente(:'s7'::jsonb -> 'estado', '31/02/1990') as s8 \gset
+select teste.ok('data de nascimento inválida é recusada', (:'s8'::jsonb -> 'estado' ->> 'etapa') = 'nascimento');
+select public.simular_assistente(:'s8'::jsonb -> 'estado', '25/03/1980') as s9 \gset
+select teste.ok('mostra o resumo para confirmar', (:'s9'::jsonb -> 'estado' ->> 'etapa') = 'confirmar' and (:'s9'::jsonb ->> 'respostas') like '%Maria da Silva (25/03/1980)%');
+select count(*) as n_cons from public.consultas \gset
+select public.simular_assistente(:'s9'::jsonb -> 'estado', '1') as s10 \gset
+select teste.ok('simulação confirma sem gravar a consulta', (:'s10'::jsonb ->> 'acao') = 'encerrar'
+  and (:'s10'::jsonb ->> 'respostas') like '%Simulação%' and (select count(*) = :n_cons from public.consultas));
+select public.simular_assistente(:'s2'::jsonb -> 'estado', 'xyz') as e1 \gset
+select public.simular_assistente(:'e1'::jsonb -> 'estado', 'xyz') as e2 \gset
+select public.simular_assistente(:'e2'::jsonb -> 'estado', 'xyz') as e3 \gset
+select teste.ok('3 respostas sem sentido seguidas passam para a equipe', (:'e3'::jsonb ->> 'acao') = 'transferir' and (:'e2'::jsonb ->> 'acao') = 'continuar');
+reset role;
+select set_config('request.jwt.claim.sub', teste.uid('sergio@loja-a.com'), false);
+set role authenticated;
+select teste.falha('atendente não usa o simulador', $$select public.simular_assistente(null, 'oi')$$, 'Apenas administradores');
+reset role;
+
+-- Assistente no WhatsApp (conversa de verdade)
+create or replace function teste.paciente(p_at uuid, p_txt text) returns text language plpgsql as $$
+declare v text;
+begin
+  insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, conteudo, status_leitura)
+  values (p_at, 'cliente', 'Paciente', p_txt, 'entregue');
+  select m.conteudo into v from public.mensagens m where m.atendimento_id = p_at and m.remetente_tipo = 'atendente'
+  order by m.enviado_em desc limit 1;
+  return v;
+end $$;
+update public.empresas set assistente_ativo = true, assistente_cancelar_h = 1 where id = :'emp';
+insert into public.contatos (empresa_id, ddi, numero_telefone, nome) values (:'emp', '55', '84922220001', 'Carlos Lima') returning id as c_carlos \gset
+insert into public.atendimentos (empresa_id, contato_id, canal_id, status) values (:'emp', :'c_carlos', :'canal', 'pendente') returning id as at_bot \gset
+select teste.paciente(:'at_bot', 'Oi, quero agendar uma consulta') as r1 \gset
+select teste.ok('pedido de agendamento já vai para as especialidades, com a saudação e o nome',
+  :'r1' like 'Olá, Carlos!%' and :'r1' like '%Qual *especialidade*%'
+  and (select assistente_status = 'conversando' and status = 'pendente' from public.atendimentos where id = :'at_bot'));
+select teste.ok('a resposta sai com o nome do assistente', exists (select 1 from public.mensagens where atendimento_id = :'at_bot' and remetente_nome = 'Assistente virtual' and status_leitura = 'pendente'));
+select teste.ok('conversa com o assistente não recebe aviso de posição na fila', (select posicao_avisada is null from public.atendimentos where id = :'at_bot'));
+select teste.paciente(:'at_bot', 'cardiologia') as r2 \gset
+select teste.paciente(:'at_bot', '1') as r3 \gset
+select teste.ok('Particular: só o profissional que atende todos os convênios, direto nos horários', :'r3' like '%Escolha o *horário*%' and :'r3' not like '%Dra. Teste%');
+select teste.paciente(:'at_bot', '1') as r4 \gset
+select teste.paciente(:'at_bot', 'João Pereira') as r5 \gset
+select teste.paciente(:'at_bot', '10/10/1970') as r6 \gset
+select teste.paciente(:'at_bot', '1') as r7 \gset
+select id as cons_bot from public.consultas where contato_id = :'c_carlos' \gset
+select teste.ok('paciente agenda pelo WhatsApp e recebe código e orientações',
+  :'r7' like '%Consulta agendada!%' and :'r7' like '%Chegue 15 minutos antes%'
+  and (select origem = 'assistente' and paciente_nome = 'João Pereira' and paciente_nascimento = '1970-10-10' and profissional_id = :'prof_b'
+       and atendimento_id = :'at_bot' and convenio_id = :'conv_part' from public.consultas where id = :'cons_bot'));
+select teste.ok('ao concluir, o assistente encerra o atendimento', (select status = 'encerrado' and assistente_status = 'concluido' from public.atendimentos where id = :'at_bot')
+  and not exists (select 1 from public.assistente_sessoes where atendimento_id = :'at_bot'));
+insert into public.atendimentos (empresa_id, contato_id, canal_id, status) values (:'emp', :'c_carlos', :'canal', 'pendente') returning id as at_bot2 \gset
+select teste.paciente(:'at_bot2', 'preciso cancelar a minha consulta') as r8 \gset
+select teste.ok('"cancelar" lista as consultas do número', :'r8' like '%Suas *consultas*%' and :'r8' like '%João Pereira%');
+select teste.paciente(:'at_bot2', '1') as r9 \gset
+select teste.paciente(:'at_bot2', '3') as r10 \gset
+select teste.paciente(:'at_bot2', '1') as r11 \gset
+select teste.ok('paciente cancela pelo WhatsApp', :'r11' like 'Consulta cancelada%'
+  and (select status = 'cancelada' and cancelamento_motivo like '%paciente%' from public.consultas where id = :'cons_bot')
+  and exists (select 1 from public.agenda_eventos where consulta_id = :'cons_bot' and tipo = 'cancelada'));
+insert into public.atendimentos (empresa_id, contato_id, canal_id, status) values (:'emp', :'c_carlos', :'canal', 'pendente') returning id as at_bot3 \gset
+select teste.paciente(:'at_bot3', 'boa tarde') as r12 \gset
+select teste.paciente(:'at_bot3', 'quero falar com um atendente') as r13 \gset
+select teste.ok('"atendente" passa para a equipe e o assistente para de responder',
+  :'r13' like '%encaminhar para a nossa equipe%' and (select assistente_status = 'transferido' and status = 'pendente' from public.atendimentos where id = :'at_bot3'));
+select count(*) as n_bot3 from public.mensagens where atendimento_id = :'at_bot3' and remetente_nome = 'Assistente virtual' \gset
+select teste.paciente(:'at_bot3', '1');
+select teste.ok('depois da transferência, nada mais sai do assistente',
+  (select count(*) = :n_bot3 from public.mensagens where atendimento_id = :'at_bot3' and remetente_nome = 'Assistente virtual'));
+update public.atendimentos set status = 'encerrado' where id = :'at_bot3';
+insert into public.atendimentos (empresa_id, contato_id, canal_id, status) values (:'emp', :'c_carlos', :'canal', 'pendente') returning id as at_bot4 \gset
+select teste.paciente(:'at_bot4', 'oi');
+update public.atendimentos set usuario_id = :'u_push', status = 'ativo' where id = :'at_bot4';
+select teste.ok('quando alguém assume, o assistente sai da conversa', (select assistente_status = 'transferido' from public.atendimentos where id = :'at_bot4'));
+update public.atendimentos set status = 'encerrado' where id = :'at_bot4';
+insert into public.atendimentos (empresa_id, contato_id, canal_id, status) values (:'emp', :'c_carlos', :'canal', 'pendente') returning id as at_bot5 \gset
+select teste.paciente(:'at_bot5', 'oi');
+update public.atendimentos set ultima_msg_cliente_em = now() - interval '2 hours' where id = :'at_bot5';
+select privado.fn_expirar_assistente() as n_exp \gset
+select teste.ok('sem resposta, o assistente encerra a conversa', :n_exp = 1
+  and (select status = 'encerrado' and assistente_status = 'expirado' from public.atendimentos where id = :'at_bot5'));
+update public.empresas set assistente_ativo = false where id = :'emp';
+insert into public.atendimentos (empresa_id, contato_id, canal_id, status) values (:'emp', :'c_carlos', :'canal', 'pendente') returning id as at_bot6 \gset
+select teste.paciente(:'at_bot6', 'oi');
+select teste.ok('assistente desligado: conversa segue direto para a fila', (select assistente_status is null from public.atendimentos where id = :'at_bot6'));
+update public.atendimentos set status = 'encerrado' where id = :'at_bot6';
+update public.usuarios set funcao = :'f_sergio_ag' where email = 'sergio@loja-a.com';
+
 \o
 \pset footer off
 select case when ok then '✅' else '❌' end as " ", nome as teste,

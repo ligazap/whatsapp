@@ -1,0 +1,342 @@
+/**
+ * agenda.js
+ * Módulo Agenda (barra lateral): consultas do dia por profissional, nova consulta com os horários
+ * livres, remarcar, confirmar, marcar como realizada/falta e cancelar.
+ * As consultas só mudam pelas RPCs do banco (marcar_consulta, remarcar_consulta, cancelar_consulta,
+ * definir_status_consulta); o assistente virtual do WhatsApp usa as mesmas regras.
+ */
+import { supabase } from './supabase-client.js';
+import {
+  escaparHtml, toast, abrirModal, fecharModal, perguntar, debounce, formatarTelefone, ic, hidratarIcones,
+} from './utils.js';
+
+const $ = (id) => document.getElementById(id);
+let ctx = null;
+let pronto = false;
+let dia = hojeIso();
+let cad = { esp: [], prof: [], conv: [], temGrade: false };
+let consultas = [];
+let contatos = new Map();
+let remarcando = null;       // consulta sendo remarcada (modal)
+let slotEscolhido = null;    // { profissional_id, inicio }
+let contatoEscolhido = null;
+let atendimentoOrigem = null; // conversa de onde a consulta foi marcada (botão no chat)
+
+const STATUS = {
+  agendada: { rotulo: 'Agendada', classe: 'st-agendada' },
+  confirmada: { rotulo: 'Confirmada', classe: 'st-confirmada' },
+  realizada: { rotulo: 'Realizada', classe: 'st-realizada' },
+  faltou: { rotulo: 'Faltou', classe: 'st-faltou' },
+  cancelada: { rotulo: 'Cancelada', classe: 'st-cancelada' },
+};
+const SEMANA = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
+
+function hojeIso() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+const inicioDoDia = (iso) => new Date(`${iso}T00:00:00`);
+function somarDias(iso, n) {
+  const d = inicioDoDia(iso);
+  d.setDate(d.getDate() + n);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+const hora = (t) => new Date(t).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+const nomeDe = (lista, id) => lista.find((x) => x.id === id)?.nome ?? '';
+function idade(nasc) {
+  if (!nasc) return '';
+  const n = new Date(`${nasc}T12:00:00`), h = new Date();
+  let a = h.getFullYear() - n.getFullYear();
+  if (h.getMonth() < n.getMonth() || (h.getMonth() === n.getMonth() && h.getDate() < n.getDate())) a -= 1;
+  return `${a} anos`;
+}
+
+async function carregarCadastros() {
+  const [esp, prof, conv, grade] = await Promise.all([
+    supabase.from('especialidades').select('id, nome, ativo').order('nome'),
+    supabase.from('profissionais').select('id, nome, registro, especialidade_id, ativo').order('nome'),
+    supabase.from('convenios').select('id, nome, ativo').order('nome'),
+    supabase.from('agenda_grade').select('id', { count: 'exact', head: true }),
+  ]);
+  const erro = esp.error ?? prof.error ?? conv.error;
+  if (erro) throw erro;
+  cad = { esp: esp.data ?? [], prof: prof.data ?? [], conv: conv.data ?? [], temGrade: (grade.count ?? 0) > 0 };
+}
+
+function preencherFiltros() {
+  const espSel = $('agenda-filtro-esp').value;
+  const profSel = $('agenda-filtro-prof').value;
+  $('agenda-filtro-esp').innerHTML = `<option value="">Todas as especialidades</option>${cad.esp
+    .map((e) => `<option value="${e.id}">${escaparHtml(e.nome)}</option>`).join('')}`;
+  $('agenda-filtro-esp').value = cad.esp.some((e) => e.id === espSel) ? espSel : '';
+  const esp = $('agenda-filtro-esp').value;
+  $('agenda-filtro-prof').innerHTML = `<option value="">Todos os profissionais</option>${cad.prof
+    .filter((p) => !esp || p.especialidade_id === esp)
+    .map((p) => `<option value="${p.id}">${escaparHtml(p.nome)}</option>`).join('')}`;
+  $('agenda-filtro-prof').value = [...$('agenda-filtro-prof').options].some((o) => o.value === profSel) ? profSel : '';
+}
+
+async function carregarDia() {
+  const de = inicioDoDia(dia), ate = inicioDoDia(somarDias(dia, 1));
+  const { data, error } = await supabase.from('consultas')
+    .select('id, codigo, inicio, fim, status, paciente_nome, paciente_nascimento, observacao, origem, profissional_id, especialidade_id, convenio_id, contato_id, cancelamento_motivo')
+    .gte('inicio', de.toISOString()).lt('inicio', ate.toISOString()).order('inicio');
+  if (error) return toast(error.message, 'erro');
+  consultas = data ?? [];
+  const ids = [...new Set(consultas.map((c) => c.contato_id).filter((id) => id && !contatos.has(id)))];
+  if (ids.length) {
+    const { data: cs } = await supabase.from('contatos').select('id, nome, ddi, numero_telefone').in('id', ids);
+    (cs ?? []).forEach((c) => contatos.set(c.id, c));
+  }
+  renderizar();
+}
+
+function renderizar() {
+  const d = inicioDoDia(dia);
+  $('agenda-dia').value = dia;
+  const vazia = !cad.prof.length || !cad.temGrade;
+  $('agenda-vazia').classList.toggle('hidden', !vazia || consultas.length > 0);
+  $('agenda-ir-config').classList.toggle('hidden', !ctx.ehGestor());
+  $('btn-nova-consulta').disabled = vazia;
+
+  const esp = $('agenda-filtro-esp').value, prof = $('agenda-filtro-prof').value;
+  const verCanceladas = $('agenda-ver-canceladas').checked;
+  const visiveis = consultas.filter((c) => (!esp || c.especialidade_id === esp) && (!prof || c.profissional_id === prof));
+  const ativas = visiveis.filter((c) => c.status !== 'cancelada');
+  const conta = (s) => visiveis.filter((c) => c.status === s).length;
+  $('agenda-resumo').innerHTML = `${SEMANA[d.getDay()]}, ${d.toLocaleDateString('pt-BR')} · <b>${ativas.length}</b> consulta(s)` +
+    (conta('confirmada') ? ` · ${conta('confirmada')} confirmada(s)` : '') +
+    (conta('cancelada') ? ` · ${conta('cancelada')} cancelada(s)` : '');
+
+  const lista = visiveis.filter((c) => verCanceladas || c.status !== 'cancelada');
+  if (!lista.length) {
+    $('agenda-lista').innerHTML = vazia ? '' : `<p class="agenda-nada">Nenhuma consulta neste dia${esp || prof ? ' com estes filtros' : ''}.</p>`;
+    return;
+  }
+  const grupos = new Map();
+  for (const c of lista) {
+    if (!grupos.has(c.profissional_id)) grupos.set(c.profissional_id, []);
+    grupos.get(c.profissional_id).push(c);
+  }
+  $('agenda-lista').innerHTML = [...grupos.entries()]
+    .sort((a, b) => nomeDe(cad.prof, a[0]).localeCompare(nomeDe(cad.prof, b[0])))
+    .map(([profId, cs]) => {
+      const p = cad.prof.find((x) => x.id === profId);
+      return `<section class="agenda-grupo">
+        <header><b>${escaparHtml(p?.nome ?? 'Profissional')}</b><small>${escaparHtml(nomeDe(cad.esp, p?.especialidade_id))}${p?.registro ? ` · ${escaparHtml(p.registro)}` : ''}</small>
+          <span class="agenda-grupo-n">${cs.filter((c) => c.status !== 'cancelada').length}</span></header>
+        ${cs.map(linhaConsulta).join('')}
+      </section>`;
+    }).join('');
+  hidratarIcones($('agenda-lista'));
+}
+
+function linhaConsulta(c) {
+  const st = STATUS[c.status] ?? STATUS.agendada;
+  const contato = c.contato_id ? contatos.get(c.contato_id) : null;
+  const futura = new Date(c.inicio) > new Date();
+  const ativa = c.status === 'agendada' || c.status === 'confirmada';
+  const botoes = [];
+  if (c.status === 'agendada') botoes.push(['confirmada', 'Confirmar', 'check']);
+  if (ativa && !futura) botoes.push(['realizada', 'Realizada', 'check_circulo'], ['faltou', 'Faltou', 'proibido']);
+  if (ativa && futura) botoes.push(['remarcar', 'Remarcar', 'calendario']);
+  if (ativa) botoes.push(['cancelar', 'Cancelar', 'fechar']);
+  if (!ativa && c.status !== 'cancelada') botoes.push(['agendada', 'Desfazer', 'repetir']);
+  return `<article class="consulta-linha ${st.classe}" data-consulta="${c.id}">
+    <div class="consulta-hora"><b>${hora(c.inicio)}</b><small>${hora(c.fim)}</small></div>
+    <div class="consulta-corpo">
+      <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+        <b class="consulta-paciente">${escaparHtml(c.paciente_nome)}</b>
+        ${c.paciente_nascimento ? `<small class="text-suave">${idade(c.paciente_nascimento)}</small>` : ''}
+        <span class="consulta-status">${st.rotulo}</span>
+        ${c.origem === 'assistente' ? `<span class="consulta-origem" title="Marcada pelo paciente no WhatsApp, com o assistente virtual">${ic('robo')} WhatsApp</span>` : ''}
+      </div>
+      <small class="text-suave">${escaparHtml(nomeDe(cad.esp, c.especialidade_id))}${c.convenio_id ? ` · ${escaparHtml(nomeDe(cad.conv, c.convenio_id))}` : ''} · código ${escaparHtml(c.codigo)}
+        ${contato ? ` · <button type="button" class="link" data-acao-consulta="contato">${escaparHtml(formatarTelefone(contato.ddi, contato.numero_telefone))}</button>` : ''}</small>
+      ${c.observacao ? `<small class="block">${escaparHtml(c.observacao)}</small>` : ''}
+      ${c.status === 'cancelada' && c.cancelamento_motivo ? `<small class="block text-suave">Motivo: ${escaparHtml(c.cancelamento_motivo)}</small>` : ''}
+    </div>
+    <div class="consulta-acoes">${botoes.map(([acao, rotulo, icone]) =>
+      `<button type="button" class="btn btn-secundario btn-xs" data-acao-consulta="${acao}" title="${rotulo}">${ic(icone)}<span>${rotulo}</span></button>`).join('')}</div>
+  </article>`;
+}
+
+async function acaoConsulta(id, acao) {
+  const c = consultas.find((x) => x.id === id);
+  if (!c) return;
+  if (acao === 'contato') return ctx.abrirContato?.(c.contato_id);
+  if (acao === 'remarcar') return abrirModalConsulta(c);
+  if (acao === 'cancelar') {
+    const motivo = await perguntar(`Cancelar a consulta?\n\n${c.paciente_nome} · ${inicioDoDia(dia).toLocaleDateString('pt-BR')} às ${hora(c.inicio)}. O horário volta a ficar livre.`,
+      { placeholder: 'Motivo (opcional)', ok: 'Cancelar consulta', perigo: true, max: 200 });
+    if (motivo === null) return;
+    const { error } = await supabase.rpc('cancelar_consulta', { p_id: id, p_motivo: motivo.trim() || null });
+    if (error) return toast(error.message, 'erro');
+    toast('Consulta cancelada.', 'sucesso', 2500);
+  } else {
+    const { error } = await supabase.rpc('definir_status_consulta', { p_id: id, p_status: acao });
+    if (error) return toast(error.message, 'erro');
+  }
+  carregarDia();
+}
+
+// ---------------------------------------------------------------------------
+// Modal: nova consulta / remarcar
+// ---------------------------------------------------------------------------
+function opcoes(lista, vazio) {
+  return `${vazio ? `<option value="">${vazio}</option>` : ''}${lista.map((x) => `<option value="${x.id}">${escaparHtml(x.nome)}</option>`).join('')}`;
+}
+
+function preencherProfissionais() {
+  const esp = $('cons-esp').value;
+  const atual = $('cons-prof').value;
+  const lista = cad.prof.filter((p) => p.ativo && p.especialidade_id === esp);
+  $('cons-prof').innerHTML = opcoes(lista, lista.length > 1 ? 'Qualquer profissional' : '');
+  if (lista.some((p) => p.id === atual)) $('cons-prof').value = atual;
+}
+
+async function carregarHorarios() {
+  slotEscolhido = null;
+  const alvo = $('cons-horarios');
+  if (!$('cons-esp').value || !$('cons-dia').value) { alvo.innerHTML = ''; return; }
+  alvo.innerHTML = '<p class="text-xs text-suave">Buscando horários…</p>';
+  const { data, error } = await supabase.rpc('agenda_horarios_livres', {
+    p_especialidade_id: $('cons-esp').value, p_profissional_id: $('cons-prof').value || null,
+    p_convenio_id: remarcando ? remarcando.convenio_id : ($('cons-conv').value || null), p_dia: $('cons-dia').value,
+  });
+  if (error) { alvo.innerHTML = ''; return toast(error.message, 'erro'); }
+  const qualquer = !$('cons-prof').value;
+  alvo.innerHTML = (data ?? []).length
+    ? data.map((h, i) => `<button type="button" class="horario-opcao" data-horario="${i}">${hora(h.inicio)}${qualquer ? `<small>${escaparHtml(h.profissional)}</small>` : ''}</button>`).join('')
+    : '<p class="text-xs text-suave">Nenhum horário livre neste dia. Tente outra data.</p>';
+  alvo.horarios = data ?? [];
+}
+
+function mostrarContatoEscolhido() {
+  const c = contatoEscolhido;
+  $('cons-contato-escolhido').innerHTML = c
+    ? `<div class="contato-escolhido"><b>${escaparHtml(c.nome)}</b> <small class="text-suave">${escaparHtml(formatarTelefone(c.ddi, c.numero_telefone))}</small>
+        <button type="button" class="btn-icone" data-tirar-contato title="Tirar contato">✕</button></div>` : '';
+  $('cons-busca-contato').classList.toggle('hidden', Boolean(c));
+  if (c) { $('cons-busca-contato').value = ''; $('cons-contatos').innerHTML = ''; }
+}
+
+async function buscarContatos() {
+  const termo = $('cons-busca-contato').value.trim();
+  if (termo.length < 2) { $('cons-contatos').innerHTML = ''; return; }
+  const digitos = termo.replace(/\D/g, '');
+  const filtro = digitos.length >= 4 ? `numero_telefone.ilike.%${digitos}%` : `nome.ilike.%${termo.replace(/[%,()]/g, '')}%`;
+  const { data } = await supabase.from('contatos').select('id, nome, ddi, numero_telefone').or(filtro).is('anonimizado_em', null).order('nome').limit(6);
+  $('cons-contatos').innerHTML = (data ?? []).map((c) => `
+    <button type="button" class="resultado-contato" data-escolher-contato='${escaparHtml(JSON.stringify(c))}'>
+      <b>${escaparHtml(c.nome)}</b> <small class="text-suave">${escaparHtml(formatarTelefone(c.ddi, c.numero_telefone))}</small>
+    </button>`).join('') || '<p class="text-xs text-suave px-1">Nenhum contato encontrado.</p>';
+}
+
+/** consulta = remarcar essa consulta; preset = { contato } para marcar a partir de uma conversa. */
+export async function abrirModalConsulta(consulta = null, preset = {}) {
+  if (!cad.esp.length) await carregarCadastros().catch(() => {});
+  remarcando = consulta;
+  contatoEscolhido = preset.contato ?? null;
+  atendimentoOrigem = preset.atendimentoId ?? null;
+  $('titulo-consulta').textContent = consulta ? 'Remarcar consulta' : 'Nova consulta';
+  $('consulta-sub').textContent = consulta ? `${consulta.paciente_nome} · hoje marcada para ${new Date(consulta.inicio).toLocaleDateString('pt-BR')} às ${hora(consulta.inicio)}` : '';
+  $('cons-salvar').textContent = consulta ? 'Remarcar' : 'Marcar consulta';
+  $('cons-esp').innerHTML = opcoes(cad.esp.filter((e) => e.ativo || e.id === consulta?.especialidade_id), consulta ? '' : 'Escolha…');
+  $('cons-esp').value = consulta?.especialidade_id ?? (cad.esp.filter((e) => e.ativo).length === 1 ? cad.esp.find((e) => e.ativo).id : '');
+  $('cons-esp').disabled = Boolean(consulta);
+  const convAtivos = cad.conv.filter((c) => c.ativo);
+  $('cons-conv').innerHTML = opcoes(convAtivos, 'Sem convênio');
+  $('cons-conv-bloco').classList.toggle('hidden', Boolean(consulta) || !convAtivos.length);
+  preencherProfissionais();
+  if (consulta) $('cons-prof').value = consulta.profissional_id;
+  $('cons-dia').value = dia < hojeIso() ? hojeIso() : dia;
+  $('cons-dia').min = hojeIso();
+  $('cons-paciente-bloco').classList.toggle('hidden', Boolean(consulta));
+  $('cons-nome').required = !consulta;
+  $('cons-nome').value = preset.contato && !/^[+\d\s()-]+$/.test(preset.contato.nome ?? '') ? preset.contato.nome : '';
+  $('cons-nasc').value = '';
+  $('cons-obs').value = '';
+  mostrarContatoEscolhido();
+  await carregarHorarios();
+  abrirModal($('modal-consulta'));
+}
+
+async function salvarConsulta(ev) {
+  ev.preventDefault();
+  if (!slotEscolhido) return toast('Escolha um horário livre.', 'aviso');
+  const botao = $('cons-salvar');
+  botao.disabled = true;
+  const { error } = remarcando
+    ? await supabase.rpc('remarcar_consulta', { p_id: remarcando.id, p_profissional_id: slotEscolhido.profissional_id, p_inicio: slotEscolhido.inicio })
+    : await supabase.rpc('marcar_consulta', {
+      p_contato_id: contatoEscolhido?.id ?? null, p_profissional_id: slotEscolhido.profissional_id, p_inicio: slotEscolhido.inicio,
+      p_convenio_id: $('cons-conv').value || null, p_paciente_nome: $('cons-nome').value.trim(),
+      p_nascimento: $('cons-nasc').value || null, p_observacao: $('cons-obs').value.trim() || null,
+      p_atendimento_id: atendimentoOrigem,
+    });
+  botao.disabled = false;
+  if (error) {
+    toast(error.message, 'erro');
+    if (/ocupado|disponível/.test(error.message)) carregarHorarios();
+    return;
+  }
+  toast(remarcando ? 'Consulta remarcada.' : `Consulta marcada para ${new Date(slotEscolhido.inicio).toLocaleDateString('pt-BR')} às ${hora(slotEscolhido.inicio)}.`, 'sucesso');
+  fecharModal($('modal-consulta'));
+  dia = $('cons-dia').value;
+  if (!$('view-agenda').classList.contains('hidden')) carregarDia();
+}
+
+// ---------------------------------------------------------------------------
+export function inicializarAgenda(opcoesCtx) {
+  ctx = opcoesCtx;
+  if (pronto) return;
+  pronto = true;
+  $('agenda-anterior').addEventListener('click', () => { dia = somarDias(dia, -1); carregarDia(); });
+  $('agenda-proximo').addEventListener('click', () => { dia = somarDias(dia, 1); carregarDia(); });
+  $('agenda-hoje').addEventListener('click', () => { dia = hojeIso(); carregarDia(); });
+  $('agenda-dia').addEventListener('change', () => { if ($('agenda-dia').value) { dia = $('agenda-dia').value; carregarDia(); } });
+  $('agenda-filtro-esp').addEventListener('change', () => { preencherFiltros(); renderizar(); });
+  $('agenda-filtro-prof').addEventListener('change', renderizar);
+  $('agenda-ver-canceladas').addEventListener('change', renderizar);
+  $('agenda-ir-config').addEventListener('click', () => ctx.abrirConfigAgenda?.());
+  $('btn-nova-consulta').addEventListener('click', () => abrirModalConsulta());
+  $('agenda-lista').addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-acao-consulta]');
+    if (b) acaoConsulta(b.closest('[data-consulta]').dataset.consulta, b.dataset.acaoConsulta);
+  });
+
+  $('cons-esp').addEventListener('change', () => { preencherProfissionais(); carregarHorarios(); });
+  $('cons-prof').addEventListener('change', carregarHorarios);
+  $('cons-conv').addEventListener('change', carregarHorarios);
+  $('cons-dia').addEventListener('change', carregarHorarios);
+  $('cons-horarios').addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-horario]');
+    if (!b) return;
+    const h = $('cons-horarios').horarios[Number(b.dataset.horario)];
+    slotEscolhido = { profissional_id: h.profissional_id, inicio: h.inicio };
+    $('cons-horarios').querySelectorAll('.horario-opcao').forEach((x) => x.classList.toggle('ativo', x === b));
+  });
+  $('cons-busca-contato').addEventListener('input', debounce(buscarContatos, 250));
+  $('cons-contatos').addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-escolher-contato]');
+    if (!b) return;
+    contatoEscolhido = JSON.parse(b.dataset.escolherContato);
+    if (!$('cons-nome').value.trim() && !/^[+\d\s()-]+$/.test(contatoEscolhido.nome)) $('cons-nome').value = contatoEscolhido.nome;
+    mostrarContatoEscolhido();
+  });
+  $('cons-contato-escolhido').addEventListener('click', (ev) => {
+    if (ev.target.closest('[data-tirar-contato]')) { contatoEscolhido = null; mostrarContatoEscolhido(); }
+  });
+  $('form-consulta').addEventListener('submit', salvarConsulta);
+}
+
+export async function mostrarAgenda() {
+  try {
+    await carregarCadastros();
+  } catch (e) {
+    return toast(e.message, 'erro');
+  }
+  preencherFiltros();
+  await carregarDia();
+}

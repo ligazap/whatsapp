@@ -46,7 +46,8 @@ também ficam em português.
 - `sql/integracao.sql`: `fn_avisar_backend`, trigger de envio e agendamentos do pg_cron.
 - `sql/seed.sql`: dados de teste de UMA empresa (apaga os dados dessa empresa; nunca rode em cliente real).
 - `backend/webhook.js`: núcleo (`processarRequisicao`, `varrerMensagens`); `api/webhook.js` = Vercel; `server.js` = Fastify.
-- `js/app.js` (painel), `js/pausas.js`, `js/anotacoes.js`, `js/alertas.js`, `js/notificacoes.js`, `js/login.js`, `js/auth.js`, `js/realtime.js`, `js/modal-atendimento.js`, `js/supabase-client.js`.
+- `js/app.js` (painel), `js/pausas.js`, `js/anotacoes.js`, `js/alertas.js`, `js/notificacoes.js`, `js/login.js`, `js/auth.js`, `js/realtime.js`, `js/modal-atendimento.js`, `js/supabase-client.js`, `js/agenda.js` + `js/config/agenda.js` (agenda e assistente).
+- `docs/INTEGRACAO-AGENDA.md`: contrato da agenda para a TI do hospital (caixa de saída `agenda_eventos`, `externo_id`, troca por IA).
 
 ---
 
@@ -107,7 +108,7 @@ avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy co
 
 ### Testes (rode antes de todo commit que mexa no código)
 ```bash
-tests/sql/run.sh                 # banco: 306 de segurança + 181 de integração (Postgres local do hook)
+tests/sql/run.sh                 # banco: 306 de segurança + 219 de integração (Postgres local do hook)
 cd backend && npm test           # webhook: 55 testes, com Supabase falso e Meta simulada
 ```
 O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem.
@@ -448,3 +449,16 @@ select jobname, schedule, active from cron.job;
   descarta trechos de 25 s sem pausa (música/ruído) e o texto com marcas de música e as frases inventadas pelo Whisper
   (`limparTexto`). Áudios do WhatsApp da conversa aberta: transcritos e gravados por `salvar_transcricao` em
   `mensagens.transcricao` (aparece embaixo do áudio para a equipe). Neste ambiente de testes o huggingface.co é bloqueado.
+- ✅ Agenda de consultas e assistente virtual **gratuito, por regras** (para o hospital): `especialidades` (com `orientacoes`),
+  `convenios`, `profissionais` (+ `profissional_convenios`; nenhum = aceita todos), `agenda_grade` (dia 0–6, início, fim,
+  duração; fuso da empresa), `agenda_bloqueios` (sem profissional = todos) e `consultas` (status agendada/confirmada/cancelada/
+  realizada/faltou; origem assistente/equipe/integracao; `externo_id`; índice único contra horário duplo). Horários livres =
+  grade − feriados − bloqueios − consultas ativas (`privado.fn_agenda_livres`). RPCs do painel: `agenda_horarios_livres`,
+  `marcar_consulta`, `cancelar_consulta`, `definir_status_consulta`, `remarcar_consulta`, `simular_assistente`. O assistente
+  (`empresas.assistente_*`, só admin liga) roda no trigger da mensagem do cliente depois do opt-out e antes do menu:
+  `privado.fn_processar_assistente` → `privado.fn_assistente_passo` (máquina de estados em `assistente_sessoes.estado`; **é o
+  ponto de troca por IA paga**); "atendente"/3 erros → `assistente_departamento_id`; `atendimentos.assistente_status`
+  (conversando/concluido/transferido/expirado; "conversando" fica fora da fila e no grupo "Com o assistente virtual");
+  expira por `fn_expirar_assistente` em `fn_automacoes`. Caixa de saída `agenda_eventos` (sem acesso do painel; a
+  integração lê com service_role e marca `processado_em`). Aba Agenda (`js/agenda.js`), botão "Marcar consulta" no chat e
+  Configurações → Agenda e assistente (`js/config/agenda.js`, com simulador). Contrato: `docs/INTEGRACAO-AGENDA.md`.

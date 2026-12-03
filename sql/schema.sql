@@ -853,6 +853,181 @@ create index if not exists lembretes_contato_idx on public.lembretes (contato_id
 alter table public.mensagens add column if not exists transcricao text check (transcricao is null or char_length(transcricao) <= 20000);
 alter table public.mensagens add column if not exists transcrito_em timestamptz;
 
+-- =============================================================================
+-- Agenda de consultas e assistente virtual (gratuito: conversa por regras, sem IA paga)
+--   Cadastros (gestores): especialidades, convênios, profissionais (+ convênios aceitos), grade semanal e bloqueios.
+--   Consultas: só pelas RPCs (painel) ou pelo assistente no WhatsApp; nunca dois pacientes no mesmo horário.
+--   Integração com o sistema do hospital: ver docs/INTEGRACAO-AGENDA.md (agenda_eventos + externo_id).
+-- =============================================================================
+alter table public.empresas add column if not exists assistente_ativo boolean not null default false;
+alter table public.empresas add column if not exists assistente_nome text not null default 'Assistente virtual'
+  check (char_length(btrim(assistente_nome)) between 1 and 40);
+alter table public.empresas add column if not exists assistente_saudacao text not null
+  default 'Olá{{, cliente}}! Sou o {{assistente}} e posso te ajudar com as suas consultas.'
+  check (char_length(assistente_saudacao) between 1 and 1000);
+alter table public.empresas add column if not exists assistente_dias smallint not null default 30
+  check (assistente_dias between 1 and 180);                       -- até quantos dias à frente o paciente agenda
+alter table public.empresas add column if not exists assistente_antecedencia_h smallint not null default 2
+  check (assistente_antecedencia_h between 0 and 168);             -- primeiro horário oferecido: daqui a N horas
+alter table public.empresas add column if not exists assistente_cancelar_h smallint not null default 2
+  check (assistente_cancelar_h between 0 and 168);                 -- cancelar/remarcar pelo robô até N horas antes
+alter table public.empresas add column if not exists assistente_espera_min smallint not null default 30
+  check (assistente_espera_min between 5 and 1440);                -- sem resposta por N min: o robô encerra
+alter table public.empresas add column if not exists assistente_departamento_id uuid;  -- equipe que recebe quem pede atendente
+do $$ begin
+  alter table public.empresas add constraint empresas_assistente_departamento_fk
+    foreign key (assistente_departamento_id, id) references public.departamentos (id, empresa_id) on delete set null (assistente_departamento_id);
+exception when duplicate_object then null; end $$;
+create index if not exists empresas_assistente_departamento_idx on public.empresas (assistente_departamento_id, id);
+
+-- Situação do robô na conversa: conversando (fora da fila da equipe), concluido, transferido (foi para a equipe), expirado
+alter table public.atendimentos add column if not exists assistente_status text
+  check (assistente_status is null or assistente_status in ('conversando', 'concluido', 'transferido', 'expirado'));
+
+create table if not exists public.especialidades (
+  id          uuid primary key default gen_random_uuid(),
+  empresa_id  uuid not null references public.empresas (id) on delete cascade,
+  nome        text not null check (char_length(btrim(nome)) between 1 and 80),
+  orientacoes text check (orientacoes is null or char_length(orientacoes) <= 1000),  -- vai na confirmação da consulta
+  ativo       boolean not null default true,
+  criado_em   timestamptz not null default now(),
+  unique (empresa_id, nome),
+  unique (id, empresa_id)
+);
+
+create table if not exists public.convenios (
+  id         uuid primary key default gen_random_uuid(),
+  empresa_id uuid not null references public.empresas (id) on delete cascade,
+  nome       text not null check (char_length(btrim(nome)) between 1 and 80),
+  ativo      boolean not null default true,
+  criado_em  timestamptz not null default now(),
+  unique (empresa_id, nome),
+  unique (id, empresa_id)
+);
+
+create table if not exists public.profissionais (
+  id               uuid primary key default gen_random_uuid(),
+  empresa_id       uuid not null references public.empresas (id) on delete cascade,
+  nome             text not null check (char_length(btrim(nome)) between 1 and 120),
+  registro         text check (registro is null or char_length(registro) <= 40),   -- ex.: CRM-RN 1234
+  especialidade_id uuid not null,
+  ativo            boolean not null default true,
+  criado_em        timestamptz not null default now(),
+  unique (id, empresa_id),
+  foreign key (especialidade_id, empresa_id) references public.especialidades (id, empresa_id)
+);
+create index if not exists profissionais_especialidade_idx on public.profissionais (especialidade_id, empresa_id);
+create index if not exists profissionais_empresa_idx on public.profissionais (empresa_id);
+
+-- Convênios que o profissional atende. Nenhum cadastrado = atende todos.
+create table if not exists public.profissional_convenios (
+  profissional_id uuid not null,
+  convenio_id     uuid not null,
+  empresa_id      uuid not null references public.empresas (id) on delete cascade,
+  primary key (profissional_id, convenio_id),
+  foreign key (profissional_id, empresa_id) references public.profissionais (id, empresa_id) on delete cascade,
+  foreign key (convenio_id, empresa_id) references public.convenios (id, empresa_id) on delete cascade
+);
+create index if not exists profissional_convenios_prof_idx on public.profissional_convenios (profissional_id, empresa_id);
+create index if not exists profissional_convenios_conv_idx on public.profissional_convenios (convenio_id, empresa_id);
+create index if not exists profissional_convenios_empresa_idx on public.profissional_convenios (empresa_id);
+
+-- Grade semanal: em que dias e horários o profissional atende e a duração de cada consulta (fuso da empresa)
+create table if not exists public.agenda_grade (
+  id              uuid primary key default gen_random_uuid(),
+  empresa_id      uuid not null references public.empresas (id) on delete cascade,
+  profissional_id uuid not null,
+  dia_semana      smallint not null check (dia_semana between 0 and 6),  -- 0 = domingo
+  hora_inicio     time not null,
+  hora_fim        time not null,
+  duracao_min     smallint not null default 30 check (duracao_min between 5 and 240),
+  criado_em       timestamptz not null default now(),
+  check (hora_fim > hora_inicio),
+  foreign key (profissional_id, empresa_id) references public.profissionais (id, empresa_id) on delete cascade
+);
+create index if not exists agenda_grade_prof_idx on public.agenda_grade (profissional_id, empresa_id);
+create index if not exists agenda_grade_empresa_idx on public.agenda_grade (empresa_id, dia_semana);
+
+-- Bloqueios (férias, congresso, manutenção). Sem profissional = vale para todos.
+create table if not exists public.agenda_bloqueios (
+  id              uuid primary key default gen_random_uuid(),
+  empresa_id      uuid not null references public.empresas (id) on delete cascade,
+  profissional_id uuid,
+  inicio          timestamptz not null,
+  fim             timestamptz not null,
+  motivo          text check (motivo is null or char_length(motivo) <= 120),
+  criado_em       timestamptz not null default now(),
+  check (fim > inicio),
+  foreign key (profissional_id, empresa_id) references public.profissionais (id, empresa_id) on delete cascade
+);
+create index if not exists agenda_bloqueios_prof_idx on public.agenda_bloqueios (profissional_id, empresa_id);
+create index if not exists agenda_bloqueios_empresa_idx on public.agenda_bloqueios (empresa_id, inicio);
+
+create table if not exists public.consultas (
+  id                  uuid primary key default gen_random_uuid(),
+  empresa_id          uuid not null references public.empresas (id) on delete cascade,
+  codigo              text not null default upper(substr(md5(gen_random_uuid()::text), 1, 6)),
+  contato_id          uuid,
+  profissional_id     uuid not null,
+  especialidade_id    uuid not null,
+  convenio_id         uuid,
+  inicio              timestamptz not null,
+  fim                 timestamptz not null,
+  status              text not null default 'agendada'
+                      check (status in ('agendada', 'confirmada', 'cancelada', 'realizada', 'faltou')),
+  paciente_nome       text not null check (char_length(btrim(paciente_nome)) between 2 and 120),
+  paciente_nascimento date,
+  observacao          text check (observacao is null or char_length(observacao) <= 500),
+  origem              text not null default 'equipe' check (origem in ('assistente', 'equipe', 'integracao')),
+  externo_id          text check (externo_id is null or char_length(externo_id) <= 100),  -- id no sistema do hospital
+  atendimento_id      uuid,
+  criado_por          uuid references public.usuarios (id) on delete set null,
+  criado_em           timestamptz not null default now(),
+  status_em           timestamptz not null default now(),
+  cancelamento_motivo text check (cancelamento_motivo is null or char_length(cancelamento_motivo) <= 200),
+  check (fim > inicio),
+  unique (id, empresa_id),
+  foreign key (contato_id, empresa_id) references public.contatos (id, empresa_id) on delete set null (contato_id),
+  foreign key (profissional_id, empresa_id) references public.profissionais (id, empresa_id),
+  foreign key (especialidade_id, empresa_id) references public.especialidades (id, empresa_id),
+  foreign key (convenio_id, empresa_id) references public.convenios (id, empresa_id) on delete set null (convenio_id),
+  foreign key (atendimento_id, empresa_id) references public.atendimentos (id, empresa_id) on delete set null (atendimento_id)
+);
+-- Nunca dois pacientes no mesmo horário do mesmo profissional (também protege contra dois cliques ao mesmo tempo)
+create unique index if not exists consultas_horario_ocupado on public.consultas (profissional_id, inicio)
+  where status in ('agendada', 'confirmada');
+create unique index if not exists consultas_externo_idx on public.consultas (empresa_id, externo_id) where externo_id is not null;
+create index if not exists consultas_empresa_inicio_idx on public.consultas (empresa_id, inicio);
+create index if not exists consultas_contato_idx on public.consultas (contato_id, empresa_id);
+create index if not exists consultas_profissional_idx on public.consultas (profissional_id, empresa_id);
+create index if not exists consultas_especialidade_idx on public.consultas (especialidade_id, empresa_id);
+create index if not exists consultas_convenio_idx on public.consultas (convenio_id, empresa_id);
+create index if not exists consultas_atendimento_idx on public.consultas (atendimento_id, empresa_id);
+create index if not exists consultas_criado_por_idx on public.consultas (criado_por);
+
+-- Caixa de saída para a integração: cada consulta marcada, cancelada, remarcada ou com status novo vira um evento
+-- que o sistema do hospital lê (service_role) e marca como processado. Sem acesso do painel.
+create table if not exists public.agenda_eventos (
+  id            bigserial primary key,
+  empresa_id    uuid not null references public.empresas (id) on delete cascade,
+  consulta_id   uuid not null references public.consultas (id) on delete cascade,
+  tipo          text not null check (tipo in ('agendada', 'cancelada', 'remarcada', 'status')),
+  dados         jsonb not null default '{}',
+  criado_em     timestamptz not null default now(),
+  processado_em timestamptz
+);
+create index if not exists agenda_eventos_pendentes_idx on public.agenda_eventos (empresa_id, id) where processado_em is null;
+create index if not exists agenda_eventos_consulta_idx on public.agenda_eventos (consulta_id);
+
+-- Conversa em andamento com o assistente (etapa e escolhas). Só o banco usa.
+create table if not exists public.assistente_sessoes (
+  atendimento_id uuid primary key references public.atendimentos (id) on delete cascade,
+  empresa_id     uuid not null references public.empresas (id) on delete cascade,
+  estado         jsonb not null default '{}',
+  atualizado_em  timestamptz not null default now()
+);
+create index if not exists assistente_sessoes_empresa_idx on public.assistente_sessoes (empresa_id);
+
 -- Pacotes prontos aplicados: o que cada pacote criou (ids) e os textos que ele substituiu, para poder remover depois.
 -- Sem acesso direto do painel: só pelas RPCs aplicar_pacote/remover_pacote/pacotes_aplicados (admin).
 create table if not exists public.pacotes_aplicados (
@@ -1172,7 +1347,8 @@ begin
   foreach t in array array['departamentos', 'usuario_departamentos', 'canais', 'contatos', 'respostas_rapidas',
                            'etiquetas', 'contato_etiquetas', 'motivos', 'campos_personalizados',
                            'grupos_contatos', 'grupo_contato_membros', 'contato_vinculos', 'mensagens_favoritas',
-                           'pausas_escala', 'feriados', 'perfis_acesso', 'lembretes'] loop
+                           'pausas_escala', 'feriados', 'perfis_acesso', 'lembretes',
+                           'especialidades', 'convenios', 'profissionais', 'profissional_convenios', 'agenda_grade', 'agenda_bloqueios'] loop
     execute format('drop trigger if exists trg_%s_empresa on public.%I', t, t);
     execute format('create trigger trg_%s_empresa before insert on public.%I
                     for each row execute function privado.fn_forcar_empresa()', t, t);
@@ -1223,6 +1399,15 @@ begin
       left(v_linha ->> 'horario', 5)
     when 'feriados' then to_char((v_linha ->> 'data')::date, 'DD/MM/YYYY') || ' · ' || (v_linha ->> 'nome')
     when 'convites' then v_linha ->> 'email'
+    when 'agenda_grade' then
+      (select p.nome from public.profissionais p where p.id = (v_linha ->> 'profissional_id')::uuid) || ' · ' ||
+      (array['dom','seg','ter','qua','qui','sex','sáb'])[(v_linha ->> 'dia_semana')::int + 1] || ' ' ||
+      left(v_linha ->> 'hora_inicio', 5) || '–' || left(v_linha ->> 'hora_fim', 5)
+    when 'agenda_bloqueios' then coalesce(v_linha ->> 'motivo', 'Bloqueio') || ' · ' ||
+      to_char((v_linha ->> 'inicio')::timestamptz, 'DD/MM/YYYY')
+    when 'profissional_convenios' then
+      (select p.nome from public.profissionais p where p.id = (v_linha ->> 'profissional_id')::uuid) || ' → ' ||
+      (select c.nome from public.convenios c where c.id = (v_linha ->> 'convenio_id')::uuid)
     else coalesce(v_linha ->> 'nome', v_linha ->> 'atalho', v_linha ->> 'rotulo')
   end;
 
@@ -1241,6 +1426,7 @@ begin
       ('empresas', '*'), ('departamentos', '*'), ('usuario_departamentos', '*'), ('canais', '*'),
       ('usuarios', 'nome,funcao,ativo,codinome,ramal,perfil_acesso_id'), ('respostas_rapidas', '*'), ('etiquetas', '*'),
       ('motivos', '*'), ('campos_personalizados', '*'), ('feriados', '*'), ('pausas_escala', '*'), ('menu_opcoes', '*'), ('perfis_acesso', '*'),
+      ('especialidades', '*'), ('convenios', '*'), ('profissionais', '*'), ('profissional_convenios', '*'), ('agenda_grade', '*'), ('agenda_bloqueios', '*'),
       ('convites', 'email,funcao')) as t(tabela, campos)
   loop
     execute format('drop trigger if exists trg_%s_registrar_config on public.%I', r.tabela, r.tabela);
@@ -1406,7 +1592,7 @@ begin
       from public.atendimentos a
       join public.empresas e on e.id = a.empresa_id
       where a.status = 'pendente' and coalesce(btrim(e.fila_mensagem), '') <> ''
-        and a.menu_status is distinct from 'aguardando'                -- ainda escolhendo no menu
+        and a.menu_status is distinct from 'aguardando' and a.assistente_status is distinct from 'conversando'                -- ainda escolhendo no menu
         and privado.fn_em_expediente(a.empresa_id, a.departamento_id)   -- fora do horário vale o aviso de expediente
     )
     select * from fila
@@ -1440,7 +1626,7 @@ begin
       join public.empresas e on e.id = a.empresa_id
       where a.status = 'pendente' and e.alta_demanda_limite is not null
         and coalesce(btrim(e.alta_demanda_mensagem), '') <> ''
-        and a.menu_status is distinct from 'aguardando'
+        and a.menu_status is distinct from 'aguardando' and a.assistente_status is distinct from 'conversando'
         and privado.fn_em_expediente(a.empresa_id, a.departamento_id)
     )
     select * from fila
@@ -1569,7 +1755,7 @@ begin
     join public.empresas e on e.id = a.empresa_id
     where a.status = 'pendente' and e.distribuicao_automatica and e.ativa
       and (p_atendimento_id is null or a.id = p_atendimento_id)
-      and a.menu_status is distinct from 'aguardando'
+      and a.menu_status is distinct from 'aguardando' and a.assistente_status is distinct from 'conversando'
       and privado.fn_em_expediente(a.empresa_id, a.departamento_id)
     order by coalesce(a.entrou_fila_em, a.criado_em)
     limit 100
@@ -1640,6 +1826,7 @@ create or replace function privado.fn_automacoes()
 returns void language plpgsql security definer set search_path = '' as $$
 begin
   perform privado.fn_encerrar_inativos();
+  perform privado.fn_expirar_assistente();
   perform privado.fn_distribuir(null);
 end $$;
 
@@ -2295,6 +2482,10 @@ begin
   end if;
   -- Opt-out ("SAIR"/"VOLTAR"): responde e não segue para menu, distribuição ou aviso de fila
   if new.remetente_tipo = 'cliente' and privado.fn_processar_optout(new.atendimento_id, new.conteudo) then
+    return new;
+  end if;
+  -- Assistente virtual de agendamento: enquanto conversa com ele, a conversa fica fora da fila da equipe
+  if new.remetente_tipo = 'cliente' and privado.fn_processar_assistente(new.atendimento_id, new.conteudo) then
     return new;
   end if;
   -- Menu de boas-vindas: enquanto o paciente escolhe, nada de aviso de fila nem distribuição
@@ -3411,6 +3602,12 @@ begin
                   join public.etiquetas e on e.id = ce.etiqueta_id where ce.contato_id = v_c.id),
     'grupos', (select coalesce(jsonb_agg(g.nome order by g.nome), '[]') from public.grupo_contato_membros m
                join public.grupos_contatos g on g.id = m.grupo_id where m.contato_id = v_c.id),
+    'consultas', (select coalesce(jsonb_agg(jsonb_build_object(
+        'codigo', c.codigo, 'inicio', c.inicio, 'situacao', c.status, 'paciente', c.paciente_nome,
+        'nascimento', c.paciente_nascimento, 'observacao', c.observacao,
+        'profissional', (select nome from public.profissionais where id = c.profissional_id),
+        'especialidade', (select nome from public.especialidades where id = c.especialidade_id)) order by c.inicio), '[]')
+      from public.consultas c where c.contato_id = v_c.id),
     'atendimentos', (select coalesce(jsonb_agg(jsonb_build_object(
         'protocolo', a.codigo_ticket, 'status', a.status, 'aberto_em', a.criado_em, 'encerrado_em', a.encerrado_em,
         'equipe', (select nome from public.departamentos where id = a.departamento_id),
@@ -3445,6 +3642,11 @@ begin
   update public.atendimentos set status = 'encerrado' where contato_id = v_c.id and status <> 'encerrado';
   update public.agendamento_destinos set status = 'cancelado', processado_em = now(), detalhe = 'Contato anonimizado (LGPD)'
    where contato_id = v_c.id and status = 'pendente';
+  -- Consultas: as futuras são canceladas; o nome e a data de nascimento somem de todas
+  update public.consultas set status = 'cancelada', status_em = now(), cancelamento_motivo = 'Contato anonimizado (LGPD)'
+   where contato_id = v_c.id and status in ('agendada', 'confirmada');
+  update public.consultas set paciente_nome = 'Titular anonimizado', paciente_nascimento = null, observacao = null
+   where contato_id = v_c.id;
 
   select coalesce(array_agg(id), '{}') into v_ids from public.atendimentos where contato_id = v_c.id;
   v_n := privado.fn_limpar_conteudo_atendimentos(v_ids);
@@ -3954,6 +4156,711 @@ create index if not exists contato_vinculos_vinculado_id_empresa_id_fk_idx on pu
 create index if not exists contato_vinculos_contato_id_empresa_id_fk_idx on public.contato_vinculos (contato_id, empresa_id);
 
 -- -----------------------------------------------------------------------------
+-- 5.20 Agenda de consultas e assistente virtual (conversa por regras, gratuito)
+-- -----------------------------------------------------------------------------
+-- Texto do paciente sem acento, pontuação e espaços repetidos (mantém números e "/")
+create or replace function privado.fn_assistente_norm(p_texto text)
+returns text language sql immutable set search_path = '' as $$
+  select btrim(regexp_replace(regexp_replace(lower(translate(coalesce(p_texto, ''),
+    'ÁÀÂÃÄÉÈÊËÍÌÎÏÓÒÔÕÖÚÙÛÜÇáàâãäéèêëíìîïóòôõöúùûüç', 'AAAAAEEEEIIIIOOOOOUUUUCaaaaaeeeeiiiiooooouuuuc')),
+    '[^a-z0-9/ ]', ' ', 'g'), '\s+', ' ', 'g'))
+$$;
+
+-- "qua, 10/12 às 14:30" no fuso da empresa
+create or replace function privado.fn_data_br(p_quando timestamptz, p_fuso text)
+returns text language sql stable set search_path = '' as $$
+  select (array['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'])[extract(dow from p_quando at time zone p_fuso)::int + 1]
+         || ', ' || to_char(p_quando at time zone p_fuso, 'DD/MM "às" HH24:MI')
+$$;
+
+-- Horários livres: grade semanal do profissional, menos feriados da empresa, bloqueios e consultas marcadas.
+-- Filtros opcionais (nulo = todos). Convênio: profissional sem convênios cadastrados atende todos.
+create or replace function privado.fn_agenda_livres(p_empresa_id uuid, p_especialidade_id uuid, p_profissional_id uuid,
+  p_convenio_id uuid, p_de timestamptz, p_ate timestamptz, p_limite int default 5, p_pular int default 0)
+returns table (profissional_id uuid, profissional text, especialidade_id uuid, inicio timestamptz, fim timestamptz)
+language sql stable security definer set search_path = '' as $$
+  with e as (select coalesce(fuso, 'America/Fortaleza') as fuso from public.empresas where id = p_empresa_id),
+  dias as (
+    select d::date as dia from e,
+      generate_series((p_de at time zone e.fuso)::date, (p_ate at time zone e.fuso)::date, interval '1 day') d
+    where privado.fn_feriado(p_empresa_id, d::date) is null
+  ),
+  slots as (
+    select distinct on (p.id, h.local)
+           p.id as profissional_id, p.nome as profissional, p.especialidade_id,
+           (h.local at time zone e.fuso) as inicio,
+           (h.local at time zone e.fuso) + make_interval(mins => g.duracao_min) as fim
+    from e cross join dias
+    join public.agenda_grade g on g.empresa_id = p_empresa_id and g.dia_semana = extract(dow from dias.dia)
+    join public.profissionais p on p.id = g.profissional_id and p.ativo
+    join public.especialidades s on s.id = p.especialidade_id and s.ativo
+    cross join lateral generate_series(dias.dia + g.hora_inicio, dias.dia + g.hora_fim - make_interval(mins => g.duracao_min),
+                                       make_interval(mins => g.duracao_min)) as h(local)
+    where (p_especialidade_id is null or p.especialidade_id = p_especialidade_id)
+      and (p_profissional_id is null or p.id = p_profissional_id)
+      and (p_convenio_id is null
+           or not exists (select 1 from public.profissional_convenios pc where pc.profissional_id = p.id)
+           or exists (select 1 from public.profissional_convenios pc where pc.profissional_id = p.id and pc.convenio_id = p_convenio_id))
+    order by p.id, h.local
+  )
+  select sl.profissional_id, sl.profissional, sl.especialidade_id, sl.inicio, sl.fim from slots sl
+  where sl.inicio >= p_de and sl.inicio <= p_ate
+    and not exists (select 1 from public.agenda_bloqueios b where b.empresa_id = p_empresa_id
+                    and (b.profissional_id is null or b.profissional_id = sl.profissional_id)
+                    and b.inicio < sl.fim and b.fim > sl.inicio)
+    and not exists (select 1 from public.consultas c where c.profissional_id = sl.profissional_id
+                    and c.status in ('agendada', 'confirmada') and c.inicio < sl.fim and c.fim > sl.inicio)
+  order by sl.inicio, sl.profissional
+  offset greatest(p_pular, 0) limit least(greatest(p_limite, 1), 200)
+$$;
+
+-- Caixa de saída da integração (ver docs/INTEGRACAO-AGENDA.md)
+create or replace function privado.fn_agenda_evento(p_c public.consultas, p_tipo text, p_extra jsonb default '{}')
+returns void language plpgsql security definer set search_path = '' as $$
+begin
+  insert into public.agenda_eventos (empresa_id, consulta_id, tipo, dados)
+  values (p_c.empresa_id, p_c.id, p_tipo, jsonb_build_object(
+    'codigo', p_c.codigo, 'status', p_c.status, 'inicio', p_c.inicio, 'fim', p_c.fim,
+    'profissional_id', p_c.profissional_id, 'especialidade_id', p_c.especialidade_id, 'convenio_id', p_c.convenio_id,
+    'paciente_nome', p_c.paciente_nome, 'paciente_nascimento', p_c.paciente_nascimento, 'origem', p_c.origem,
+    'externo_id', p_c.externo_id, 'motivo', p_c.cancelamento_motivo,
+    'telefone', (select c.ddi || c.numero_telefone from public.contatos c where c.id = p_c.contato_id)) || coalesce(p_extra, '{}'));
+end $$;
+
+-- Marca a consulta num horário livre. p_anterior = remarcação (o evento sai como "remarcada").
+create or replace function privado.fn_agenda_marcar(p_empresa_id uuid, p_contato_id uuid, p_profissional_id uuid,
+  p_inicio timestamptz, p_convenio_id uuid, p_nome text, p_nascimento date, p_origem text,
+  p_atendimento_id uuid default null, p_usuario_id uuid default null, p_observacao text default null,
+  p_anterior public.consultas default null)
+returns public.consultas language plpgsql security definer set search_path = '' as $$
+declare v_l record; v_c public.consultas;
+begin
+  if char_length(btrim(coalesce(p_nome, ''))) < 2 then
+    raise exception 'Informe o nome do paciente.' using errcode = '22023';
+  end if;
+  if p_nascimento is not null and (p_nascimento > current_date or p_nascimento < date '1900-01-01') then
+    raise exception 'Data de nascimento inválida.' using errcode = '22023';
+  end if;
+  if p_convenio_id is not null and not exists (select 1 from public.convenios
+                                                where id = p_convenio_id and empresa_id = p_empresa_id and ativo) then
+    raise exception 'Convênio inválido.' using errcode = '22023';
+  end if;
+  select l.* into v_l from privado.fn_agenda_livres(p_empresa_id, null, p_profissional_id, p_convenio_id, p_inicio, p_inicio, 1) l
+   where l.inicio = p_inicio;
+  if not found then
+    raise exception 'Este horário não está disponível.' using errcode = '22023';
+  end if;
+  begin
+    insert into public.consultas (empresa_id, contato_id, profissional_id, especialidade_id, convenio_id, inicio, fim,
+                                  paciente_nome, paciente_nascimento, observacao, origem, atendimento_id, criado_por)
+    values (p_empresa_id, p_contato_id, p_profissional_id, v_l.especialidade_id, p_convenio_id, v_l.inicio, v_l.fim,
+            left(regexp_replace(btrim(p_nome), '\s+', ' ', 'g'), 120), p_nascimento,
+            nullif(btrim(coalesce(p_observacao, '')), ''), p_origem, p_atendimento_id, p_usuario_id)
+    returning * into v_c;
+  exception when unique_violation then
+    raise exception 'Esse horário acabou de ser ocupado. Escolha outro.' using errcode = '23505';
+  end;
+  if p_anterior.id is null then
+    perform privado.fn_agenda_evento(v_c, 'agendada');
+  else
+    perform privado.fn_agenda_evento(v_c, 'remarcada',
+      jsonb_build_object('anterior_id', p_anterior.id, 'anterior_codigo', p_anterior.codigo, 'anterior_externo_id', p_anterior.externo_id));
+  end if;
+  return v_c;
+end $$;
+
+create or replace function privado.fn_agenda_cancelar(p_id uuid, p_empresa_id uuid, p_motivo text, p_evento boolean default true)
+returns public.consultas language plpgsql security definer set search_path = '' as $$
+declare v_c public.consultas;
+begin
+  update public.consultas set status = 'cancelada', status_em = now(),
+         cancelamento_motivo = left(nullif(btrim(coalesce(p_motivo, '')), ''), 200)
+   where id = p_id and empresa_id = p_empresa_id and status in ('agendada', 'confirmada')
+  returning * into v_c;
+  if not found then
+    raise exception 'Consulta não encontrada ou já encerrada.' using errcode = '22023';
+  end if;
+  if p_evento then perform privado.fn_agenda_evento(v_c, 'cancelada'); end if;
+  return v_c;
+end $$;
+
+-- RPCs do painel (qualquer pessoa da equipe agenda; cadastros são de gestores, pelas tabelas)
+create or replace function public.agenda_horarios_livres(p_especialidade_id uuid, p_profissional_id uuid,
+  p_convenio_id uuid, p_dia date)
+returns table (profissional_id uuid, profissional text, inicio timestamptz, fim timestamptz)
+language plpgsql stable security definer set search_path = '' as $$
+declare v_eu public.usuarios := privado.fn_exigir_usuario(); v_fuso text;
+begin
+  select coalesce(e.fuso, 'America/Fortaleza') into v_fuso from public.empresas e where e.id = v_eu.empresa_id;
+  return query
+    select l.profissional_id, l.profissional, l.inicio, l.fim
+    from privado.fn_agenda_livres(v_eu.empresa_id, p_especialidade_id, p_profissional_id, p_convenio_id,
+           greatest(now(), p_dia::timestamp at time zone v_fuso),
+           ((p_dia + 1)::timestamp at time zone v_fuso) - interval '1 second', 200) l;
+end $$;
+
+create or replace function public.marcar_consulta(p_contato_id uuid, p_profissional_id uuid, p_inicio timestamptz,
+  p_convenio_id uuid, p_paciente_nome text, p_nascimento date, p_observacao text default null, p_atendimento_id uuid default null)
+returns uuid language plpgsql security definer set search_path = '' as $$
+declare v_eu public.usuarios := privado.fn_exigir_usuario(); v_c public.consultas;
+begin
+  if p_contato_id is not null and not exists (select 1 from public.contatos where id = p_contato_id and empresa_id = v_eu.empresa_id) then
+    raise exception 'Contato não encontrado.' using errcode = '22023';
+  end if;
+  if not exists (select 1 from public.profissionais where id = p_profissional_id and empresa_id = v_eu.empresa_id) then
+    raise exception 'Profissional não encontrado.' using errcode = '22023';
+  end if;
+  if p_inicio is null or p_inicio < now() then
+    raise exception 'Escolha um horário futuro.' using errcode = '22023';
+  end if;
+  if p_atendimento_id is not null and not privado.fn_pode_ver_atendimento(p_atendimento_id) then
+    p_atendimento_id := null;
+  end if;
+  v_c := privado.fn_agenda_marcar(v_eu.empresa_id, p_contato_id, p_profissional_id, p_inicio, p_convenio_id,
+                                  p_paciente_nome, p_nascimento, 'equipe', p_atendimento_id, v_eu.id, p_observacao);
+  return v_c.id;
+end $$;
+
+create or replace function public.cancelar_consulta(p_id uuid, p_motivo text default null)
+returns void language plpgsql security definer set search_path = '' as $$
+declare v_eu public.usuarios := privado.fn_exigir_usuario();
+begin
+  perform privado.fn_agenda_cancelar(p_id, v_eu.empresa_id, coalesce(nullif(btrim(coalesce(p_motivo, '')), ''), 'Cancelada pela equipe'));
+end $$;
+
+create or replace function public.definir_status_consulta(p_id uuid, p_status text)
+returns void language plpgsql security definer set search_path = '' as $$
+declare v_eu public.usuarios := privado.fn_exigir_usuario(); v_c public.consultas;
+begin
+  if p_status not in ('agendada', 'confirmada', 'realizada', 'faltou') then
+    raise exception 'Situação inválida.' using errcode = '22023';
+  end if;
+  update public.consultas set status = p_status, status_em = now()
+   where id = p_id and empresa_id = v_eu.empresa_id and status <> 'cancelada' and status <> p_status
+  returning * into v_c;
+  if found then perform privado.fn_agenda_evento(v_c, 'status'); end if;
+end $$;
+
+create or replace function public.remarcar_consulta(p_id uuid, p_profissional_id uuid, p_inicio timestamptz)
+returns uuid language plpgsql security definer set search_path = '' as $$
+declare v_eu public.usuarios := privado.fn_exigir_usuario(); v_old public.consultas; v_c public.consultas;
+begin
+  if p_inicio is null or p_inicio < now() then
+    raise exception 'Escolha um horário futuro.' using errcode = '22023';
+  end if;
+  if not exists (select 1 from public.profissionais where id = p_profissional_id and empresa_id = v_eu.empresa_id) then
+    raise exception 'Profissional não encontrado.' using errcode = '22023';
+  end if;
+  v_old := privado.fn_agenda_cancelar(p_id, v_eu.empresa_id, 'Remarcada', true);
+  v_c := privado.fn_agenda_marcar(v_eu.empresa_id, v_old.contato_id, p_profissional_id, p_inicio, v_old.convenio_id,
+                                  v_old.paciente_nome, v_old.paciente_nascimento, 'equipe', v_old.atendimento_id, v_eu.id,
+                                  v_old.observacao, v_old);
+  return v_c.id;
+end $$;
+
+-- Motor do assistente: recebe a etapa (estado) e o texto do paciente e devolve
+-- { respostas: [...], estado: {...}, acao: continuar | transferir | encerrar }.
+-- p_simular = teste pelo painel: nada é gravado e "Minhas consultas" fica vazio.
+create or replace function privado.fn_assistente_passo(p_empresa_id uuid, p_contato_id uuid, p_estado jsonb,
+  p_texto text, p_simular boolean default false, p_atendimento_id uuid default null)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_emp    public.empresas;
+  v_e      jsonb := coalesce(p_estado, '{}'::jsonb);
+  v_etapa  text := coalesce(p_estado ->> 'etapa', 'inicio');
+  v_txt    text := privado.fn_assistente_norm(p_texto);
+  v_bruto  text := btrim(regexp_replace(coalesce(p_texto, ''), '\s+', ' ', 'g'));
+  v_num    int;
+  v_resp   text[] := '{}';
+  v_acao   text := 'continuar';
+  v_ok     boolean := true;
+  v_opts   jsonb;
+  v_lista  text;
+  v_n      int;
+  v_id     uuid;
+  v_c      public.consultas;
+  v_old    public.consultas;
+  v_de     timestamptz;
+  v_ate    timestamptz;
+  v_dia    date;
+  v_m      text[];
+  v_ano    int;
+  v_fuso   text;
+  v_cli    text;
+  v_txt2   text;
+  v_r      record;
+  v_guarda int := 0;
+  v_fim    text := E'\n\n_0 - Voltar ao início_';
+begin
+  select * into v_emp from public.empresas where id = p_empresa_id;
+  v_fuso := coalesce(v_emp.fuso, 'America/Fortaleza');
+  v_num := (substring(v_txt from '^(?:opcao |numero |n )?(\d{1,2})$'))::int;
+
+  -- Comandos que valem em qualquer etapa
+  if v_etapa <> 'inicio' and v_txt ~ '^(quero )?(falar com )?(um |uma |o |a )?(atendente|humano|pessoa|atendimento humano|secretaria|recepcao|recepcionista)$' then
+    return jsonb_build_object('respostas', jsonb_build_array('Certo! Vou te encaminhar para a nossa equipe. Aguarde um momento, por favor.'),
+                              'estado', '{}'::jsonb, 'acao', 'transferir');
+  end if;
+  if v_etapa <> 'inicio' and (v_txt in ('menu', 'inicio', 'voltar', 'recomecar', 'comecar de novo') or v_num = 0) then
+    v_e := '{}'::jsonb; v_etapa := 'menu'; v_ok := null;   -- null = não interpreta, só mostra o menu
+  end if;
+
+  -- 1) Interpreta a resposta da etapa atual
+  if v_ok then
+    case v_etapa
+    when 'inicio' then
+      if p_contato_id is not null then
+        select case when nome ~ '^[+0-9 ()-]+$' then '' else split_part(btrim(nome), ' ', 1) end into v_cli
+        from public.contatos where id = p_contato_id;
+      end if;
+      v_cli := coalesce(v_cli, '');
+      v_txt2 := v_emp.assistente_saudacao;
+      v_txt2 := replace(v_txt2, '{{, cliente}}', case when v_cli <> '' then ', ' || v_cli else '' end);
+      v_txt2 := replace(v_txt2, '{{cliente}}', v_cli);
+      v_txt2 := replace(v_txt2, '{{assistente}}', v_emp.assistente_nome);
+      v_txt2 := replace(v_txt2, '{{empresa}}', v_emp.nome);
+      v_resp := v_resp || btrim(regexp_replace(v_txt2, '\s+([,.!?])', '\1', 'g'));
+      v_etapa := case when v_txt ~ '(cancel|desmarc|remarc|minhas|confirmar)' then 'minhas'
+                      when v_txt ~ '(agendar|marcar|agendamento)' then 'especialidade'
+                      else 'menu' end;
+    when 'menu' then
+      if v_num = 1 or v_txt ~ '(agendar|marcar|agendamento)' then v_etapa := 'especialidade';
+      elsif v_num = 2 or v_txt ~ '(cancel|desmarc|remarc|minhas|confirmar)' then v_etapa := 'minhas';
+      elsif v_num = 3 then
+        return jsonb_build_object('respostas', jsonb_build_array('Certo! Vou te encaminhar para a nossa equipe. Aguarde um momento, por favor.'),
+                                  'estado', '{}'::jsonb, 'acao', 'transferir');
+      else v_ok := false;
+      end if;
+    when 'especialidade', 'convenio', 'minhas' then
+      v_opts := coalesce(v_e -> 'opts', '[]');
+      v_id := null;
+      if v_num between 1 and jsonb_array_length(v_opts) then
+        v_id := (v_opts ->> (v_num - 1))::uuid;
+      elsif char_length(v_txt) >= 3 and v_etapa <> 'minhas' then
+        select min(x.id::text)::uuid, count(*) into v_id, v_n from (
+          select s.id from public.especialidades s where v_etapa = 'especialidade' and s.empresa_id = p_empresa_id
+             and s.id::text in (select jsonb_array_elements_text(v_opts)) and privado.fn_assistente_norm(s.nome) like '%' || v_txt || '%'
+          union all
+          select c.id from public.convenios c where v_etapa = 'convenio' and c.empresa_id = p_empresa_id
+             and c.id::text in (select jsonb_array_elements_text(v_opts)) and privado.fn_assistente_norm(c.nome) like '%' || v_txt || '%') x;
+        if v_n <> 1 then v_id := null; end if;
+      end if;
+      if v_id is null then v_ok := false;
+      elsif v_etapa = 'especialidade' then v_e := v_e || jsonb_build_object('esp', v_id); v_etapa := 'convenio';
+      elsif v_etapa = 'convenio' then v_e := v_e || jsonb_build_object('conv', v_id); v_etapa := 'profissional';
+      else v_e := v_e || jsonb_build_object('consulta', v_id); v_etapa := 'consulta';
+      end if;
+    when 'profissional' then
+      v_opts := coalesce(v_e -> 'opts', '[]');
+      if v_num = 1 then
+        v_e := v_e || jsonb_build_object('prof', null, 'pular', 0, 'dia', null); v_etapa := 'horario';
+      elsif v_num between 2 and jsonb_array_length(v_opts) then
+        v_e := v_e || jsonb_build_object('prof', v_opts -> (v_num - 1), 'pular', 0, 'dia', null); v_etapa := 'horario';
+      else
+        select min(p.id::text), count(*) into v_txt2, v_n from public.profissionais p
+         where p.empresa_id = p_empresa_id and p.id::text in (select jsonb_array_elements_text(v_opts))
+           and char_length(v_txt) >= 3 and privado.fn_assistente_norm(p.nome) like '%' || v_txt || '%';
+        if v_n = 1 then v_e := v_e || jsonb_build_object('prof', v_txt2, 'pular', 0, 'dia', null); v_etapa := 'horario';
+        else v_ok := false; end if;
+      end if;
+    when 'horario' then
+      v_opts := coalesce(v_e -> 'opts', '[]');
+      v_m := regexp_match(v_txt, '^(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?$');
+      if v_num between 1 and jsonb_array_length(v_opts) then
+        v_e := v_e || jsonb_build_object('slot', v_opts -> (v_num - 1));
+        v_etapa := case when v_e ? 'remarcar' then 'confirmar' else 'nome' end;
+      elsif v_num = 9 then
+        v_e := v_e || jsonb_build_object('pular', coalesce((v_e ->> 'pular')::int, 0) + 5);
+      elsif v_txt in ('hoje', 'amanha') or v_m is not null then
+        v_dia := (now() at time zone v_fuso)::date + case when v_txt = 'amanha' then 1 else 0 end;
+        if v_m is not null then
+          begin
+            v_ano := coalesce(v_m[3]::int, extract(year from v_dia)::int);
+            if v_ano < 100 then v_ano := v_ano + 2000; end if;
+            v_dia := make_date(v_ano, v_m[2]::int, v_m[1]::int);
+            if v_m[3] is null and v_dia < (now() at time zone v_fuso)::date then v_dia := v_dia + interval '1 year'; end if;
+          exception when others then v_dia := null;
+          end;
+        end if;
+        if v_dia is null then v_ok := false;
+        else v_e := v_e || jsonb_build_object('dia', v_dia, 'pular', 0);
+        end if;
+      else v_ok := false;
+      end if;
+    when 'nome' then
+      if char_length(regexp_replace(v_txt, '[^a-z]', '', 'g')) >= 3 and char_length(v_bruto) <= 120 and v_bruto !~ '\d' then
+        v_e := v_e || jsonb_build_object('nome', v_bruto); v_etapa := 'nascimento';
+      else v_ok := false;
+      end if;
+    when 'nascimento' then
+      v_m := regexp_match(v_txt, '^(\d{1,2})[/ ]?(\d{1,2})[/ ]?(\d{2}|\d{4})$');
+      v_dia := null;
+      if v_m is not null then
+        begin
+          v_ano := v_m[3]::int;
+          if v_ano < 100 then
+            v_ano := v_ano + case when v_ano > extract(year from now())::int % 100 then 1900 else 2000 end;
+          end if;
+          v_dia := make_date(v_ano, v_m[2]::int, v_m[1]::int);
+        exception when others then v_dia := null;
+        end;
+      end if;
+      if v_dia is null or v_dia > current_date or v_dia < date '1900-01-01' then v_ok := false;
+      else v_e := v_e || jsonb_build_object('nasc', v_dia); v_etapa := 'confirmar';
+      end if;
+    when 'confirmar' then
+      if v_num = 1 or v_txt in ('sim', 'confirmar', 'confirmo', 'ok') then
+        begin
+          if v_e ? 'remarcar' then
+            select * into v_old from public.consultas where id = (v_e ->> 'remarcar')::uuid and empresa_id = p_empresa_id;
+          end if;
+          if p_simular then
+            if not exists (select 1 from privado.fn_agenda_livres(p_empresa_id, null, (v_e -> 'slot' ->> 'p')::uuid,
+                             (v_e ->> 'conv')::uuid, (v_e -> 'slot' ->> 'i')::timestamptz, (v_e -> 'slot' ->> 'i')::timestamptz, 1)) then
+              raise exception 'Este horário não está disponível.' using errcode = '22023';
+            end if;
+            v_c.codigo := 'TESTE'; v_c.inicio := (v_e -> 'slot' ->> 'i')::timestamptz;
+            v_c.profissional_id := (v_e -> 'slot' ->> 'p')::uuid; v_c.especialidade_id := (v_e ->> 'esp')::uuid;
+          else
+            if v_old.id is not null then
+              v_old := privado.fn_agenda_cancelar(v_old.id, p_empresa_id, 'Remarcada pelo paciente (WhatsApp)', true);
+            end if;
+            v_c := privado.fn_agenda_marcar(p_empresa_id, p_contato_id, (v_e -> 'slot' ->> 'p')::uuid,
+                     (v_e -> 'slot' ->> 'i')::timestamptz, (v_e ->> 'conv')::uuid, v_e ->> 'nome', (v_e ->> 'nasc')::date,
+                     'assistente', p_atendimento_id, null, null, v_old);
+          end if;
+          select coalesce(s.orientacoes, '') into v_txt2 from public.especialidades s where s.id = v_c.especialidade_id;
+          v_resp := v_resp || (case when v_old.id is null then '✅ *Consulta agendada!*' else '✅ *Consulta remarcada!*' end || E'\n\n' ||
+            '*Código:* ' || v_c.codigo || E'\n' ||
+            '*Data:* ' || privado.fn_data_br(v_c.inicio, v_fuso) || E'\n' ||
+            '*Profissional:* ' || (select nome from public.profissionais where id = v_c.profissional_id) || E'\n' ||
+            '*Especialidade:* ' || (select nome from public.especialidades where id = v_c.especialidade_id) ||
+            case when btrim(v_txt2) <> '' then E'\n\n' || btrim(v_txt2) else '' end || E'\n\n' ||
+            'Para confirmar, remarcar ou cancelar, é só mandar uma mensagem e escolher "Minhas consultas".' ||
+            case when p_simular then E'\n\n_(Simulação: nada foi gravado.)_' else '' end);
+          return jsonb_build_object('respostas', to_jsonb(v_resp), 'estado', '{}'::jsonb, 'acao', 'encerrar',
+                                    'resumo', 'consulta ' || v_c.codigo || case when v_old.id is null then ' agendada' else ' remarcada' end);
+        exception when sqlstate '23505' or sqlstate '22023' then
+          v_resp := v_resp || ('Que pena, esse horário não está mais disponível. Escolha outro, por favor.'::text);
+          v_e := v_e - 'slot' || jsonb_build_object('pular', 0); v_etapa := 'horario';
+        end;
+      elsif v_num = 2 then
+        v_e := v_e - 'slot'; v_etapa := 'horario';
+      else v_ok := false;
+      end if;
+    when 'consulta' then
+      select * into v_c from public.consultas where id = (v_e ->> 'consulta')::uuid and empresa_id = p_empresa_id
+         and contato_id is not distinct from p_contato_id and status in ('agendada', 'confirmada') and inicio > now();
+      if not found then
+        v_resp := v_resp || ('Essa consulta não está mais ativa.'::text); v_e := '{}'::jsonb; v_etapa := 'minhas';
+      elsif v_num = 1 then
+        if v_c.status <> 'confirmada' then
+          update public.consultas set status = 'confirmada', status_em = now() where id = v_c.id returning * into v_c;
+          perform privado.fn_agenda_evento(v_c, 'status');
+        end if;
+        return jsonb_build_object('respostas', jsonb_build_array('✅ Presença confirmada para ' || privado.fn_data_br(v_c.inicio, v_fuso) ||
+                                    '. Até lá!'), 'estado', '{}'::jsonb, 'acao', 'encerrar', 'resumo', 'consulta ' || v_c.codigo || ' confirmada');
+      elsif v_num in (2, 3) then
+        if v_c.inicio < now() + make_interval(hours => v_emp.assistente_cancelar_h) then
+          return jsonb_build_object('respostas', jsonb_build_array('Como a consulta é em menos de ' || v_emp.assistente_cancelar_h ||
+                   ' hora(s), vou te encaminhar para a nossa equipe resolver. Aguarde um momento, por favor.'),
+                   'estado', '{}'::jsonb, 'acao', 'transferir');
+        end if;
+        if v_num = 2 then
+          v_e := jsonb_build_object('remarcar', v_c.id, 'esp', v_c.especialidade_id, 'conv', v_c.convenio_id,
+                                    'prof', v_c.profissional_id, 'nome', v_c.paciente_nome, 'nasc', v_c.paciente_nascimento, 'pular', 0);
+          v_etapa := 'horario';
+        else
+          v_etapa := 'cancelar';
+        end if;
+      else v_ok := false;
+      end if;
+    when 'cancelar' then
+      if v_num = 1 or v_txt in ('sim', 'cancelar') then
+        if not p_simular then
+          begin
+            v_c := privado.fn_agenda_cancelar((v_e ->> 'consulta')::uuid, p_empresa_id, 'Cancelada pelo paciente (WhatsApp)', true);
+          exception when sqlstate '22023' then null;
+          end;
+        end if;
+        return jsonb_build_object('respostas', jsonb_build_array('Consulta cancelada. Se quiser marcar outra, é só mandar uma mensagem.'),
+                                  'estado', '{}'::jsonb, 'acao', 'encerrar', 'resumo', 'consulta cancelada');
+      elsif v_num = 2 or v_txt in ('nao') then
+        v_resp := v_resp || ('Tudo bem, a consulta continua marcada.'::text); v_e := '{}'::jsonb; v_etapa := 'menu';
+      else v_ok := false;
+      end if;
+    else
+      v_etapa := 'menu';
+    end case;
+  end if;
+
+  -- Não entendeu: repete a pergunta; na 3ª vez seguida, passa para a equipe
+  if v_ok is false then
+    if coalesce((v_e ->> 'tent')::int, 0) >= 2 then
+      return jsonb_build_object('respostas', jsonb_build_array('Não consegui entender. Vou te encaminhar para a nossa equipe, aguarde um momento.'),
+                                'estado', '{}'::jsonb, 'acao', 'transferir');
+    end if;
+    v_e := v_e || jsonb_build_object('tent', coalesce((v_e ->> 'tent')::int, 0) + 1);
+    v_resp := v_resp || ('Não entendi. 🙂 ' || case v_etapa
+      when 'nome' then 'Envie só o nome completo do paciente, sem números.'
+      when 'nascimento' then 'Envie a data no formato dia/mês/ano, por exemplo 25/03/1980.'
+      else 'Responda com o número de uma das opções.' end);
+  else
+    v_e := v_e - 'tent';
+  end if;
+
+  -- 2) Mostra a pergunta da etapa (pula as que não têm escolha)
+  <<mostrar>>
+  loop
+    v_guarda := v_guarda + 1;
+    exit when v_guarda > 8;
+    case v_etapa
+    when 'menu' then
+      v_resp := v_resp || (E'Como posso ajudar? Responda com o número:\n\n*1* - Agendar consulta\n' ||
+                           E'*2* - Minhas consultas (confirmar, remarcar ou cancelar)\n*3* - Falar com um atendente');
+      exit;
+    when 'especialidade' then
+      select coalesce(jsonb_agg(s.id order by s.nome), '[]'),
+             string_agg('*' || x.n || '* - ' || s.nome, E'\n' order by s.nome), count(*)
+        into v_opts, v_lista, v_n
+      from (select s0.*, row_number() over (order by s0.nome) as n from public.especialidades s0
+            where s0.empresa_id = p_empresa_id and s0.ativo
+              and exists (select 1 from public.profissionais p join public.agenda_grade g on g.profissional_id = p.id
+                          where p.especialidade_id = s0.id and p.ativo)) x
+      join public.especialidades s on s.id = x.id;
+      if v_n = 0 then
+        return jsonb_build_object('respostas', to_jsonb(v_resp || 'No momento não há agenda disponível por aqui. Vou te encaminhar para a nossa equipe.'::text),
+                                  'estado', '{}'::jsonb, 'acao', 'transferir');
+      elsif v_n = 1 then
+        v_e := v_e || jsonb_build_object('esp', v_opts -> 0); v_etapa := 'convenio'; continue mostrar;
+      end if;
+      v_e := v_e || jsonb_build_object('opts', v_opts);
+      v_resp := v_resp || ('Qual *especialidade*?' || E'\n\n' || v_lista || v_fim);
+      exit;
+    when 'convenio' then
+      select coalesce(jsonb_agg(c.id order by c.nome), '[]'), string_agg('*' || c.n || '* - ' || c.nome, E'\n' order by c.nome), count(*)
+        into v_opts, v_lista, v_n
+      from (select c0.*, row_number() over (order by c0.nome) as n from public.convenios c0
+            where c0.empresa_id = p_empresa_id and c0.ativo) c;
+      if v_n = 0 then
+        v_e := v_e || jsonb_build_object('conv', null); v_etapa := 'profissional'; continue mostrar;
+      end if;
+      v_e := v_e || jsonb_build_object('opts', v_opts);
+      v_resp := v_resp || ('Qual o seu *convênio*?' || E'\n\n' || v_lista || v_fim);
+      exit;
+    when 'profissional' then
+      select coalesce(jsonb_agg(p.id order by p.nome), '[]'), string_agg('*' || (p.n + 1) || '* - ' || p.nome, E'\n' order by p.nome), count(*)
+        into v_opts, v_lista, v_n
+      from (select p0.*, row_number() over (order by p0.nome) as n from public.profissionais p0
+            where p0.empresa_id = p_empresa_id and p0.ativo and p0.especialidade_id = (v_e ->> 'esp')::uuid
+              and exists (select 1 from public.agenda_grade g where g.profissional_id = p0.id)
+              and ((v_e ->> 'conv') is null
+                   or not exists (select 1 from public.profissional_convenios pc where pc.profissional_id = p0.id)
+                   or exists (select 1 from public.profissional_convenios pc where pc.profissional_id = p0.id
+                              and pc.convenio_id = (v_e ->> 'conv')::uuid))) p;
+      if v_n = 0 then
+        return jsonb_build_object('respostas', to_jsonb(v_resp || 'Não encontrei profissional dessa especialidade para o seu convênio. Vou te encaminhar para a nossa equipe.'::text),
+                                  'estado', '{}'::jsonb, 'acao', 'transferir');
+      elsif v_n = 1 then
+        v_e := v_e || jsonb_build_object('prof', v_opts -> 0, 'pular', 0, 'dia', null); v_etapa := 'horario'; continue mostrar;
+      end if;
+      v_e := v_e || jsonb_build_object('opts', jsonb_build_array(null) || v_opts);
+      v_resp := v_resp || ('Com qual *profissional*?' || E'\n\n*1* - Primeiro horário disponível (qualquer profissional)\n' || v_lista || v_fim);
+      exit;
+    when 'horario' then
+      v_dia := (v_e ->> 'dia')::date;
+      v_de := now() + make_interval(hours => v_emp.assistente_antecedencia_h);
+      v_ate := now() + make_interval(days => v_emp.assistente_dias);
+      if v_dia is not null then
+        v_de := greatest(v_de, v_dia::timestamp at time zone v_fuso);
+        v_ate := least(v_ate, ((v_dia + 1)::timestamp at time zone v_fuso) - interval '1 second');
+      end if;
+      select coalesce(jsonb_agg(jsonb_build_object('p', l.profissional_id, 'i', l.inicio) order by l.inicio, l.profissional), '[]'),
+             string_agg('*' || l.n || '* - ' || privado.fn_data_br(l.inicio, v_fuso) ||
+                        case when (v_e ->> 'prof') is null then ' · ' || l.profissional else '' end, E'\n' order by l.inicio, l.profissional),
+             count(*)
+        into v_opts, v_lista, v_n
+      from (select f.*, row_number() over (order by f.inicio, f.profissional) as n
+            from privado.fn_agenda_livres(p_empresa_id, (v_e ->> 'esp')::uuid, (v_e ->> 'prof')::uuid, (v_e ->> 'conv')::uuid,
+                                          v_de, v_ate, 5, coalesce((v_e ->> 'pular')::int, 0)) f) l;
+      if v_n = 0 then
+        if coalesce((v_e ->> 'pular')::int, 0) > 0 then
+          v_resp := v_resp || ('Não há mais horários nesse período. Veja os primeiros de novo:'::text);
+          v_e := v_e || jsonb_build_object('pular', 0); continue mostrar;
+        elsif v_dia is not null then
+          v_resp := v_resp || ('Não há horários livres em ' || to_char(v_dia, 'DD/MM') || '. Veja os próximos disponíveis:');
+          v_e := v_e || jsonb_build_object('dia', null); continue mostrar;
+        end if;
+        return jsonb_build_object('respostas', to_jsonb(v_resp || ('Não há horários livres nos próximos ' || v_emp.assistente_dias ||
+                                  ' dias. Vou te encaminhar para a nossa equipe.')), 'estado', '{}'::jsonb, 'acao', 'transferir');
+      end if;
+      v_e := v_e || jsonb_build_object('opts', v_opts);
+      v_resp := v_resp || ('Escolha o *horário*' || case when v_dia is not null then ' (' || to_char(v_dia, 'DD/MM') || ')' else '' end ||
+                           E':\n\n' || v_lista || E'\n\n*9* - Ver mais horários\nOu envie uma data (ex.: ' ||
+                           to_char((now() at time zone v_fuso)::date + 7, 'DD/MM') || ') para ver outro dia.' || v_fim);
+      exit;
+    when 'nome' then
+      v_resp := v_resp || ('Para quem é a consulta? Envie o *nome completo* do paciente.'::text);
+      exit;
+    when 'nascimento' then
+      v_resp := v_resp || ('Qual a *data de nascimento* do paciente? (ex.: 25/03/1980)'::text);
+      exit;
+    when 'confirmar' then
+      v_resp := v_resp || (case when v_e ? 'remarcar' then 'Confira a *remarcação*:' else 'Confira os dados:' end || E'\n\n' ||
+        '*Especialidade:* ' || coalesce((select nome from public.especialidades where id = (v_e ->> 'esp')::uuid), '') || E'\n' ||
+        '*Profissional:* ' || coalesce((select nome from public.profissionais where id = (v_e -> 'slot' ->> 'p')::uuid), '') || E'\n' ||
+        '*Data:* ' || privado.fn_data_br((v_e -> 'slot' ->> 'i')::timestamptz, v_fuso) || E'\n' ||
+        coalesce('*Convênio:* ' || (select nome from public.convenios where id = (v_e ->> 'conv')::uuid) || E'\n', '') ||
+        '*Paciente:* ' || coalesce(v_e ->> 'nome', '') ||
+        coalesce(' (' || to_char((v_e ->> 'nasc')::date, 'DD/MM/YYYY') || ')', '') ||
+        E'\n\n*1* - Confirmar\n*2* - Escolher outro horário' || v_fim);
+      exit;
+    when 'minhas' then
+      select coalesce(jsonb_agg(c.id order by c.inicio), '[]'),
+             string_agg('*' || c.n || '* - ' || privado.fn_data_br(c.inicio, v_fuso) || ' · ' || s.nome || ' · ' || p.nome ||
+                        ' (' || c.paciente_nome || ')' || case when c.status = 'confirmada' then ' ✔' else '' end, E'\n' order by c.inicio),
+             count(*)
+        into v_opts, v_lista, v_n
+      from (select c0.*, row_number() over (order by c0.inicio) as n from public.consultas c0
+            where p_contato_id is not null and c0.contato_id = p_contato_id and c0.empresa_id = p_empresa_id
+              and c0.status in ('agendada', 'confirmada') and c0.inicio > now()
+            order by c0.inicio limit 9) c
+      join public.especialidades s on s.id = c.especialidade_id
+      join public.profissionais p on p.id = c.profissional_id;
+      if v_n = 0 then
+        v_resp := v_resp || ('Não encontrei consultas futuras marcadas para este número.'::text);
+        v_e := '{}'::jsonb; v_etapa := 'menu'; continue mostrar;
+      end if;
+      v_e := v_e || jsonb_build_object('opts', v_opts);
+      v_resp := v_resp || ('Suas *consultas*:' || E'\n\n' || v_lista || E'\n\nResponda com o número da consulta.' || v_fim);
+      exit;
+    when 'consulta' then
+      select * into v_c from public.consultas where id = (v_e ->> 'consulta')::uuid;
+      v_resp := v_resp || ('*' || privado.fn_data_br(v_c.inicio, v_fuso) || '* · ' ||
+        (select nome from public.profissionais where id = v_c.profissional_id) || ' (' || v_c.paciente_nome || ')' || E'\n\n' ||
+        E'*1* - Confirmar presença\n*2* - Remarcar\n*3* - Cancelar' || v_fim);
+      exit;
+    when 'cancelar' then
+      select * into v_c from public.consultas where id = (v_e ->> 'consulta')::uuid;
+      v_resp := v_resp || ('Tem certeza de que deseja *cancelar* a consulta de ' || privado.fn_data_br(v_c.inicio, v_fuso) ||
+                           E'?\n\n*1* - Sim, cancelar\n*2* - Não');
+      exit;
+    else
+      v_etapa := 'menu';
+    end case;
+  end loop;
+
+  return jsonb_build_object('respostas', to_jsonb(v_resp), 'estado', v_e || jsonb_build_object('etapa', v_etapa), 'acao', v_acao);
+end $$;
+
+-- Chamado a cada mensagem do paciente (antes do menu de boas-vindas). true = o assistente cuidou da mensagem.
+-- Só conversa nova (fila geral, sem equipe e sem menu) ou já com o assistente; parou quando alguém assumiu ou transferiu.
+create or replace function privado.fn_processar_assistente(p_atendimento_id uuid, p_texto text)
+returns boolean language plpgsql security definer set search_path = '' as $$
+declare
+  v_at     public.atendimentos;
+  v_emp    public.empresas;
+  v_estado jsonb;
+  v_r      jsonb;
+  v_txt    text;
+begin
+  select * into v_at from public.atendimentos where id = p_atendimento_id for update;
+  if not found or v_at.status <> 'pendente' or v_at.usuario_id is not null then return false; end if;
+  if v_at.assistente_status is not null and v_at.assistente_status <> 'conversando' then return false; end if;
+  if v_at.assistente_status is null and (v_at.departamento_id is not null or v_at.menu_status is not null) then return false; end if;
+  select * into v_emp from public.empresas where id = v_at.empresa_id;
+  if not v_emp.assistente_ativo then
+    if v_at.assistente_status = 'conversando' then      -- desligaram no meio da conversa: vai para a equipe
+      update public.atendimentos set assistente_status = 'transferido' where id = p_atendimento_id;
+      delete from public.assistente_sessoes where atendimento_id = p_atendimento_id;
+    end if;
+    return false;
+  end if;
+
+  select estado into v_estado from public.assistente_sessoes where atendimento_id = p_atendimento_id;
+  v_r := privado.fn_assistente_passo(v_at.empresa_id, v_at.contato_id, v_estado, p_texto, false, p_atendimento_id);
+  v_txt := array_to_string(array(select jsonb_array_elements_text(v_r -> 'respostas')), E'\n\n');
+  if btrim(coalesce(v_txt, '')) <> '' then
+    insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, conteudo, status_leitura)
+    values (p_atendimento_id, 'atendente', v_emp.assistente_nome, left(v_txt, 4096), 'pendente');
+  end if;
+
+  if v_r ->> 'acao' = 'transferir' then
+    delete from public.assistente_sessoes where atendimento_id = p_atendimento_id;
+    perform privado.fn_registrar_sistema(p_atendimento_id, 'Assistente virtual encaminhou a conversa para a equipe');
+    update public.atendimentos set assistente_status = 'transferido',
+           departamento_id = coalesce(v_emp.assistente_departamento_id, departamento_id)
+     where id = p_atendimento_id;
+    return false;     -- segue o fluxo normal (menu, expediente, distribuição, aviso de fila)
+  elsif v_r ->> 'acao' = 'encerrar' then
+    delete from public.assistente_sessoes where atendimento_id = p_atendimento_id;
+    perform privado.fn_registrar_sistema(p_atendimento_id,
+      'Atendimento concluído pelo assistente virtual' || coalesce(' · ' || (v_r ->> 'resumo'), ''));
+    update public.atendimentos set assistente_status = 'concluido', status = 'encerrado' where id = p_atendimento_id;
+    return true;
+  end if;
+  insert into public.assistente_sessoes (atendimento_id, empresa_id, estado)
+  values (p_atendimento_id, v_at.empresa_id, v_r -> 'estado')
+  on conflict (atendimento_id) do update set estado = excluded.estado, atualizado_em = now();
+  if v_at.assistente_status is null then
+    update public.atendimentos set assistente_status = 'conversando' where id = p_atendimento_id;
+  end if;
+  return true;
+end $$;
+
+-- Alguém assumiu, transferiu ou encerrou a conversa que estava com o assistente: ele para.
+create or replace function privado.fn_atendimento_assistente()
+returns trigger language plpgsql set search_path = '' as $$
+begin
+  if old.assistente_status = 'conversando' and new.assistente_status = 'conversando'
+     and (new.usuario_id is not null or new.departamento_id is distinct from old.departamento_id or new.status <> 'pendente') then
+    new.assistente_status := 'transferido';
+  end if;
+  return new;
+end $$;
+drop trigger if exists trg_atendimentos_assistente on public.atendimentos;
+create trigger trg_atendimentos_assistente
+  before update of usuario_id, departamento_id, status on public.atendimentos
+  for each row execute function privado.fn_atendimento_assistente();
+
+-- Paciente parou de responder ao assistente: encerra (pg_cron, em fn_automacoes)
+create or replace function privado.fn_expirar_assistente()
+returns int language plpgsql security definer set search_path = '' as $$
+declare r record; v_n int := 0;
+begin
+  for r in
+    select a.id from public.atendimentos a join public.empresas e on e.id = a.empresa_id
+    where a.status = 'pendente' and a.assistente_status = 'conversando'
+      and coalesce(a.ultima_msg_cliente_em, a.criado_em) < now() - make_interval(mins => e.assistente_espera_min)
+    for update of a skip locked
+  loop
+    perform privado.fn_enviar_automatica(r.id,
+      'Como não tivemos resposta, encerrei esta conversa. Quando quiser, é só mandar uma mensagem. 🙂', null::public.usuarios);
+    perform privado.fn_registrar_sistema(r.id, 'Conversa com o assistente virtual encerrada por falta de resposta');
+    update public.atendimentos set assistente_status = 'expirado', status = 'encerrado' where id = r.id;
+    v_n := v_n + 1;
+  end loop;
+  delete from public.assistente_sessoes s
+   where not exists (select 1 from public.atendimentos a where a.id = s.atendimento_id
+                     and a.status = 'pendente' and a.assistente_status = 'conversando');
+  return v_n;
+end $$;
+
+-- Testar o assistente pelo painel (gestores): mesma conversa, sem WhatsApp e sem gravar nada
+create or replace function public.simular_assistente(p_estado jsonb, p_texto text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_eu public.usuarios := privado.fn_exigir_usuario();
+begin
+  if v_eu.funcao not in ('admin', 'supervisor') then
+    raise exception 'Apenas administradores e supervisores testam o assistente.' using errcode = '42501';
+  end if;
+  if char_length(coalesce(p_texto, '')) > 1000 then
+    raise exception 'Mensagem longa demais.' using errcode = '22023';
+  end if;
+  return privado.fn_assistente_passo(v_eu.empresa_id, null, p_estado, p_texto, true);
+end $$;
+
+-- -----------------------------------------------------------------------------
 -- 6. PRIVILÉGIOS (camada extra além da RLS)
 --    Começa do zero e libera só o necessário, coluna a coluna.
 -- -----------------------------------------------------------------------------
@@ -3980,11 +4887,25 @@ grant update (nome, saudacao_automatica, fila_mensagem, fila_intervalo_min,
               confirmar_leitura, fuso, mensagem_feriado, inatividade_min, inatividade_mensagem,
               inatividade_motivo_id, menu_ativo, menu_mensagem, distribuicao_automatica,
               alerta_espera_min, optout_mensagem, optin_mensagem, mensagem_encerramento,
-              mensagem_transferencia, alta_demanda_limite, alta_demanda_mensagem) on public.empresas to authenticated;
+              mensagem_transferencia, alta_demanda_limite, alta_demanda_mensagem,
+              assistente_ativo, assistente_nome, assistente_saudacao, assistente_dias, assistente_antecedencia_h,
+              assistente_cancelar_h, assistente_espera_min, assistente_departamento_id) on public.empresas to authenticated;
 grant select                        on public.menu_opcoes to authenticated;
 grant select, delete                on public.feriados to authenticated;
 grant insert (data, nome, anual), update (data, nome, anual) on public.feriados to authenticated;
 grant select                        on public.config_registros to authenticated;
+-- Agenda: toda a empresa lê; gestores cadastram (políticas); consultas só pelas RPCs
+grant select, delete on public.especialidades, public.convenios, public.profissionais, public.profissional_convenios,
+                        public.agenda_grade, public.agenda_bloqueios to authenticated;
+grant insert (nome, orientacoes, ativo), update (nome, orientacoes, ativo) on public.especialidades to authenticated;
+grant insert (nome, ativo), update (nome, ativo) on public.convenios to authenticated;
+grant insert (nome, registro, especialidade_id, ativo), update (nome, registro, especialidade_id, ativo) on public.profissionais to authenticated;
+grant insert (profissional_id, convenio_id) on public.profissional_convenios to authenticated;
+grant insert (profissional_id, dia_semana, hora_inicio, hora_fim, duracao_min),
+      update (dia_semana, hora_inicio, hora_fim, duracao_min) on public.agenda_grade to authenticated;
+grant insert (profissional_id, inicio, fim, motivo), update (profissional_id, inicio, fim, motivo) on public.agenda_bloqueios to authenticated;
+grant select on public.consultas to authenticated;
+-- agenda_eventos e assistente_sessoes: NENHUM privilégio para o front-end
 grant select                        on public.registros_lgpd to authenticated;
 -- midias_remover: NENHUM privilégio para o front-end (só o backend)
 
@@ -4106,7 +5027,11 @@ grant execute on function
   public.fornecedor_registros(int),
   public.editar_agendamento(uuid, timestamptz, uuid, uuid, uuid[], text, uuid, text[], text, date, int, text, text, text, bigint),
   public.cancelar_agendamento(uuid),
-  public.anonimizar_contato(uuid)
+  public.anonimizar_contato(uuid),
+  public.agenda_horarios_livres(uuid, uuid, uuid, date),
+  public.marcar_consulta(uuid, uuid, timestamptz, uuid, text, date, text, uuid),
+  public.cancelar_consulta(uuid, text), public.definir_status_consulta(uuid, text),
+  public.remarcar_consulta(uuid, uuid, timestamptz), public.simular_assistente(jsonb, text)
 to authenticated;
 
 -- O trigger de cadastro em auth.users é disparado pelo serviço de Auth
@@ -4148,6 +5073,15 @@ alter table public.registros_lgpd        enable row level security;
 alter table public.midias_remover        enable row level security;  -- sem políticas: só o backend
 alter table public.mensagens_favoritas   enable row level security;
 alter table public.lembretes             enable row level security;
+alter table public.especialidades        enable row level security;
+alter table public.convenios             enable row level security;
+alter table public.profissionais         enable row level security;
+alter table public.profissional_convenios enable row level security;
+alter table public.agenda_grade          enable row level security;
+alter table public.agenda_bloqueios      enable row level security;
+alter table public.consultas             enable row level security;
+alter table public.agenda_eventos        enable row level security;  -- sem políticas: só o banco e a integração (service_role)
+alter table public.assistente_sessoes    enable row level security;  -- sem políticas: só o banco
 alter table public.pausas_dispensas      enable row level security;
 alter table public.agendamentos          enable row level security;
 alter table public.agendamento_destinos  enable row level security;
@@ -4189,7 +5123,8 @@ begin
                                'contato_vinculos','registros_lgpd','mensagens_favoritas','agendamentos',
                                'agendamento_destinos','pausas_registro','pausas_escala','presencas',
                                'feriados','config_registros','menu_opcoes','perfis_acesso','modelos_pedidos','push_inscricoes',
-                               'lembretes','pausas_dispensas')
+                               'lembretes','pausas_dispensas','especialidades','convenios','profissionais',
+                               'profissional_convenios','agenda_grade','agenda_bloqueios','consultas')
   loop
     execute format('drop policy if exists %I on public.%I', p.policyname, p.tablename);
   end loop;
@@ -4386,6 +5321,62 @@ create policy contato_vinculos_delete on public.contato_vinculos for delete to a
 -- REGISTROS LGPD: só administradores da empresa leem; gravação só pelas funções do banco
 create policy registros_lgpd_select on public.registros_lgpd for select to authenticated
   using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_admin()));
+
+-- AGENDA (cadastros): a empresa toda lê; administradores e supervisores cadastram
+create policy especialidades_select on public.especialidades for select to authenticated
+  using (empresa_id = (select privado.fn_empresa_atual()));
+create policy especialidades_insert on public.especialidades for insert to authenticated
+  with check (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_gestor()));
+create policy especialidades_update on public.especialidades for update to authenticated
+  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_gestor()))
+  with check (empresa_id = (select privado.fn_empresa_atual()));
+create policy especialidades_delete on public.especialidades for delete to authenticated
+  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_gestor()));
+create policy convenios_select on public.convenios for select to authenticated
+  using (empresa_id = (select privado.fn_empresa_atual()));
+create policy convenios_insert on public.convenios for insert to authenticated
+  with check (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_gestor()));
+create policy convenios_update on public.convenios for update to authenticated
+  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_gestor()))
+  with check (empresa_id = (select privado.fn_empresa_atual()));
+create policy convenios_delete on public.convenios for delete to authenticated
+  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_gestor()));
+create policy profissionais_select on public.profissionais for select to authenticated
+  using (empresa_id = (select privado.fn_empresa_atual()));
+create policy profissionais_insert on public.profissionais for insert to authenticated
+  with check (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_gestor()));
+create policy profissionais_update on public.profissionais for update to authenticated
+  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_gestor()))
+  with check (empresa_id = (select privado.fn_empresa_atual()));
+create policy profissionais_delete on public.profissionais for delete to authenticated
+  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_gestor()));
+create policy profissional_convenios_select on public.profissional_convenios for select to authenticated
+  using (empresa_id = (select privado.fn_empresa_atual()));
+create policy profissional_convenios_insert on public.profissional_convenios for insert to authenticated
+  with check (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_gestor()));
+create policy profissional_convenios_delete on public.profissional_convenios for delete to authenticated
+  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_gestor()));
+create policy agenda_grade_select on public.agenda_grade for select to authenticated
+  using (empresa_id = (select privado.fn_empresa_atual()));
+create policy agenda_grade_insert on public.agenda_grade for insert to authenticated
+  with check (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_gestor()));
+create policy agenda_grade_update on public.agenda_grade for update to authenticated
+  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_gestor()))
+  with check (empresa_id = (select privado.fn_empresa_atual()));
+create policy agenda_grade_delete on public.agenda_grade for delete to authenticated
+  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_gestor()));
+create policy agenda_bloqueios_select on public.agenda_bloqueios for select to authenticated
+  using (empresa_id = (select privado.fn_empresa_atual()));
+create policy agenda_bloqueios_insert on public.agenda_bloqueios for insert to authenticated
+  with check (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_gestor()));
+create policy agenda_bloqueios_update on public.agenda_bloqueios for update to authenticated
+  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_gestor()))
+  with check (empresa_id = (select privado.fn_empresa_atual()));
+create policy agenda_bloqueios_delete on public.agenda_bloqueios for delete to authenticated
+  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_gestor()));
+-- CONSULTAS: a empresa toda lê; gravação só pelas RPCs e pelo assistente
+create policy consultas_select on public.consultas for select to authenticated
+  using (empresa_id = (select privado.fn_empresa_atual()));
 
 -- FERIADOS: a empresa toda lê; só administradores cadastram
 create policy feriados_select on public.feriados for select to authenticated

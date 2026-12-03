@@ -1,0 +1,175 @@
+# Integração da agenda do LigaZap com o sistema do hospital
+
+Documento para a equipe de TI que vai ligar o LigaZap à agenda e ao banco de dados do hospital.
+Descreve o que já existe, o contrato de dados e o caminho para trocar o assistente por regras
+por um assistente com inteligência artificial (pago) mais tarde.
+
+> Repositório público: este documento não tem nenhuma credencial. A chave `service_role`, os tokens da
+> Meta e os segredos do Vault ficam só no ambiente de produção do hospital.
+
+---
+
+## 1. Como funciona hoje (versão gratuita)
+
+```
+Paciente (WhatsApp) ──► Meta ──► backend (/api/webhook) ──► mensagens
+                                                              │ trigger
+                                                              ▼
+                                         privado.fn_processar_assistente
+                                         └─ privado.fn_assistente_passo  (regras: menu numerado)
+                                              ├─ lê a agenda: agenda_grade − bloqueios − feriados − consultas
+                                              ├─ grava consultas  ──► agenda_eventos (caixa de saída)
+                                              └─ responde (mensagens 'pendente' → backend → Meta)
+```
+
+- O **assistente virtual** responde quem escreve pela primeira vez (antes do menu de boas-vindas), 24 horas
+  por dia: marcar, ver, confirmar, remarcar e cancelar consultas. Funciona **por regras**, sem custo de IA.
+- "Atendente", "humano", três respostas não entendidas seguidas ou a opção "Falar com a equipe" passam a
+  conversa para a equipe configurada (`empresas.assistente_departamento_id`) e o fluxo normal segue
+  (fila, distribuição automática, menu).
+- Enquanto o assistente conversa, o atendimento fica em `atendimentos.assistente_status = 'conversando'`
+  (grupo "Com o assistente virtual" no painel, fora da fila). Depois: `concluido`, `transferido` ou `expirado`
+  (sem resposta por `empresas.assistente_espera_min`).
+- A equipe usa a aba **Agenda** do painel e configura tudo em **Configurações → Agenda e assistente**
+  (há um simulador que não envia nada ao WhatsApp).
+
+Custo da versão gratuita: zero além do que já existe (Supabase, Vercel, Meta). As conversas iniciadas
+pelo paciente e respondidas dentro de 24 h são de serviço na Meta.
+
+---
+
+## 2. Tabelas (schema `public`, Supabase)
+
+Todas têm `empresa_id` e chaves estrangeiras compostas `(id, empresa_id)`: um hospital nunca enxerga
+dados de outra empresa. O painel acessa com RLS; a integração usa a `service_role`, que ignora RLS,
+**então todo comando da integração deve filtrar por `empresa_id`**.
+
+| Tabela | Para quê | Quem grava hoje |
+|---|---|---|
+| `especialidades` | nome, `orientacoes` (vão na confirmação), `ativo` | painel (gestores) |
+| `convenios` | nome, `ativo`. Sem nenhum convênio, o assistente não pergunta | painel |
+| `profissionais` | nome, `registro` (ex.: CRM), `especialidade_id`, `ativo` | painel |
+| `profissional_convenios` | convênios aceitos; nenhum = aceita todos | painel |
+| `agenda_grade` | `dia_semana` (0 = domingo), `hora_inicio`, `hora_fim`, `duracao_min`, no fuso `empresas.fuso` | painel |
+| `agenda_bloqueios` | férias/congresso; `profissional_id` nulo = todos | painel |
+| `feriados` | dias sem atendimento (já existia) | painel |
+| `consultas` | a consulta: `inicio`/`fim` (timestamptz), `status`, `paciente_nome`, `paciente_nascimento`, `convenio_id`, `origem`, **`externo_id`**, `codigo` | RPCs e assistente |
+| `agenda_eventos` | **caixa de saída** para o hospital | só o banco |
+
+Regras importantes de `consultas`:
+
+- `status`: `agendada`, `confirmada`, `cancelada`, `realizada`, `faltou`.
+- `origem`: `assistente` (WhatsApp), `equipe` (painel) ou `integracao` (sistema do hospital).
+- Índice único `consultas_horario_ocupado (profissional_id, inicio)` para status `agendada`/`confirmada`:
+  o banco recusa dois pacientes no mesmo horário, inclusive em cliques simultâneos.
+- `externo_id` é único por empresa: guarde nele o identificador da consulta no sistema do hospital.
+
+---
+
+## 3. Três formas de integrar (escolha uma)
+
+### A. O hospital continua com a agenda dele e o LigaZap é a "vitrine" (recomendado no começo)
+
+1. **Hospital → LigaZap (cadastros e ocupação):** um job do hospital sincroniza especialidades,
+   profissionais, grade e bloqueios, e grava como `consultas` (com `origem = 'integracao'` e `externo_id`)
+   as consultas marcadas por outros canais (recepção, telefone, site). Assim o assistente só oferece
+   horários realmente livres.
+2. **LigaZap → Hospital (o que o paciente fez no WhatsApp):** o job lê `agenda_eventos` não processados,
+   cria/cancela/remarca no sistema do hospital, grava o `externo_id` na consulta e marca o evento.
+
+### B. A agenda do hospital é a única fonte
+
+Substituir `privado.fn_agenda_livres` (horários livres) e `privado.fn_agenda_marcar` / `fn_agenda_cancelar`
+por chamadas à API do hospital. Como o assistente roda dentro do banco, isso exige `pg_net` (assíncrono) ou
+mover o assistente para o backend (seção 5). Indicado só se a agenda do hospital tiver API em tempo real.
+
+### C. O LigaZap é a agenda
+
+Usar só o LigaZap (abas Agenda e Configurações) e exportar para o sistema do hospital pela caixa de saída.
+
+---
+
+## 4. Contrato da caixa de saída (`agenda_eventos`)
+
+Cada consulta marcada, cancelada, remarcada ou com status novo gera **um evento**:
+
+| Coluna | Conteúdo |
+|---|---|
+| `id` | sequencial (`bigserial`); processe em ordem crescente |
+| `tipo` | `agendada`, `cancelada`, `remarcada` ou `status` |
+| `consulta_id` | id da consulta no LigaZap |
+| `dados` | jsonb: `codigo`, `status`, `inicio`, `fim`, `profissional_id`, `especialidade_id`, `convenio_id`, `paciente_nome`, `paciente_nascimento`, `origem`, `externo_id`, `motivo`, `telefone` (DDI+número) e, na remarcação, `anterior_id`, `anterior_codigo` e `anterior_externo_id` |
+| `processado_em` | nulo até a integração marcar |
+
+Leitura e confirmação (com a `service_role`, no servidor do hospital, nunca no navegador):
+
+```http
+GET  /rest/v1/agenda_eventos?empresa_id=eq.<EMPRESA>&processado_em=is.null&order=id.asc&limit=100
+PATCH /rest/v1/agenda_eventos?id=in.(<ids>)&empresa_id=eq.<EMPRESA>        {"processado_em": "now()"}
+PATCH /rest/v1/consultas?id=eq.<CONSULTA>&empresa_id=eq.<EMPRESA>           {"externo_id": "<ID NO HOSPITAL>"}
+```
+
+- Processe de forma **idempotente** (o mesmo evento pode ser lido duas vezes se o job cair antes do PATCH):
+  use `consulta_id` + `id` do evento como chave no lado do hospital.
+- Um evento `remarcada` cancela a consulta antiga e cria a nova (há uma consulta nova com outro `id`).
+- Frequência sugerida: a cada 1 minuto. Eventos processados podem ser apagados depois de 30 dias.
+
+Gravação pela integração (horário ocupado por outro canal):
+
+```http
+POST /rest/v1/consultas
+{ "empresa_id": "<EMPRESA>", "profissional_id": "...", "especialidade_id": "...", "inicio": "...", "fim": "...",
+  "paciente_nome": "...", "origem": "integracao", "externo_id": "<ID NO HOSPITAL>", "status": "agendada" }
+```
+
+Use `Prefer: resolution=merge-duplicates` com `on_conflict=empresa_id,externo_id` para atualizar em vez de
+duplicar. Um conflito no índice `consultas_horario_ocupado` (HTTP 409) significa que o paciente do WhatsApp
+pegou aquele horário antes: decidir no hospital quem fica e cancelar o outro.
+
+---
+
+## 5. Trocar o assistente por regras por uma IA paga (depois)
+
+O ponto de troca é **uma função**: `privado.fn_assistente_passo(empresa, contato, estado, texto, simular, atendimento)`.
+Ela recebe o estado da conversa (jsonb) e o texto do paciente e devolve:
+
+```json
+{ "respostas": ["texto 1", "texto 2"], "acao": "continuar | encerrar | transferir", "estado": { ... } }
+```
+
+Caminho sugerido:
+
+1. Criar no backend (Vercel) a rota `assistente` que chama o modelo de IA com **ferramentas** que espelham
+   as RPCs já existentes: `agenda_horarios_livres`, `marcar_consulta`, `cancelar_consulta`, `remarcar_consulta`,
+   "minhas consultas" e "transferir para a equipe". A IA conversa; quem grava continua sendo o banco
+   (mesmas validações, mesmo índice contra horário duplo, mesma caixa de saída).
+2. Em `privado.fn_processar_assistente`, quando a empresa tiver `assistente_modo = 'ia'` (coluna a criar),
+   chamar o backend por `pg_net` (como já é feito no envio de mensagens) em vez de `fn_assistente_passo`.
+   O backend grava as respostas em `mensagens` como hoje.
+3. Manter as regras como **reserva**: se a IA falhar ou demorar, a conversa cai no fluxo por regras ou vai
+   para a equipe.
+
+Cuidados que valem para a versão com IA:
+
+- **Política da Meta:** assistentes de IA de uso geral não são permitidos no WhatsApp Business; um assistente
+  com tarefa definida (agendamento) e opção de falar com humano é aceito. Mantenha o "falar com atendente".
+- **LGPD e saúde:** dados de saúde são sensíveis. Contrato de operador com o fornecedor de IA, sem uso dos
+  dados para treino, região de processamento informada no relatório de impacto (RIPD) e mínimo de dados
+  no prompt (nunca diagnóstico, prontuário ou resultados de exame).
+- **Custo:** cobrado por uso (tokens) do fornecedor de IA, além das conversas da Meta.
+
+---
+
+## 6. LGPD (já implementado)
+
+- `anonimizar_contato` cancela as consultas em aberto do contato e apaga nome e nascimento nas consultas.
+- `exportar_dados_contato` inclui as consultas.
+- O painel só mostra consultas a quem é da empresa; atendentes veem a agenda toda (necessário para remarcar),
+  e só gestores mudam cadastros. A `service_role` da integração fica só no servidor do hospital.
+
+## 7. Próximos passos previstos
+
+- Exames e procedimentos: mesma estrutura (um "tipo de serviço" no lugar da especialidade, preparo nas
+  orientações e duração própria).
+- Lembrete automático 24 h antes da consulta (exige modelo aprovado na Meta, porque costuma cair fora da
+  janela de 24 h).
