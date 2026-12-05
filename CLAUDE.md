@@ -108,8 +108,8 @@ avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy co
 
 ### Testes (rode antes de todo commit que mexa no código)
 ```bash
-tests/sql/run.sh                 # banco: 306 de segurança + 278 de integração (Postgres local do hook)
-cd backend && npm test           # webhook: 62 testes, com Supabase falso e Meta simulada
+tests/sql/run.sh                 # banco: 306 de segurança + 315 de integração (Postgres local do hook)
+cd backend && npm test           # webhook + conector: 75 testes, com Supabase falso e Meta simulada
 ```
 O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem.
 **Mudou classes do Tailwind no HTML/JS?** Rode `npm run css` e versione `css/tailwind.css`: o CI confere
@@ -496,3 +496,14 @@ select jobname, schedule, active from cron.job;
   agendou/remarcou/confirmou/cancelou/solicitou/concluiu pelo resumo, transferiu/urgente pelo motivo sem códigos, nao_entendeu pela etapa),
   `fn_expirar_assistente`, lembretes (enviado e resposta). RPC `metricas_assistente(inicio, fim)` (gestor ou `relatorios_empresa`) →
   Relatórios, seção "Assistente virtual" (também no CSV).
+- ✅ Assistente, fase 4 (dez/2026): **conector de API sem código** (`backend/conector.js`, Configurações → Integração da agenda,
+  `js/config/integracao.js`). `integracoes_api` (1 por empresa, RLS sem políticas; RPCs `ler_integracao`/`salvar_integracao`/
+  `definir_segredo_integracao` só admin; segredo no Vault, lido só por `segredo_integracao` com service_role) com URL https, auth
+  (bearer/header/basic/nenhuma) e `operacoes` em JSON (`metodo`, `caminho`, `query`, `corpo`, `lista`, `campos`; `{{param}}`,
+  `{{x|mapa}}`, `a||b`, caminhos com ponto). Saída: `agenda_eventos` criados depois de `ativado_em` → criar/remarcar/cancelar/
+  atualizarStatus (ids de lá via `externo_id` em especialidades/convênios/profissionais; falha = 2^n min, até 10 tentativas,
+  segura os eventos seguintes da mesma consulta) e `enviarPedido`. Entrada: `integracao_aplicar_catalogo` (liga por externo_id ou
+  nome, desativa o que sumiu) e `integracao_aplicar_ocupados` (bloqueios `origem = 'integracao'`). pg_cron `ligazap-integracoes`
+  só chama o backend se `privado.fn_ha_integracao_pendente()`; `testar_integracao`/`sincronizar_integracao` no `integracao.sql`.
+  Backend recusa http, IP interno (DNS resolvido antes), redirecionamento, > 1 MB; diário `integracao_registros` (30 dias) sem
+  corpo nem dados do paciente. Contrato: `docs/INTEGRACAO-AGENDA.md` seção 4A.

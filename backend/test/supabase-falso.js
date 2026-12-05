@@ -1,6 +1,6 @@
 /**
  * Supabase falso, em memória, só com o que o webhook usa:
- * from().select/insert/update/upsert/delete + eq/in/is/lt/order/limit + single/maybeSingle,
+ * from().select/insert/update/upsert/delete + eq/in/is/lt/gt/gte/order/limit + single/maybeSingle,
  * embeds "alias:tabela(colunas)" e as restrições de unicidade relevantes (erro 23505).
  */
 import { randomUUID } from 'node:crypto';
@@ -56,6 +56,7 @@ export function criarSupabaseFalso(inicial = {}) {
     is(c, v) { this.filtros.push((r) => (r[c] ?? null) === v); return this; }
     lt(c, v) { this.filtros.push((r) => r[c] != null && r[c] < v); return this; }
     gt(c, v) { this.filtros.push((r) => r[c] != null && r[c] > v); return this; }
+    gte(c, v) { this.filtros.push((r) => r[c] != null && r[c] >= v); return this; }
     order(c, { ascending = true } = {}) { this.ordem = { c, ascending }; return this; }
     limit(n) { this.limite = n; return this; }
     single() { this.unico = 'single'; return this; }
@@ -145,7 +146,10 @@ export function criarSupabaseFalso(inicial = {}) {
       return { data: s?.token_meta ?? null, error: null };
     }
     // Respostas fixas que o teste define (ex.: reservar_alertas_pausa)
-    if (falso.rpcRespostas && nome in falso.rpcRespostas) return { data: falso.rpcRespostas[nome], error: null };
+    if (falso.rpcRespostas && nome in falso.rpcRespostas) {
+      const r = falso.rpcRespostas[nome];
+      return { data: typeof r === 'function' ? r(args) : r, error: null };
+    }
     return { data: null, error: { message: `RPC desconhecida no Supabase falso: ${nome}` } };
   };
   const falso = { tabelas, arquivos, storage, rpc, rpcRespostas: null, from: (nome) => new Consulta(nome) };

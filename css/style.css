@@ -1618,3 +1618,20 @@ body.modo-transcricao #painel-lista, body.modo-transcricao #painel-chat, body.mo
 .pedido-acoes { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .35rem; }
 .pedido-resumo { padding: .55rem .7rem; border-radius: 10px; font-size: .8125rem; background: rgb(var(--cor-alerta) / .1);
   border: 1px solid rgb(var(--cor-alerta) / .35); }
+
+/* Configurações → Integração da agenda */
+.int-json { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .76rem; line-height: 1.45; white-space: pre; tab-size: 2; }
+textarea.int-json { resize: vertical; }
+.int-pre { background: rgb(var(--cor-fundo)); border-radius: 8px; padding: .6rem .7rem; max-height: 16rem; overflow: auto; margin-top: .3rem; }
+.int-teste { margin-top: .6rem; }
+.int-ajuda { margin-top: .6rem; font-size: .8rem; }
+.int-ajuda summary { cursor: pointer; font-weight: 600; }
+.int-registros { max-height: 22rem; overflow: auto; }
+.int-tabela { width: 100%; border-collapse: collapse; font-size: .78rem; }
+.int-tabela th, .int-tabela td { text-align: left; padding: .35rem .5rem; border-bottom: 1px solid rgb(var(--cor-borda)); vertical-align: top; }
+.int-tabela th { font-weight: 600; color: rgb(var(--cor-suave)); }
+.int-tabela code, .int-ajuda code, .config-bloco-topo code { font-size: .74rem; }
+.int-situacao > div { display: flex; justify-content: space-between; gap: 1rem; padding: .4rem 0; border-bottom: 1px solid rgb(var(--cor-borda)); font-size: .84rem; }
+.int-situacao > div:last-child { border-bottom: 0; }
+.int-situacao dt { color: rgb(var(--cor-suave)); }
+.int-situacao dd { text-align: right; font-weight: 600; }

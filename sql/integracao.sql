@@ -206,6 +206,45 @@ end $$;
 revoke all on function public.ler_perfil_whatsapp(uuid), public.salvar_perfil_whatsapp(uuid, jsonb, text) from public, anon;
 grant execute on function public.ler_perfil_whatsapp(uuid), public.salvar_perfil_whatsapp(uuid, jsonb, text) to authenticated;
 
+-- Conector de API (admin): "Testar" executa uma operação de leitura no backend e grava o resultado em integracoes_api.teste;
+-- "Sincronizar agora" pede uma rodada fora do horário (catálogo, ocupados e caixa de saída)
+create or replace function public.testar_integracao(p_operacao text)
+returns void language plpgsql security definer set search_path = '' as $$
+declare v_eu public.usuarios := privado.fn_exigir_usuario(); v_i public.integracoes_api;
+begin
+  if v_eu.funcao <> 'admin' then
+    raise exception 'Apenas administradores testam a integração.' using errcode = '42501';
+  end if;
+  select * into v_i from public.integracoes_api where empresa_id = v_eu.empresa_id;
+  if v_i.base_url is null then
+    raise exception 'Salve a URL base antes de testar.' using errcode = '22023';
+  end if;
+  if p_operacao not in ('listarEspecialidades', 'listarConvenios', 'listarProfissionais', 'listarOcupados')
+     or not coalesce(v_i.operacoes ? p_operacao, false) then
+    raise exception 'Escolha uma operação de consulta já salva (listar…).' using errcode = '22023';
+  end if;
+  update public.integracoes_api set teste = jsonb_build_object('situacao', 'aguardando', 'operacao', p_operacao, 'em', now())
+   where empresa_id = v_eu.empresa_id;
+  perform privado.fn_avisar_backend(jsonb_build_object('tipo', 'integracao_testar', 'empresa_id', v_eu.empresa_id, 'operacao', p_operacao));
+end $$;
+
+create or replace function public.sincronizar_integracao()
+returns void language plpgsql security definer set search_path = '' as $$
+declare v_eu public.usuarios := privado.fn_exigir_usuario();
+begin
+  if v_eu.funcao <> 'admin' then
+    raise exception 'Apenas administradores sincronizam a integração.' using errcode = '42501';
+  end if;
+  update public.integracoes_api set sincronizar_ja = true where empresa_id = v_eu.empresa_id and ativo;
+  if not found then
+    raise exception 'Ligue e salve a integração antes de sincronizar.' using errcode = '22023';
+  end if;
+  perform privado.fn_avisar_backend(jsonb_build_object('tipo', 'integracoes', 'empresa_id', v_eu.empresa_id));
+end $$;
+
+revoke all on function public.testar_integracao(text), public.sincronizar_integracao() from public, anon;
+grant execute on function public.testar_integracao(text), public.sincronizar_integracao() to authenticated;
+
 revoke all on function public.verificar_canal(uuid), public.pedir_modelo(uuid, text, text, text, text[], text, text[]) from public, anon;
 grant execute on function public.verificar_canal(uuid), public.pedir_modelo(uuid, text, text, text, text[], text, text[]) to authenticated;
 
@@ -309,6 +348,13 @@ select cron.schedule(
   'ligazap-push-pausas',
   '* * * * *',
   $$ select privado.fn_avisar_backend('{"tipo": "push_pausas"}'::jsonb) where privado.fn_ha_alertas_pausa() $$
+);
+
+-- Conector de API: a cada minuto, só chama o backend quando há evento na caixa de saída ou sincronização vencida
+select cron.schedule(
+  'ligazap-integracoes',
+  '* * * * *',
+  $$ select privado.fn_avisar_backend('{"tipo": "integracoes"}'::jsonb) where privado.fn_ha_integracao_pendente() $$
 );
 
 -- LGPD: prazo de guarda das conversas encerradas (empresas.retencao_dias), todo dia de madrugada

@@ -24,6 +24,7 @@
 import crypto from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
 import webpush from 'web-push';
+import { sincronizarIntegracoes, testarIntegracao } from './conector.js';
 
 const GRAPH_API_VERSION = process.env.GRAPH_API_VERSION || 'v21.0';
 
@@ -194,6 +195,25 @@ async function tratarRequisicao({ method, query = {}, headers = {}, rawBody = ''
     } catch (e) {
       console.error(`[${corpo.tipo}] erro:`, e);
       return { status: 500, body: { ok: false, erro: e.message }, registro: { origem: 'modelos', detalhe: `${corpo.tipo}: erro: ${e.message}` } };
+    }
+  }
+
+  // --- Conector de API do sistema de agenda (pg_cron e botões do painel) ---------
+  if (corpo.tipo === 'integracoes' || corpo.tipo === 'integracao_testar') {
+    if (!segredoIgual(headers['x-webhook-secret'], process.env.SUPABASE_WEBHOOK_SECRET)) {
+      return { status: 401, body: 'Segredo inválido', registro: { origem: 'integracao', detalhe: 'segredo diferente do SUPABASE_WEBHOOK_SECRET' } };
+    }
+    try {
+      if (corpo.tipo === 'integracao_testar') {
+        const r = await testarIntegracao(db(), corpo.empresa_id, corpo.operacao);
+        return { status: 200, body: { ok: r.ok }, registro: null };
+      }
+      const r = await sincronizarIntegracoes(db(), { empresaId: corpo.empresa_id ?? null });
+      const comErro = r.filter((x) => x.erros);
+      return { status: 200, body: { ok: true, integracoes: r.length }, registro: comErro.length ? { origem: 'integracao', detalhe: `${comErro.length} integração(ões) com erro (ver Configurações → Integração)` } : null };
+    } catch (e) {
+      console.error('[integracao] erro:', e);
+      return { status: 500, body: { ok: false, erro: e.message }, registro: { origem: 'integracao', detalhe: `erro: ${e.message}`.slice(0, 300) } };
     }
   }
 

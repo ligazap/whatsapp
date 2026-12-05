@@ -1174,6 +1174,69 @@ create table if not exists public.assistente_eventos (
 create index if not exists assistente_eventos_empresa_idx on public.assistente_eventos (empresa_id, criado_em);
 create index if not exists assistente_eventos_atendimento_idx on public.assistente_eventos (atendimento_id, empresa_id);
 
+-- -----------------------------------------------------------------------------
+-- Conector de API sem código (dez/2026): sincroniza a agenda com o sistema do hospital.
+-- Saída: agenda_eventos e pedidos vão para a API do hospital (backend, com o segredo no Vault).
+-- Entrada: especialidades, convênios, profissionais e horários ocupados (viram bloqueios).
+-- -----------------------------------------------------------------------------
+alter table public.especialidades add column if not exists externo_id text check (externo_id is null or char_length(externo_id) <= 100);
+alter table public.convenios add column if not exists externo_id text check (externo_id is null or char_length(externo_id) <= 100);
+alter table public.profissionais add column if not exists externo_id text check (externo_id is null or char_length(externo_id) <= 100);
+create unique index if not exists especialidades_externo_idx on public.especialidades (empresa_id, externo_id) where externo_id is not null;
+create unique index if not exists convenios_externo_idx on public.convenios (empresa_id, externo_id) where externo_id is not null;
+create unique index if not exists profissionais_externo_idx on public.profissionais (empresa_id, externo_id) where externo_id is not null;
+-- Bloqueios trazidos do sistema do hospital (horário ocupado lá): refeitos a cada sincronização
+alter table public.agenda_bloqueios add column if not exists origem text not null default 'equipe' check (origem in ('equipe', 'integracao'));
+create index if not exists agenda_bloqueios_integracao_idx on public.agenda_bloqueios (empresa_id, inicio) where origem = 'integracao';
+-- Caixa de saída: tentativas do conector (a integração própria do hospital pode ignorar estas colunas)
+alter table public.agenda_eventos add column if not exists tentativas smallint not null default 0;
+alter table public.agenda_eventos add column if not exists erro text check (erro is null or char_length(erro) <= 300);
+alter table public.agenda_eventos add column if not exists proxima_tentativa_em timestamptz;
+alter table public.solicitacoes_agendamento add column if not exists integracao_enviado_em timestamptz;
+alter table public.solicitacoes_agendamento add column if not exists integracao_tentativas smallint not null default 0;
+alter table public.solicitacoes_agendamento add column if not exists externo_id text check (externo_id is null or char_length(externo_id) <= 100);
+
+-- Uma integração por empresa. Sem acesso direto do painel: só pelas RPCs (admin). O segredo fica no Vault.
+create table if not exists public.integracoes_api (
+  empresa_id           uuid primary key references public.empresas (id) on delete cascade,
+  ativo                boolean not null default false,
+  base_url             text check (base_url is null or (char_length(base_url) <= 300 and base_url ~ '^https://[A-Za-z0-9.-]+(:\d{1,5})?(/[^\s?#]*)?$')),
+  auth_tipo            text not null default 'bearer' check (auth_tipo in ('nenhuma', 'bearer', 'header', 'basic')),
+  auth_header          text not null default 'X-Api-Key' check (auth_header ~ '^[A-Za-z0-9-]{1,40}$'
+                         and lower(auth_header) not in ('host', 'content-length', 'content-type', 'cookie', 'connection', 'transfer-encoding')),
+  auth_usuario         text check (auth_usuario is null or char_length(auth_usuario) <= 100),
+  segredo_vault_id     uuid,
+  segredo_em           timestamptz,
+  operacoes            jsonb not null default '{}' check (jsonb_typeof(operacoes) = 'object' and octet_length(operacoes::text) <= 30000),
+  valores              jsonb not null default '{}' check (jsonb_typeof(valores) = 'object' and octet_length(valores::text) <= 10000),
+  timeout_s            smallint not null default 8 check (timeout_s between 3 and 20),
+  sincronizar_catalogo boolean not null default false,
+  sincronizar_ocupados boolean not null default false,
+  ocupados_dias        smallint not null default 30 check (ocupados_dias between 1 and 90),
+  catalogo_em          timestamptz,
+  ocupados_em          timestamptz,
+  ultimo_erro          text check (ultimo_erro is null or char_length(ultimo_erro) <= 300),
+  ultimo_erro_em       timestamptz,
+  teste                jsonb,               -- resultado do último "Testar" (sem dados de paciente)
+  sincronizar_ja       boolean not null default false,
+  atualizado_em        timestamptz not null default now(),
+  atualizado_por       uuid references public.usuarios (id) on delete set null
+);
+create index if not exists integracoes_api_atualizado_por_idx on public.integracoes_api (atualizado_por);
+
+-- Diário das chamadas do conector: só operação, situação HTTP, tempo e um resumo do erro. Nunca dados do paciente. 30 dias.
+create table if not exists public.integracao_registros (
+  id          bigint generated always as identity primary key,
+  empresa_id  uuid not null references public.empresas (id) on delete cascade,
+  operacao    text not null check (char_length(operacao) <= 40),
+  ok          boolean not null,
+  http_status smallint,
+  duracao_ms  int,
+  detalhe     text check (detalhe is null or char_length(detalhe) <= 300),
+  criado_em   timestamptz not null default now()
+);
+create index if not exists integracao_registros_empresa_idx on public.integracao_registros (empresa_id, criado_em);
+
 
 -- Pacotes prontos aplicados: o que cada pacote criou (ids) e os textos que ele substituiu, para poder remover depois.
 -- Sem acesso direto do painel: só pelas RPCs aplicar_pacote/remover_pacote/pacotes_aplicados (admin).
@@ -3869,6 +3932,8 @@ begin
   delete from public.config_registros where criado_em < now() - interval '1 year';
   -- Métricas do assistente (sem dados de paciente): 2 anos. Pedidos de agendamento respondidos: 1 ano.
   delete from public.assistente_eventos where criado_em < now() - interval '2 years';
+  -- Diário do conector de API: 30 dias
+  delete from public.integracao_registros where criado_em < now() - interval '30 days';
   delete from public.solicitacoes_agendamento where status <> 'pendente' and coalesce(atendido_em, criado_em) < now() - interval '1 year';
 end $$;
 
@@ -4710,6 +4775,269 @@ begin
                      where empresa_id = v_eu.empresa_id and criado_em >= v_de and criado_em < v_ate)
   ) into v_res;
   return v_res;
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- Conector de API sem código (admin configura; o backend executa)
+-- ---------------------------------------------------------------------------
+alter table public.integracoes_api add column if not exists ativado_em timestamptz;   -- só eventos depois daqui vão para a API
+
+-- Operações que o conector entende (ver docs/INTEGRACAO-AGENDA.md, seção "Conector sem código")
+create or replace function privado.fn_integracao_operacoes()
+returns text[] language sql immutable set search_path = '' as $$
+  select array['criarAgendamento', 'remarcarAgendamento', 'cancelarAgendamento', 'atualizarStatus', 'enviarPedido',
+               'listarEspecialidades', 'listarConvenios', 'listarProfissionais', 'listarOcupados']
+$$;
+
+-- Configuração para a tela (admin): nunca devolve o segredo, só se ele existe e quando mudou
+create or replace function public.ler_integracao()
+returns jsonb language plpgsql stable security definer set search_path = '' as $$
+declare v_eu public.usuarios := privado.fn_exigir_usuario(); v_i public.integracoes_api; v_ops jsonb;
+begin
+  if v_eu.funcao <> 'admin' then
+    raise exception 'Apenas administradores veem a integração.' using errcode = '42501';
+  end if;
+  select * into v_i from public.integracoes_api where empresa_id = v_eu.empresa_id;
+  v_ops := coalesce(v_i.operacoes, '{}');
+  return jsonb_build_object(
+    'ativo', coalesce(v_i.ativo, false), 'base_url', v_i.base_url, 'auth_tipo', coalesce(v_i.auth_tipo, 'bearer'),
+    'auth_header', coalesce(v_i.auth_header, 'X-Api-Key'), 'auth_usuario', v_i.auth_usuario,
+    'tem_segredo', v_i.segredo_vault_id is not null, 'segredo_em', v_i.segredo_em,
+    'operacoes', v_ops, 'valores', coalesce(v_i.valores, '{}'), 'timeout_s', coalesce(v_i.timeout_s, 8),
+    'sincronizar_catalogo', coalesce(v_i.sincronizar_catalogo, false), 'sincronizar_ocupados', coalesce(v_i.sincronizar_ocupados, false),
+    'ocupados_dias', coalesce(v_i.ocupados_dias, 30), 'catalogo_em', v_i.catalogo_em, 'ocupados_em', v_i.ocupados_em,
+    'ultimo_erro', v_i.ultimo_erro, 'ultimo_erro_em', v_i.ultimo_erro_em, 'teste', v_i.teste, 'ativado_em', v_i.ativado_em,
+    'eventos_pendentes', (select count(*) from public.agenda_eventos e where e.empresa_id = v_eu.empresa_id and e.processado_em is null
+                            and e.tentativas < 10 and v_i.ativado_em is not null and e.criado_em >= v_i.ativado_em),
+    'eventos_com_erro', (select count(*) from public.agenda_eventos e where e.empresa_id = v_eu.empresa_id and e.processado_em is null
+                            and e.tentativas > 0 and v_i.ativado_em is not null and e.criado_em >= v_i.ativado_em),
+    'pedidos_pendentes', case when v_ops ? 'enviarPedido' then (select count(*) from public.solicitacoes_agendamento s
+                            where s.empresa_id = v_eu.empresa_id and s.integracao_enviado_em is null and s.integracao_tentativas < 10
+                              and v_i.ativado_em is not null and s.criado_em >= v_i.ativado_em) else 0 end,
+    'registros', (select coalesce(jsonb_agg(jsonb_build_object('operacao', r.operacao, 'ok', r.ok, 'http_status', r.http_status,
+                            'duracao_ms', r.duracao_ms, 'detalhe', r.detalhe, 'em', r.criado_em) order by r.id desc), '[]')
+                  from (select * from public.integracao_registros r0 where r0.empresa_id = v_eu.empresa_id order by r0.id desc limit 30) r));
+end $$;
+
+create or replace function public.salvar_integracao(p jsonb)
+returns void language plpgsql security definer set search_path = '' as $$
+declare
+  v_eu   public.usuarios := privado.fn_exigir_usuario();
+  v_ops  jsonb := coalesce(p -> 'operacoes', '{}');
+  v_val  jsonb := coalesce(p -> 'valores', '{}');
+  v_url  text := nullif(btrim(regexp_replace(coalesce(p ->> 'base_url', ''), '/+$', '')), '');
+  v_ativo boolean := coalesce((p ->> 'ativo')::boolean, false);
+  v_antes public.integracoes_api;
+  k text; o jsonb;
+begin
+  if v_eu.funcao <> 'admin' then
+    raise exception 'Apenas administradores configuram a integração.' using errcode = '42501';
+  end if;
+  if jsonb_typeof(v_ops) <> 'object' or jsonb_typeof(v_val) <> 'object' then
+    raise exception 'Operações e valores precisam ser objetos JSON.' using errcode = '22023';
+  end if;
+  for k, o in select * from jsonb_each(v_ops) loop
+    if not k = any (privado.fn_integracao_operacoes()) then
+      raise exception 'Operação desconhecida: %.', k using errcode = '22023';
+    end if;
+    if jsonb_typeof(o) <> 'object' or coalesce(o ->> 'metodo', '') not in ('GET', 'POST', 'PUT', 'PATCH', 'DELETE')
+       or coalesce(o ->> 'caminho', '') !~ '^/\S*$' or char_length(o ->> 'caminho') > 300 or o ->> 'caminho' ~ '(://|\.\.|@)' then
+      raise exception 'Operação %: informe "metodo" (GET, POST, PUT, PATCH ou DELETE) e "caminho" começando com /, sem "://", ".." ou "@".', k
+        using errcode = '22023';
+    end if;
+    if (o ? 'query' and jsonb_typeof(o -> 'query') <> 'object') or (o ? 'campos' and jsonb_typeof(o -> 'campos') <> 'object')
+       or (o ? 'lista' and jsonb_typeof(o -> 'lista') <> 'string') then
+      raise exception 'Operação %: "query" e "campos" são objetos e "lista" é um texto.', k using errcode = '22023';
+    end if;
+  end loop;
+  if v_ativo and (v_url is null or v_ops = '{}'::jsonb) then
+    raise exception 'Para ligar, informe a URL base e pelo menos uma operação.' using errcode = '22023';
+  end if;
+  select * into v_antes from public.integracoes_api where empresa_id = v_eu.empresa_id;
+  insert into public.integracoes_api as i (empresa_id, ativo, base_url, auth_tipo, auth_header, auth_usuario, operacoes, valores, timeout_s,
+                                     sincronizar_catalogo, sincronizar_ocupados, ocupados_dias, atualizado_por, atualizado_em, ativado_em)
+  values (v_eu.empresa_id, v_ativo, v_url, coalesce(p ->> 'auth_tipo', 'bearer'), coalesce(nullif(btrim(p ->> 'auth_header'), ''), 'X-Api-Key'),
+          nullif(btrim(coalesce(p ->> 'auth_usuario', '')), ''), v_ops, v_val, coalesce((p ->> 'timeout_s')::smallint, 8),
+          coalesce((p ->> 'sincronizar_catalogo')::boolean, false), coalesce((p ->> 'sincronizar_ocupados')::boolean, false),
+          coalesce((p ->> 'ocupados_dias')::smallint, 30), v_eu.id, now(), case when v_ativo then now() end)
+  on conflict (empresa_id) do update set
+    ativo = excluded.ativo, base_url = excluded.base_url, auth_tipo = excluded.auth_tipo, auth_header = excluded.auth_header,
+    auth_usuario = excluded.auth_usuario, operacoes = excluded.operacoes, valores = excluded.valores, timeout_s = excluded.timeout_s,
+    sincronizar_catalogo = excluded.sincronizar_catalogo, sincronizar_ocupados = excluded.sincronizar_ocupados,
+    ocupados_dias = excluded.ocupados_dias, atualizado_por = excluded.atualizado_por, atualizado_em = now(),
+    -- ligou agora: só o que acontecer daqui em diante vai para a API (nada de despejar o histórico)
+    ativado_em = case when excluded.ativo and not i.ativo then now() when excluded.ativo then i.ativado_em end;
+  -- Desligou a sincronização de horários ocupados: os bloqueios trazidos de lá saem
+  if not coalesce((p ->> 'sincronizar_ocupados')::boolean, false) or not v_ativo then
+    delete from public.agenda_bloqueios where empresa_id = v_eu.empresa_id and origem = 'integracao';
+  end if;
+  insert into public.config_registros (empresa_id, usuario_id, usuario_nome, secao, acao, item, alteracoes)
+  values (v_eu.empresa_id, v_eu.id, v_eu.nome, 'integracoes_api', case when v_antes.empresa_id is null then 'criou' else 'alterou' end,
+          'Integração com o sistema do hospital', jsonb_strip_nulls(jsonb_build_object(
+            'ativo', case when v_antes.ativo is distinct from v_ativo then jsonb_build_object('de', v_antes.ativo, 'para', v_ativo) end,
+            'base_url', case when v_antes.base_url is distinct from v_url then jsonb_build_object('de', v_antes.base_url, 'para', v_url) end,
+            'operacoes', case when v_antes.operacoes is distinct from v_ops then jsonb_build_object('de', '…', 'para', 'alteradas') end)));
+end $$;
+
+-- Segredo da API (token, chave ou senha): vai para o Vault; vazio = apaga
+create or replace function public.definir_segredo_integracao(p_segredo text)
+returns void language plpgsql security definer set search_path = '' as $$
+declare v_eu public.usuarios := privado.fn_exigir_usuario(); v_id uuid; v_s text := btrim(coalesce(p_segredo, ''));
+begin
+  if v_eu.funcao <> 'admin' then
+    raise exception 'Apenas administradores configuram a integração.' using errcode = '42501';
+  end if;
+  if v_s <> '' and char_length(v_s) not between 4 and 4000 then
+    raise exception 'Segredo inválido.' using errcode = '22023';
+  end if;
+  insert into public.integracoes_api (empresa_id, atualizado_por) values (v_eu.empresa_id, v_eu.id) on conflict (empresa_id) do nothing;
+  select segredo_vault_id into v_id from public.integracoes_api where empresa_id = v_eu.empresa_id for update;
+  if v_s = '' then
+    if v_id is not null then delete from vault.secrets where id = v_id; end if;
+    update public.integracoes_api set segredo_vault_id = null, segredo_em = null where empresa_id = v_eu.empresa_id;
+  elsif v_id is null then
+    v_id := vault.create_secret(v_s, 'ligazap_integracao_' || v_eu.empresa_id::text, 'Segredo da API do sistema de agenda');
+    update public.integracoes_api set segredo_vault_id = v_id, segredo_em = now() where empresa_id = v_eu.empresa_id;
+  else
+    perform vault.update_secret(v_id, v_s);
+    update public.integracoes_api set segredo_em = now() where empresa_id = v_eu.empresa_id;
+  end if;
+  insert into public.config_registros (empresa_id, usuario_id, usuario_nome, secao, acao, item, alteracoes)
+  values (v_eu.empresa_id, v_eu.id, v_eu.nome, 'integracoes_api', 'alterou', 'Integração com o sistema do hospital',
+          jsonb_build_object('token', jsonb_build_object('de', '•••', 'para', case when v_s = '' then 'removido' else 'novo segredo' end)));
+end $$;
+
+-- Para o BACKEND (service_role): segredo da API, lido do Vault
+create or replace function public.segredo_integracao(p_empresa_id uuid)
+returns text language sql stable security definer set search_path = '' as $$
+  select d.decrypted_secret from public.integracoes_api i join vault.decrypted_secrets d on d.id = i.segredo_vault_id
+  where i.empresa_id = p_empresa_id
+$$;
+
+-- Há trabalho para o conector? (pg_cron só chama o backend quando sim)
+create or replace function privado.fn_ha_integracao_pendente()
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (
+    select 1 from public.integracoes_api i
+    where i.ativo and i.base_url is not null and (
+      i.sincronizar_ja
+      or (i.sincronizar_catalogo and coalesce(i.catalogo_em, '-infinity') < now() - interval '1 hour')
+      or (i.sincronizar_ocupados and i.operacoes ? 'listarOcupados' and coalesce(i.ocupados_em, '-infinity') < now() - interval '5 minutes')
+      or exists (select 1 from public.agenda_eventos e where e.empresa_id = i.empresa_id and e.processado_em is null
+                 and e.criado_em >= i.ativado_em and e.tentativas < 10 and coalesce(e.proxima_tentativa_em, '-infinity') <= now())
+      or (i.operacoes ? 'enviarPedido' and exists (select 1 from public.solicitacoes_agendamento s where s.empresa_id = i.empresa_id
+                 and s.integracao_enviado_em is null and s.criado_em >= i.ativado_em and s.integracao_tentativas < 10))))
+$$;
+
+-- Para o BACKEND: catálogo vindo do sistema do hospital. Liga por externo_id (ou pelo mesmo nome, na primeira vez),
+-- atualiza o nome e desativa o que sumiu de lá. Itens: [{ id, nome, tipo?, especialidade_id?, registro?, ativo? }]
+create or replace function public.integracao_aplicar_catalogo(p_empresa_id uuid, p_tipo text, p_itens jsonb)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  it jsonb; v_ext text; v_nome text; v_id uuid; v_esp uuid; v_ok text[] := '{}';
+  v_criados int := 0; v_atual int := 0; v_ign int := 0; v_desat int := 0;
+begin
+  if p_tipo not in ('especialidades', 'convenios', 'profissionais') or jsonb_typeof(p_itens) <> 'array' then
+    raise exception 'Catálogo inválido.' using errcode = '22023';
+  end if;
+  for it in select * from jsonb_array_elements(p_itens) limit 2000 loop
+    v_ext := left(nullif(btrim(it ->> 'id'), ''), 100);
+    v_nome := left(nullif(btrim(regexp_replace(coalesce(it ->> 'nome', ''), '\s+', ' ', 'g')), ''), case when p_tipo = 'profissionais' then 120 else 80 end);
+    if v_ext is null or v_nome is null then v_ign := v_ign + 1; continue; end if;
+    begin
+      if p_tipo = 'especialidades' then
+        select id into v_id from public.especialidades where empresa_id = p_empresa_id and externo_id = v_ext;
+        if v_id is null then
+          select id into v_id from public.especialidades where empresa_id = p_empresa_id and externo_id is null and lower(nome) = lower(v_nome);
+        end if;
+        if v_id is null then
+          insert into public.especialidades (empresa_id, nome, externo_id, tipo)
+          values (p_empresa_id, v_nome, v_ext, case when it ->> 'tipo' = 'exame' then 'exame' else 'consulta' end);
+          v_criados := v_criados + 1;
+        else
+          update public.especialidades set nome = v_nome, externo_id = v_ext, ativo = coalesce((it ->> 'ativo')::boolean, true),
+                 tipo = case when it ->> 'tipo' in ('consulta', 'exame') then it ->> 'tipo' else tipo end
+           where id = v_id;
+          v_atual := v_atual + 1;
+        end if;
+      elsif p_tipo = 'convenios' then
+        select id into v_id from public.convenios where empresa_id = p_empresa_id and externo_id = v_ext;
+        if v_id is null then
+          select id into v_id from public.convenios where empresa_id = p_empresa_id and externo_id is null and lower(nome) = lower(v_nome);
+        end if;
+        if v_id is null then
+          insert into public.convenios (empresa_id, nome, externo_id) values (p_empresa_id, v_nome, v_ext);
+          v_criados := v_criados + 1;
+        else
+          update public.convenios set nome = v_nome, externo_id = v_ext, ativo = coalesce((it ->> 'ativo')::boolean, true) where id = v_id;
+          v_atual := v_atual + 1;
+        end if;
+      else
+        select id into v_esp from public.especialidades where empresa_id = p_empresa_id and externo_id = nullif(it ->> 'especialidade_id', '');
+        if v_esp is null then v_ign := v_ign + 1; continue; end if;
+        select id into v_id from public.profissionais where empresa_id = p_empresa_id and externo_id = v_ext;
+        if v_id is null then
+          select id into v_id from public.profissionais where empresa_id = p_empresa_id and externo_id is null
+             and lower(nome) = lower(v_nome) and especialidade_id = v_esp;
+        end if;
+        if v_id is null then
+          insert into public.profissionais (empresa_id, nome, especialidade_id, externo_id, registro)
+          values (p_empresa_id, v_nome, v_esp, v_ext, left(nullif(btrim(it ->> 'registro'), ''), 40));
+          v_criados := v_criados + 1;
+        else
+          update public.profissionais set nome = v_nome, especialidade_id = v_esp, externo_id = v_ext,
+                 registro = coalesce(left(nullif(btrim(it ->> 'registro'), ''), 40), registro),
+                 ativo = coalesce((it ->> 'ativo')::boolean, true)
+           where id = v_id;
+          v_atual := v_atual + 1;
+        end if;
+      end if;
+      v_ok := v_ok || v_ext;
+    exception when unique_violation or check_violation or foreign_key_violation then
+      v_ign := v_ign + 1;
+    end;
+    v_id := null;
+  end loop;
+  -- O que sumiu do sistema do hospital fica desativado (nunca apagado: há consultas ligadas)
+  if cardinality(v_ok) > 0 then
+    if p_tipo = 'especialidades' then
+      update public.especialidades set ativo = false where empresa_id = p_empresa_id and externo_id is not null and ativo and not externo_id = any (v_ok);
+    elsif p_tipo = 'convenios' then
+      update public.convenios set ativo = false where empresa_id = p_empresa_id and externo_id is not null and ativo and not externo_id = any (v_ok);
+    else
+      update public.profissionais set ativo = false where empresa_id = p_empresa_id and externo_id is not null and ativo and not externo_id = any (v_ok);
+    end if;
+    get diagnostics v_desat = row_count;
+  end if;
+  return jsonb_build_object('criados', v_criados, 'atualizados', v_atual, 'desativados', v_desat, 'ignorados', v_ign);
+end $$;
+
+-- Para o BACKEND: horários ocupados no sistema do hospital viram bloqueios (refeitos na janela consultada).
+-- Itens: [{ profissional_id (id de lá), inicio, fim }]
+create or replace function public.integracao_aplicar_ocupados(p_empresa_id uuid, p_de timestamptz, p_ate timestamptz, p_itens jsonb)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_n int := 0; v_ign int := 0;
+begin
+  if p_ate <= p_de or p_ate - p_de > interval '91 days' or jsonb_typeof(p_itens) <> 'array' then
+    raise exception 'Janela inválida.' using errcode = '22023';
+  end if;
+  delete from public.agenda_bloqueios where empresa_id = p_empresa_id and origem = 'integracao' and inicio < p_ate and fim > p_de;
+  insert into public.agenda_bloqueios (empresa_id, profissional_id, inicio, fim, motivo, origem)
+  select p_empresa_id, p.id, x.inicio, x.fim, 'Ocupado no sistema do hospital', 'integracao'
+  from (select (it ->> 'profissional_id') as ext, privado.fn_ts_ou_nulo(it ->> 'inicio') as inicio, privado.fn_ts_ou_nulo(it ->> 'fim') as fim
+        from jsonb_array_elements(p_itens) it limit 20000) x
+  join public.profissionais p on p.empresa_id = p_empresa_id and p.externo_id = x.ext
+  where x.inicio is not null and x.fim > x.inicio and x.fim - x.inicio <= interval '24 hours' and x.fim > p_de and x.inicio < p_ate;
+  get diagnostics v_n = row_count;
+  select count(*) - v_n into v_ign from jsonb_array_elements(p_itens);
+  return jsonb_build_object('bloqueios', v_n, 'ignorados', greatest(v_ign, 0));
+end $$;
+
+create or replace function privado.fn_ts_ou_nulo(p text)
+returns timestamptz language plpgsql stable set search_path = '' as $$
+begin
+  return p::timestamptz;
+exception when others then return null;
 end $$;
 
 -- Motor do assistente: recebe a etapa (estado) e o texto do paciente e devolve
@@ -6237,7 +6565,8 @@ grant execute on function
   public.cancelar_consulta(uuid, text), public.definir_status_consulta(uuid, text),
   public.remarcar_consulta(uuid, uuid, timestamptz), public.simular_assistente(jsonb, text),
   public.atender_solicitacao(uuid, uuid, timestamptz, text), public.recusar_solicitacao(uuid, text),
-  public.metricas_assistente(date, date)
+  public.metricas_assistente(date, date),
+  public.ler_integracao(), public.salvar_integracao(jsonb), public.definir_segredo_integracao(text)
 to authenticated;
 
 -- O trigger de cadastro em auth.users é disparado pelo serviço de Auth
@@ -6253,6 +6582,11 @@ revoke all on function public.token_canal(uuid) from public, anon, authenticated
 grant execute on function public.token_canal(uuid) to service_role;
 revoke all on function public.reservar_alertas_pausa() from public, anon, authenticated;
 grant execute on function public.reservar_alertas_pausa() to service_role;
+-- Conector de API: só o backend lê o segredo e aplica o que veio do sistema do hospital
+revoke all on function public.segredo_integracao(uuid), public.integracao_aplicar_catalogo(uuid, text, jsonb),
+  public.integracao_aplicar_ocupados(uuid, timestamptz, timestamptz, jsonb) from public, anon, authenticated;
+grant execute on function public.segredo_integracao(uuid), public.integracao_aplicar_catalogo(uuid, text, jsonb),
+  public.integracao_aplicar_ocupados(uuid, timestamptz, timestamptz, jsonb) to service_role;
 revoke all on function privado.fn_criar_empresa_cliente(text, text) from public, anon, authenticated;
 
 -- O backend (service_role) precisa de acesso total às tabelas
@@ -6291,6 +6625,8 @@ alter table public.agenda_eventos        enable row level security;  -- sem pol�
 alter table public.assistente_sessoes    enable row level security;  -- sem políticas: só o banco
 alter table public.solicitacoes_agendamento enable row level security;
 alter table public.assistente_eventos    enable row level security;  -- sem políticas: só pela RPC metricas_assistente
+alter table public.integracoes_api       enable row level security;  -- sem políticas: só pelas RPCs (admin) e o backend
+alter table public.integracao_registros  enable row level security;  -- sem políticas: só pela RPC ler_integracao
 alter table public.pausas_dispensas      enable row level security;
 alter table public.agendamentos          enable row level security;
 alter table public.agendamento_destinos  enable row level security;

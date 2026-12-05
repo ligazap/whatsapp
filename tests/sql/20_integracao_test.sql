@@ -1289,6 +1289,144 @@ select teste.ok('assistente desligado: conversa segue direto para a fila', (sele
 update public.atendimentos set status = 'encerrado' where id = :'at_bot6';
 update public.usuarios set funcao = :'f_sergio_ag' where email = 'sergio@loja-a.com';
 
+-- ---------------------------------------------------------------- Conector de API sem código (fase 4)
+select funcao as f_sergio_int from public.usuarios where email = 'sergio@loja-a.com' \gset
+update public.usuarios set funcao = 'atendente' where email = 'sergio@loja-a.com';
+select set_config('request.jwt.claim.sub', teste.uid('sergio@loja-a.com'), false);
+set role authenticated;
+select teste.falha('conector: só admin vê a integração', $$select public.ler_integracao()$$, 'administradores');
+select teste.falha('conector: só admin salva a integração', $$select public.salvar_integracao('{}')$$, 'administradores');
+select teste.falha('conector: só admin troca o segredo', $$select public.definir_segredo_integracao('abcd1234')$$, 'administradores');
+select teste.falha('conector: painel não lê a tabela da integração', $$select * from public.integracoes_api$$, 'permission denied');
+select teste.falha('conector: painel não lê o diário da integração', $$select * from public.integracao_registros$$, 'permission denied');
+select teste.falha('conector: painel não lê o segredo', format($$select public.segredo_integracao(%L)$$, :'emp'), 'permission denied');
+select teste.falha('conector: painel não aplica catálogo', format($$select public.integracao_aplicar_catalogo(%L, 'convenios', '[]')$$, :'emp'), 'permission denied');
+select teste.falha('conector: painel não aplica horários ocupados',
+  format($$select public.integracao_aplicar_ocupados(%L, now(), now() + interval '1 day', '[]')$$, :'emp'), 'permission denied');
+reset role;
+update public.usuarios set funcao = :'f_sergio_int' where email = 'sergio@loja-a.com';
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select teste.falha('conector: operação desconhecida é recusada',
+  $$select public.salvar_integracao('{"operacoes": {"apagarTudo": {"metodo": "GET", "caminho": "/x"}}}')$$, 'desconhecida');
+select teste.falha('conector: caminho com ".." é recusado',
+  $$select public.salvar_integracao('{"operacoes": {"listarConvenios": {"metodo": "GET", "caminho": "/../admin"}}}')$$, 'caminho');
+select teste.falha('conector: caminho com outro endereço é recusado',
+  $$select public.salvar_integracao('{"operacoes": {"listarConvenios": {"metodo": "GET", "caminho": "/x@outro.exemplo"}}}')$$, 'caminho');
+select teste.falha('conector: método inválido é recusado',
+  $$select public.salvar_integracao('{"operacoes": {"listarConvenios": {"metodo": "TRACE", "caminho": "/c"}}}')$$, 'metodo');
+select teste.falha('conector: "campos" precisa ser objeto',
+  $$select public.salvar_integracao('{"operacoes": {"listarConvenios": {"metodo": "GET", "caminho": "/c", "campos": "id"}}}')$$, 'objetos');
+select teste.falha('conector: ligar exige URL e operação', $$select public.salvar_integracao('{"ativo": true}')$$, 'URL base');
+select teste.falha('conector: URL base só https',
+  $$select public.salvar_integracao('{"base_url": "http://api.exemplo", "operacoes": {}}')$$, 'check constraint');
+select teste.falha('conector: cabeçalho reservado é recusado',
+  $$select public.salvar_integracao('{"auth_tipo": "header", "auth_header": "Host", "operacoes": {}}')$$, 'check constraint');
+select public.salvar_integracao('{"ativo": true, "base_url": "https://api.hospital.exemplo/v1/", "auth_tipo": "bearer", "sincronizar_ocupados": true,
+  "operacoes": {"listarOcupados": {"metodo": "GET", "caminho": "/ocupados", "query": {"de": "{{dataInicio}}"}},
+                "criarAgendamento": {"metodo": "POST", "caminho": "/agendamentos", "corpo": {"nome": "{{paciente_nome}}"}}},
+  "valores": {"status": {"confirmada": "CONF"}}}');
+select public.definir_segredo_integracao('chave-super-secreta');
+select public.ler_integracao() as integ \gset
+reset role;
+select teste.ok('conector: a tela mostra que há segredo, nunca o valor',
+  (:'integ'::jsonb ->> 'tem_segredo')::boolean and :'integ' not like '%super-secreta%'
+  and :'integ'::jsonb ->> 'base_url' = 'https://api.hospital.exemplo/v1' and (:'integ'::jsonb ->> 'ativado_em') is not null, :'integ');
+select teste.ok('conector: segredo no Vault; o histórico registra só "novo segredo"',
+  public.segredo_integracao(:'emp') = 'chave-super-secreta'
+  and not exists (select 1 from public.config_registros where secao = 'integracoes_api' and alteracoes::text like '%super-secreta%')
+  and exists (select 1 from public.config_registros where secao = 'integracoes_api' and alteracoes::text like '%novo segredo%'));
+select ativado_em as ativ1 from public.integracoes_api where empresa_id = :'emp' \gset
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select public.salvar_integracao((public.ler_integracao() - 'registros') || '{"timeout_s": 10}');
+select public.definir_segredo_integracao('outra-chave-123');
+reset role;
+select teste.ok('conector: salvar de novo mantém a data em que foi ligado e trocar o segredo reaproveita o Vault',
+  (select ativado_em = :'ativ1'::timestamptz and timeout_s = 10 from public.integracoes_api where empresa_id = :'emp')
+  and public.segredo_integracao(:'emp') = 'outra-chave-123'
+  and (select count(*) = 1 from vault.secrets where name = 'ligazap_integracao_' || :'emp'));
+
+-- Há trabalho? (o pg_cron só chama o backend quando sim)
+select teste.ok('conector: pg_cron agendado', exists (select 1 from cron.job where jobname = 'ligazap-integracoes'));
+select teste.ok('conector: horários ocupados nunca sincronizados = há trabalho', privado.fn_ha_integracao_pendente());
+update public.integracoes_api set ocupados_em = now() where empresa_id = :'emp';
+select teste.ok('conector: sem pendências, não chama o backend', not privado.fn_ha_integracao_pendente());
+insert into public.agenda_eventos (empresa_id, consulta_id, tipo, criado_em)
+values (:'emp', (:'at_sol'::jsonb ->> 'consulta_id')::uuid, 'status', now() - interval '1 day');
+select teste.ok('conector: evento de antes de ligar não vai para a API', not privado.fn_ha_integracao_pendente());
+insert into public.agenda_eventos (empresa_id, consulta_id, tipo) values (:'emp', (:'at_sol'::jsonb ->> 'consulta_id')::uuid, 'status')
+returning id as ev_novo \gset
+select teste.ok('conector: evento novo pede uma rodada', privado.fn_ha_integracao_pendente());
+update public.agenda_eventos set tentativas = 1, proxima_tentativa_em = now() + interval '5 minutes' where id = :'ev_novo';
+select teste.ok('conector: espera a hora da nova tentativa', not privado.fn_ha_integracao_pendente());
+update public.agenda_eventos set processado_em = now() where id = :'ev_novo';
+
+-- Catálogo do sistema do hospital
+select public.integracao_aplicar_catalogo(:'emp', 'especialidades',
+  '[{"id": "NEU", "nome": "Neurologia"}, {"id": "ORT", "nome": "Ortopedia"}, {"nome": "Sem id"}]') as cat \gset
+select teste.ok('conector: catálogo liga pelo nome, cria o que falta e ignora item sem id',
+  :'cat'::jsonb = '{"criados": 1, "atualizados": 1, "desativados": 0, "ignorados": 1}'
+  and (select externo_id = 'NEU' from public.especialidades where id = :'esp_neuro')
+  and exists (select 1 from public.especialidades where empresa_id = :'emp' and externo_id = 'ORT' and ativo), :'cat');
+select public.integracao_aplicar_catalogo(:'emp', 'profissionais',
+  '[{"id": "MED-1", "nome": "Dra. Neuro", "especialidade_id": "NEU", "crm": "x"}, {"id": "MED-2", "nome": "Dr. Fantasma", "especialidade_id": "XXX"}]') as catp \gset
+select teste.ok('conector: profissional liga pela especialidade de lá; especialidade desconhecida é ignorada',
+  (:'catp'::jsonb ->> 'atualizados')::int = 1 and (:'catp'::jsonb ->> 'ignorados')::int = 1
+  and (select externo_id = 'MED-1' from public.profissionais where id = :'prof_neuro'), :'catp');
+select public.integracao_aplicar_catalogo(:'emp', 'especialidades', '[{"id": "NEU", "nome": "Neurologia"}]') as cat2 \gset
+select teste.ok('conector: o que sumiu de lá fica desativado (nunca apagado)',
+  (:'cat2'::jsonb ->> 'desativados')::int = 1
+  and exists (select 1 from public.especialidades where empresa_id = :'emp' and externo_id = 'ORT' and not ativo), :'cat2');
+select teste.falha('conector: tipo de catálogo inválido', format($$select public.integracao_aplicar_catalogo(%L, 'usuarios', '[]')$$, :'emp'), 'inválido');
+
+-- Horários ocupados viram bloqueios
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select inicio as slot_oc from public.agenda_horarios_livres(:'esp_neuro', :'prof_neuro', null, current_date + 5) order by inicio limit 1 \gset
+select count(*) as livres_antes from public.agenda_horarios_livres(:'esp_neuro', :'prof_neuro', null, current_date + 5) \gset
+reset role;
+select public.integracao_aplicar_ocupados(:'emp', now(), now() + interval '30 days', jsonb_build_array(
+  jsonb_build_object('profissional_id', 'MED-1', 'inicio', :'slot_oc', 'fim', :'slot_oc'::timestamptz + interval '30 minutes'),
+  jsonb_build_object('profissional_id', 'MED-X', 'inicio', :'slot_oc', 'fim', :'slot_oc'::timestamptz + interval '30 minutes'),
+  jsonb_build_object('profissional_id', 'MED-1', 'inicio', 'lixo', 'fim', 'x'))) as oc \gset
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select count(*) as livres_depois from public.agenda_horarios_livres(:'esp_neuro', :'prof_neuro', null, current_date + 5) \gset
+reset role;
+select teste.ok('conector: horário ocupado lá sai da agenda daqui; itens inválidos são ignorados',
+  :'oc'::jsonb = '{"bloqueios": 1, "ignorados": 2}' and :livres_depois = :livres_antes - 1, :'oc');
+select public.integracao_aplicar_ocupados(:'emp', now(), now() + interval '30 days', '[]');
+select teste.ok('conector: nova leitura refaz os bloqueios da janela',
+  not exists (select 1 from public.agenda_bloqueios where empresa_id = :'emp' and origem = 'integracao'));
+select teste.falha('conector: janela acima de 91 dias é recusada',
+  format($$select public.integracao_aplicar_ocupados(%L, now(), now() + interval '120 days', '[]')$$, :'emp'), 'Janela');
+
+-- Testar e sincronizar agora (chamam o backend)
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select teste.falha('conector: "Testar" só em operações de consulta salvas', $$select public.testar_integracao('criarAgendamento')$$, 'consulta');
+select teste.falha('conector: "Testar" só em operações salvas', $$select public.testar_integracao('listarConvenios')$$, 'consulta');
+select public.testar_integracao('listarOcupados');
+select public.sincronizar_integracao();
+reset role;
+select teste.ok('conector: "Testar" e "Sincronizar agora" chamam o backend',
+  (select teste ->> 'situacao' = 'aguardando' and sincronizar_ja from public.integracoes_api where empresa_id = :'emp')
+  and exists (select 1 from net.chamadas where body ->> 'tipo' = 'integracao_testar' and body ->> 'operacao' = 'listarOcupados')
+  and exists (select 1 from net.chamadas where body ->> 'tipo' = 'integracoes' and body ->> 'empresa_id' = :'emp'));
+
+-- Desligar apaga os bloqueios trazidos de lá e zera a data de ativação
+select public.integracao_aplicar_ocupados(:'emp', now(), now() + interval '30 days', jsonb_build_array(
+  jsonb_build_object('profissional_id', 'MED-1', 'inicio', :'slot_oc', 'fim', :'slot_oc'::timestamptz + interval '30 minutes')));
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select public.salvar_integracao((public.ler_integracao() - 'registros') || '{"ativo": false}');
+select teste.falha('conector: sincronizar exige a integração ligada', $$select public.sincronizar_integracao()$$, 'Ligue');
+reset role;
+select teste.ok('conector: desligar remove os bloqueios da integração',
+  not exists (select 1 from public.agenda_bloqueios where empresa_id = :'emp' and origem = 'integracao')
+  and (select ativado_em is null from public.integracoes_api where empresa_id = :'emp'));
+
 \o
 \pset footer off
 select case when ok then '✅' else '❌' end as " ", nome as teste,

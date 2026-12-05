@@ -184,6 +184,7 @@ A cada minuto, uma **varredura** (`pg_cron`) cobre falhas: reenvia mensagens pen
 - **Saudação automática:** ⚙️ Configurações → Saudação (admin). É enviada quando alguém assume uma conversa da fila, se o cliente escreveu nas últimas 24 h.
 - **Protocolo e cronômetro:** o painel mostra o protocolo do atendimento e há quanto tempo o responsável atual o assumiu.
 - **Agenda e assistente virtual (gratuito, por regras):** ⚙️ Configurações → Agenda e assistente: cadastre especialidades, convênios, profissionais, grade semanal e bloqueios, teste no simulador e ligue o assistente (admin). Ele responde o paciente no WhatsApp 24 h: marca, mostra, confirma, remarca e cancela consultas e passa para a equipe quando o paciente pede um atendente. Pede o aceite da LGPD antes de usar dados, faz triagem de emergência (SAMU 192 / CVV 188, conversa marcada como URGENTE), entende frases soltas ("cardiologista amanhã de manhã"), responde pela base de conhecimento, agenda exames com preparo, consultas para outra pessoa e pede CPF (opcional, mascarado). No **modo solicitação** o paciente deixa um pedido (especialidade, convênio, período preferido) e a equipe encaixa o horário em **Agenda → Pedidos**; no modo agenda, quando não há horário livre, o pedido também é registrado. As opções saem como botões e listas do WhatsApp, e o lembrete na véspera (modelo aprovado com Confirmar/Remarcar/Cancelar) é configurado no mesmo lugar. A equipe acompanha na aba **Agenda** e vê o resumo do assistente no topo do chat. Integração com o sistema do hospital: [`docs/INTEGRACAO-AGENDA.md`](docs/INTEGRACAO-AGENDA.md).
+- **Integração da agenda sem código:** ⚙️ Configurações → Integração da agenda (admin): URL **https** da API do hospital, autenticação (token, chave em cabeçalho ou usuário e senha; o segredo fica no Vault) e as operações em JSON. As consultas marcadas, remarcadas e canceladas e os pedidos vão para lá; especialidades, convênios, profissionais e horários ocupados vêm de lá. Tem "Testar" (mostra o que chegou já mapeado), "Sincronizar agora", situação e diário das chamadas sem dados do paciente. Detalhes na seção 4A do mesmo documento.
 
 ### 7. Modelos de mensagem (templates)
 Pela regra da Meta, a empresa só pode mandar **texto livre** até 24 h depois da última mensagem do cliente. Fora dessa janela, e para **iniciar** conversas, é preciso um **modelo aprovado**.
@@ -214,7 +215,7 @@ cd backend && cp .env.example .env && npm install && npm run dev
 ```
 
 ### Testes
-Banco: roda `schema.sql` e `integracao.sql` (duas vezes cada, para provar que são reexecutáveis), o `seed.sql` e mais de 520 verificações de RLS e integração num Postgres local, com uma imitação mínima do Supabase (`tests/sql/00_supabase_stub.sql`):
+Banco: roda `schema.sql` e `integracao.sql` (duas vezes cada, para provar que são reexecutáveis), o `seed.sql` e mais de 600 verificações de RLS e integração num Postgres local, com uma imitação mínima do Supabase (`tests/sql/00_supabase_stub.sql`):
 
 ```bash
 PGHOST=localhost PGUSER=postgres tests/sql/run.sh

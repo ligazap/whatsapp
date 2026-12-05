@@ -1148,6 +1148,10 @@
             <span class="config-item-icone" data-icone="calendario" data-icone-classe="w-5 h-5"></span>
             <span class="min-w-0"><b>Agenda e assistente</b><small>Consultas e robô de agendamento</small></span>
           </button>
+          <button type="button" class="config-item" data-config="integracao" data-so-admin>
+            <span class="config-item-icone" data-icone="repetir" data-icone-classe="w-5 h-5"></span>
+            <span class="min-w-0"><b>Integração da agenda</b><small>Conectar ao sistema do hospital</small></span>
+          </button>
           <p class="config-grupo">Pessoas</p>
           <button type="button" class="config-item" data-config="equipe" data-so-admin>
             <span class="config-item-icone" data-icone="usuarios" data-icone-classe="w-5 h-5"></span>
@@ -1814,6 +1818,75 @@
               <button class="btn btn-primario btn-sm">Bloquear</button>
             </form>
             <div id="lista-bloqueios" class="space-y-1"></div>
+          </section>
+          </div>
+        </div>
+
+        <div data-painel-config="integracao" class="config-painel hidden">
+          <header class="config-topo">
+            <div><h4>Integração com o sistema de agenda</h4><p>Conecte a agenda do LigaZap à API do sistema do hospital <b>sem programar</b>: informe o endereço, a chave e, em JSON, como cada operação é chamada. As consultas marcadas, remarcadas e canceladas aqui vão para lá; as especialidades, os convênios, os profissionais e os horários ocupados vêm de lá. O segredo fica guardado no cofre do banco e nunca aparece na tela.</p></div>
+            <span class="config-quem" title="Quem pode alterar esta seção">Altera: administrador</span>
+          </header>
+          <p class="config-alerta mb-3"><span data-icone="cadeado" data-icone-classe="ic"></span>Os dados das consultas (nome, nascimento e, se pedido, CPF do paciente) passam a ser enviados ao sistema do hospital. Use só a API oficial do hospital, com <b>https</b>, e confira o contrato de tratamento de dados (LGPD). Endereços internos e redirecionamentos são recusados.</p>
+          <div class="config-grade">
+          <section class="config-bloco" data-salvavel>
+            <div class="config-bloco-topo flex items-start justify-between gap-3">
+              <div><h5>Conexão</h5><p>Só o que acontecer <b>depois de ligar</b> vai para o sistema do hospital.</p></div>
+              <label class="flex items-center gap-2 text-sm font-semibold whitespace-nowrap cursor-pointer"><input id="int-ativo" type="checkbox" class="w-4 h-4" /> Ligada</label>
+            </div>
+            <label class="rotulo" for="int-url">URL base da API</label>
+            <input id="int-url" class="campo campo-sm" maxlength="300" placeholder="https://api.hospital.exemplo/v1" inputmode="url" />
+            <div class="grid grid-cols-2 gap-2 mt-2">
+              <div><label class="rotulo" for="int-auth">Autenticação</label>
+                <select id="int-auth" class="campo campo-sm">
+                  <option value="bearer">Token (Authorization: Bearer)</option>
+                  <option value="header">Chave em cabeçalho próprio</option>
+                  <option value="basic">Usuário e senha (Basic)</option>
+                  <option value="nenhuma">Nenhuma</option>
+                </select></div>
+              <div><label class="rotulo" for="int-timeout">Tempo máximo (s)</label><input id="int-timeout" type="number" min="3" max="20" class="campo campo-sm" /></div>
+              <div id="int-header-campo" class="hidden"><label class="rotulo" for="int-header">Nome do cabeçalho</label><input id="int-header" class="campo campo-sm" maxlength="40" placeholder="X-Api-Key" /></div>
+              <div id="int-usuario-campo" class="hidden"><label class="rotulo" for="int-usuario">Usuário</label><input id="int-usuario" class="campo campo-sm" maxlength="120" autocomplete="off" /></div>
+            </div>
+            <div class="flex flex-wrap items-center gap-2 mt-3">
+              <span id="int-segredo-situacao" class="text-sm"></span>
+              <button type="button" id="int-segredo" class="btn btn-secundario btn-sm">Definir segredo</button>
+              <button type="button" id="int-segredo-remover" class="btn btn-secundario btn-sm hidden">Remover</button>
+            </div>
+          </section>
+          <section class="config-bloco" data-salvavel>
+            <div class="config-bloco-topo"><h5>O que vem do sistema do hospital</h5><p>Leituras automáticas. Itens que somem de lá ficam desativados aqui (nunca apagados).</p></div>
+            <label class="flex items-start gap-2 text-sm cursor-pointer"><input id="int-catalogo" type="checkbox" class="w-4 h-4 mt-0.5" /> <span><b>Cadastros</b> (especialidades, convênios e profissionais), de hora em hora</span></label>
+            <label class="flex items-start gap-2 text-sm cursor-pointer mt-2"><input id="int-ocupados" type="checkbox" class="w-4 h-4 mt-0.5" /> <span><b>Horários ocupados</b> lá viram bloqueios aqui, a cada 5 minutos, para o assistente não oferecer horário já tomado</span></label>
+            <div class="flex items-center gap-2 mt-2 text-sm"><label for="int-dias">Olhar os próximos</label><input id="int-dias" type="number" min="1" max="90" class="campo campo-sm w-20" /> <span>dias</span></div>
+            <p class="dica">As grades de horário continuam sendo montadas em Agenda e assistente.</p>
+          </section>
+          <section class="config-bloco config-bloco-largo" data-salvavel>
+            <div class="config-bloco-topo flex flex-wrap items-start justify-between gap-2">
+              <div><h5>Operações (JSON)</h5><p>Para cada operação: <code>metodo</code>, <code>caminho</code> e, se precisar, <code>query</code>, <code>corpo</code>, <code>lista</code> (onde está a lista na resposta) e <code>campos</code> (de onde tirar cada dado). Use <code>{{parametro}}</code> para os dados da consulta e <code>{{status|status}}</code> para traduzir pelo mapa de valores. Operação que não estiver aqui não é usada.</p></div>
+              <div class="flex gap-2"><button type="button" id="int-exemplo" class="btn btn-secundario btn-sm">Inserir modelo de exemplo</button><button type="button" id="int-formatar" class="btn btn-secundario btn-sm">Formatar</button></div>
+            </div>
+            <textarea id="int-operacoes" class="campo campo-sm int-json" rows="14" spellcheck="false" aria-label="Operações em JSON"></textarea>
+            <label class="rotulo mt-2" for="int-valores">Mapa de valores (JSON, opcional)</label>
+            <textarea id="int-valores" class="campo campo-sm int-json" rows="4" spellcheck="false" placeholder='{ "status": { "confirmada": "CONFIRMADO", "cancelada": "CANCELADO" } }'></textarea>
+            <p id="int-json-erro" class="dica text-red-600"></p>
+            <details class="int-ajuda"><summary>Operações e parâmetros disponíveis</summary><div id="int-ajuda"></div></details>
+          </section>
+          </div>
+          <div class="config-salvar"><button type="button" id="btn-salvar-integracao" class="btn btn-primario">Salvar integração</button></div>
+          <div class="config-grade mt-4">
+          <section class="config-bloco">
+            <div class="config-bloco-topo"><h5>Testar uma leitura</h5><p>Chama uma operação de consulta já salva e mostra o que chegou, já traduzido. Ajuda a acertar <code>lista</code> e <code>campos</code>. Nada é gravado na agenda.</p></div>
+            <div class="flex gap-2"><select id="int-testar-op" class="campo campo-sm" aria-label="Operação para testar"></select><button type="button" id="int-testar" class="btn btn-secundario btn-sm whitespace-nowrap">Testar</button></div>
+            <div id="int-teste" class="int-teste"></div>
+          </section>
+          <section class="config-bloco">
+            <div class="config-bloco-topo flex items-start justify-between gap-2"><div><h5>Situação</h5></div><button type="button" id="int-sincronizar" class="btn btn-secundario btn-sm whitespace-nowrap">Sincronizar agora</button></div>
+            <dl id="int-situacao" class="int-situacao"></dl>
+          </section>
+          <section class="config-bloco config-bloco-largo">
+            <div class="config-bloco-topo"><h5>Últimas chamadas</h5><p>Só a operação, a resposta HTTP e o tempo; nunca dados do paciente. Guardadas por 30 dias.</p></div>
+            <div id="int-registros" class="int-registros"></div>
           </section>
           </div>
         </div>

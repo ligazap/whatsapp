@@ -18,11 +18,11 @@ export const SECOES = {
   empresas: 'Empresa e mensagens automáticas', departamentos: 'Equipes', usuario_departamentos: 'Membros das equipes',
   canais: 'Canais', usuarios: 'Usuários', convites: 'Convites', respostas_rapidas: 'Respostas rápidas',
   etiquetas: 'Etiquetas', motivos: 'Motivos e pausas', campos_personalizados: 'Variáveis', feriados: 'Feriados',
-  pausas_escala: 'Escala de pausas', menu_opcoes: 'Menu de boas-vindas',
+  pausas_escala: 'Escala de pausas', menu_opcoes: 'Menu de boas-vindas', integracoes_api: 'Integração da agenda',
 };
 
 const CAMPOS = {
-  nome: 'Nome', fuso: 'Fuso horário', plano: 'Plano', ativa: 'Ativa', saudacao_automatica: 'Saudação ao assumir', mensagem_transferencia: 'Aviso de transferência', mensagem_encerramento: 'Mensagem de encerramento', alta_demanda_limite: 'Alta demanda (pessoas na fila)', alta_demanda_mensagem: 'Aviso de alta demanda',
+  base_url: 'URL da API', operacoes: 'Operações', nome: 'Nome', fuso: 'Fuso horário', plano: 'Plano', ativa: 'Ativa', saudacao_automatica: 'Saudação ao assumir', mensagem_transferencia: 'Aviso de transferência', mensagem_encerramento: 'Mensagem de encerramento', alta_demanda_limite: 'Alta demanda (pessoas na fila)', alta_demanda_mensagem: 'Aviso de alta demanda',
   fila_mensagem: 'Mensagem da fila', fila_intervalo_min: 'Intervalo da fila (min)', horario_inicio: 'Início do expediente',
   horario_fim: 'Fim do expediente', dias_semana: 'Dias de atendimento', mensagem_fora_expediente: 'Mensagem fora do expediente',
   mensagem_feriado: 'Mensagem de feriado', nps_ativo: 'Pesquisa NPS', nps_pergunta: 'Pergunta do NPS',

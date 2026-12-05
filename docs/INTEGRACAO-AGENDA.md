@@ -151,6 +151,54 @@ pegou aquele horário antes: decidir no hospital quem fica e cancelar o outro.
 
 ---
 
+## 4A. Conector sem código (configurado pelo painel)
+
+Alternativa ao job próprio da seção 4: o **LigaZap chama a API do hospital**. O admin configura em
+⚙️ Configurações → **Integração da agenda**; o backend (Vercel) faz as chamadas. Use **um ou outro**: com o
+conector ligado, não leia a caixa de saída por fora (os eventos seriam enviados duas vezes).
+
+**Configuração** (tabela `integracoes_api`, uma por empresa, sem acesso direto do painel; RPCs `ler_integracao`,
+`salvar_integracao`, `definir_segredo_integracao`, `testar_integracao`, `sincronizar_integracao`, só admin):
+
+- URL base **https** e autenticação: `bearer` (Authorization: Bearer), `header` (cabeçalho próprio, ex. `X-Api-Key`),
+  `basic` (usuário + senha) ou `nenhuma`. O segredo vai para o **Vault** e só o backend o lê (`segredo_integracao`,
+  `service_role`). O histórico de configurações registra só "novo segredo".
+- Operações em JSON. Cada uma: `metodo` (GET/POST/PUT/PATCH/DELETE), `caminho` (começa com `/`; sem `..`, `@` ou
+  `://`), `query`, `corpo`, `lista` (caminho do array na resposta) e `campos` (destino → origem).
+
+| Operação | Quando | Resposta usada |
+|---|---|---|
+| `criarAgendamento` | evento `agendada` | `campos.externo_id` (padrão `id||codigo`) vira `consultas.externo_id` |
+| `remarcarAgendamento` | evento `remarcada` (sem ela: `cancelarAgendamento` da antiga + `criarAgendamento`) | idem |
+| `cancelarAgendamento` | evento `cancelada` | — |
+| `atualizarStatus` | evento `status` (confirmada, realizada, faltou) | — |
+| `enviarPedido` | pedido de agendamento novo (`solicitacoes_agendamento`) | `externo_id` do pedido |
+| `listarEspecialidades` / `listarConvenios` / `listarProfissionais` | de hora em hora (se ligado) | `id`, `nome` (+ `tipo`; profissional: `especialidade_id` de lá e `registro`) |
+| `listarOcupados` | a cada 5 min, próximos N dias (se ligado) | `profissional_id` de lá, `inicio`, `fim` → bloqueios `origem = 'integracao'` |
+
+**Linguagem de mapeamento:** `{{parametro}}` em caminho, query e corpo (no caminho o valor é codificado para URL);
+`{{status|status}}` traduz pelo mapa `valores.status`; um valor que é só `{{x}}` vazio some do corpo. Em `campos`,
+use ponto para descer (`"especialidade.codigo"`), `||` para alternativas e `|mapa` para traduzir.
+Parâmetros dos eventos: os da seção 4, com `profissional_id`, `especialidade_id` e `convenio_id` **já trocados pelos
+ids do hospital** (`externo_id` dos cadastros), mais `*_nome`, `data` e `hora` (fuso da empresa), `inicio_local`,
+`fim_local` e `observacao`. Leitura de ocupados: `dataInicio`, `dataFim` (AAAA-MM-DD) e `inicio`, `fim` (ISO).
+
+**Funcionamento:**
+- pg_cron `ligazap-integracoes` (a cada minuto) chama o backend só quando há trabalho
+  (`privado.fn_ha_integracao_pendente`). "Sincronizar agora" força uma rodada.
+- Só eventos criados **depois de ligar** (`integracoes_api.ativado_em`) são enviados.
+- Ordem por consulta: se um evento falha, os seguintes da mesma consulta esperam. Nova tentativa em 2, 4, 8…
+  minutos (até 6 h), no máximo 10 vezes (`agenda_eventos.tentativas`, `erro`, `proxima_tentativa_em`).
+- Cadastros: liga pelo `externo_id` (ou pelo mesmo nome, na primeira vez), cria o que falta e **desativa** o que
+  sumiu (nunca apaga). Ocupados: a janela é refeita a cada leitura; desligar a opção apaga esses bloqueios.
+
+**Segurança:** só https; recusa `localhost`, redes privadas, link-local, CGNAT e afins (o nome é resolvido antes);
+não segue redirecionamento; tempo máximo de 3 a 20 s; resposta de até 1 MB. O diário `integracao_registros`
+(30 dias) guarda só operação, HTTP, tempo e um resumo do erro com CPF mascarado; nunca corpo nem dados do paciente.
+"Testar" mostra até 3 itens já mapeados e só os **nomes** dos campos recebidos.
+
+---
+
 ## 5. Trocar o assistente por regras por uma IA paga (depois)
 
 O ponto de troca é **uma função**: `privado.fn_assistente_passo(empresa, contato, estado, texto, simular, atendimento)`.
@@ -198,5 +246,6 @@ Cuidados que valem para a versão com IA:
 
 ## 7. Próximos passos previstos
 
-- Modo solicitação (pedido de horário para a equipe confirmar) e métricas do assistente.
-- Conector de API sem código para consultar/gravar direto na agenda do hospital.
+- ✅ Modo solicitação (pedido de horário para a equipe confirmar) e métricas do assistente.
+- ✅ Conector de API sem código (seção 4A).
+- Depois: consulta de horários livres em tempo real na API do hospital (forma B) e assistente com IA paga.

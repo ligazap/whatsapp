@@ -1251,6 +1251,7 @@ const CARREGAR_CONFIG = {
   feriados: () => import('./config/feriados.js').then((m) => m.carregar(ctxConfig)),
   historico: () => import('./config/historico.js').then((m) => m.carregar(ctxConfig)),
   agenda: () => import('./config/agenda.js').then((m) => m.carregar(ctxConfig)),
+  integracao: () => import('./config/integracao.js').then((m) => m.carregar(ctxConfig)),
 };
 
 async function carregarSecaoConfig(aba) {
