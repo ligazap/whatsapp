@@ -880,7 +880,8 @@ select teste.ok('outra empresa não vê a agenda nem as consultas de A',
   and (select count(*) = 0 from public.agenda_horarios_livres(null, null, null, current_date + 2)));
 reset role;
 
--- Simulador do assistente (painel): mesma conversa, sem gravar nada
+-- Simulador do assistente (painel): mesma conversa, sem gravar nada (aceite da LGPD testado à parte)
+update public.empresas set assistente_lgpd = false where id = :'emp';
 select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
 set role authenticated;
 select public.simular_assistente(null, 'oi') as s1 \gset
@@ -896,7 +897,9 @@ select public.simular_assistente(:'s4'::jsonb -> 'estado', '1') as s5 \gset
 select teste.ok('mostra 5 horários', (:'s5'::jsonb -> 'estado' ->> 'etapa') = 'horario' and jsonb_array_length(:'s5'::jsonb -> 'estado' -> 'opts') = 5);
 select public.simular_assistente(:'s5'::jsonb -> 'estado', '9') as s5b \gset
 select teste.ok('"9" mostra mais horários', (:'s5b'::jsonb -> 'estado' -> 'opts' -> 0) <> (:'s5'::jsonb -> 'estado' -> 'opts' -> 0));
-select public.simular_assistente(:'s5b'::jsonb -> 'estado', '2') as s6 \gset
+select public.simular_assistente(:'s5b'::jsonb -> 'estado', '2') as s6q \gset
+select teste.ok('depois do horário, pergunta para quem é o atendimento', (:'s6q'::jsonb -> 'estado' ->> 'etapa') = 'quem');
+select public.simular_assistente(:'s6q'::jsonb -> 'estado', '1') as s6 \gset
 select public.simular_assistente(:'s6'::jsonb -> 'estado', '123') as s6b \gset
 select teste.ok('nome com números é recusado', (:'s6b'::jsonb -> 'estado' ->> 'etapa') = 'nome' and (:'s6b'::jsonb ->> 'respostas') like '%Não entendi%');
 select public.simular_assistente(:'s6b'::jsonb -> 'estado', 'Maria da Silva') as s7 \gset
@@ -941,6 +944,7 @@ select teste.paciente(:'at_bot', 'cardiologia') as r2 \gset
 select teste.paciente(:'at_bot', '1') as r3 \gset
 select teste.ok('Particular: só o profissional que atende todos os convênios, direto nos horários', :'r3' like '%Escolha o *horário*%' and :'r3' not like '%Dra. Teste%');
 select teste.paciente(:'at_bot', '1') as r4 \gset
+select teste.paciente(:'at_bot', 'para mim') as r4q \gset
 select teste.paciente(:'at_bot', 'João Pereira') as r5 \gset
 select teste.paciente(:'at_bot', '10/10/1970') as r6 \gset
 select teste.paciente(:'at_bot', '1') as r7 \gset
@@ -981,6 +985,103 @@ update public.atendimentos set ultima_msg_cliente_em = now() - interval '2 hours
 select privado.fn_expirar_assistente() as n_exp \gset
 select teste.ok('sem resposta, o assistente encerra a conversa', :n_exp = 1
   and (select status = 'encerrado' and assistente_status = 'expirado' from public.atendimentos where id = :'at_bot5'));
+-- Assistente, fase 2: LGPD, emergência, frases soltas, base de conhecimento, exames, CPF e outra pessoa
+update public.empresas set assistente_lgpd = true where id = :'emp';
+insert into public.contatos (empresa_id, ddi, numero_telefone, nome) values (:'emp', '55', '84922220002', 'Lia Teste') returning id as c_lia \gset
+insert into public.atendimentos (empresa_id, contato_id, canal_id, status) values (:'emp', :'c_lia', :'canal', 'pendente') returning id as at_l1 \gset
+select teste.paciente(:'at_l1', 'oi, quero marcar dermatologia') as l1 \gset
+select teste.ok('LGPD: pede o aceite antes de tratar os dados', :'l1' like '%Você concorda?%' and :'l1' like 'Olá, Lia!%', :'l1');
+select teste.paciente(:'at_l1', '1') as l2 \gset
+select teste.ok('LGPD: aceite gravado no contato e no registro da LGPD, e o pedido original segue',
+  (select consentimento_lgpd_em is not null from public.contatos where id = :'c_lia')
+  and exists (select 1 from public.registros_lgpd where contato_id = :'c_lia' and acao = 'consentimento')
+  and :'l2' like '%Obrigado!%' and :'l2' like '%convênio%', :'l2');
+update public.atendimentos set status = 'encerrado' where id = :'at_l1';
+insert into public.atendimentos (empresa_id, contato_id, canal_id, status) values (:'emp', :'c_lia', :'canal', 'pendente') returning id as at_l2 \gset
+select teste.paciente(:'at_l2', 'oi') as l3 \gset
+select teste.ok('LGPD: quem já aceitou não precisa aceitar de novo', :'l3' not like '%Você concorda?%' and :'l3' like '%Agendar consulta%', :'l3');
+update public.atendimentos set status = 'encerrado' where id = :'at_l2';
+insert into public.contatos (empresa_id, ddi, numero_telefone, nome) values (:'emp', '55', '84922220003', 'Rui Teste') returning id as c_rui \gset
+insert into public.atendimentos (empresa_id, contato_id, canal_id, status) values (:'emp', :'c_rui', :'canal', 'pendente') returning id as at_l3 \gset
+select teste.paciente(:'at_l3', 'oi');
+select teste.paciente(:'at_l3', 'não concordo') as l4 \gset
+select teste.ok('LGPD: sem o aceite, vai para a equipe e nada é gravado',
+  (select assistente_status = 'transferido' and consentimento_lgpd_em is null
+     from public.atendimentos a join public.contatos c on c.id = a.contato_id where a.id = :'at_l3') and :'l4' like '%respeitamos a sua decisão%', :'l4');
+update public.atendimentos set status = 'encerrado' where id = :'at_l3';
+update public.contatos set consentimento_lgpd_em = now() where id = :'c_rui';
+
+-- Triagem de emergência
+insert into public.atendimentos (empresa_id, contato_id, canal_id, status) values (:'emp', :'c_rui', :'canal', 'pendente') returning id as at_u1 \gset
+select teste.paciente(:'at_u1', 'Estou com uma dor no peito muito forte e falta de ar') as u1 \gset
+select teste.ok('emergência médica: orienta o SAMU 192 e passa para a equipe como urgente',
+  :'u1' like '%192%' and (select assistente_status = 'transferido' and prioridade = 2 and assistente_resumo like '%EMERGÊNCIA%'
+                           from public.atendimentos where id = :'at_u1'), :'u1');
+select teste.ok('emergência fica registrada na linha do tempo',
+  exists (select 1 from public.mensagens where atendimento_id = :'at_u1' and remetente_tipo = 'sistema' and conteudo like 'URGENTE%'));
+update public.atendimentos set status = 'encerrado' where id = :'at_u1';
+insert into public.atendimentos (empresa_id, contato_id, canal_id, status) values (:'emp', :'c_rui', :'canal', 'pendente') returning id as at_u2 \gset
+select teste.paciente(:'at_u2', 'não aguento mais, quero morrer') as u2 \gset
+select teste.ok('saúde mental: orienta o CVV 188 e passa como urgente', :'u2' like '%188%'
+  and (select prioridade = 2 from public.atendimentos where id = :'at_u2'), :'u2');
+update public.atendimentos set status = 'encerrado' where id = :'at_u2';
+insert into public.atendimentos (empresa_id, contato_id, canal_id, status) values (:'emp', :'c_rui', :'canal', 'pendente') returning id as at_u3 \gset
+select teste.paciente(:'at_u3', 'quero marcar consulta de cardiologia para ver a pressão') as u3 \gset
+select teste.ok('pedido comum de consulta não é tratado como emergência',
+  (select assistente_status = 'conversando' and prioridade = 0 from public.atendimentos where id = :'at_u3'), :'u3');
+update public.atendimentos set status = 'encerrado' where id = :'at_u3';
+
+-- Frases soltas e base de conhecimento
+insert into public.atendimentos (empresa_id, contato_id, canal_id, status) values (:'emp', :'c_rui', :'canal', 'pendente') returning id as at_f1 \gset
+select teste.paciente(:'at_f1', 'queria um cardiologista amanhã de manhã') as f1 \gset
+select teste.ok('frase solta: entende especialidade, dia e período', :'f1' like '%convênio%'
+  and (select estado ->> 'esp' = :'esp_card' and estado ->> 'periodo' = 'manha' and (estado ->> 'dia')::date = (now() at time zone 'America/Fortaleza')::date + 1
+         from public.assistente_sessoes where atendimento_id = :'at_f1'), :'f1');
+update public.atendimentos set status = 'encerrado' where id = :'at_f1';
+insert into public.assistente_conhecimento (empresa_id, titulo, palavras, resposta)
+values (:'emp', 'Estacionamento', 'estacionamento, estacionar, vaga, carro', 'Temos estacionamento gratuito na entrada lateral.');
+insert into public.atendimentos (empresa_id, contato_id, canal_id, status) values (:'emp', :'c_rui', :'canal', 'pendente') returning id as at_f2 \gset
+select teste.paciente(:'at_f2', 'vocês têm estacionamento?') as f2 \gset
+select teste.ok('base de conhecimento responde só com o texto cadastrado', :'f2' like '%estacionamento gratuito na entrada lateral%', :'f2');
+update public.atendimentos set status = 'encerrado' where id = :'at_f2';
+
+-- Exames e preparo
+insert into public.especialidades (empresa_id, nome, tipo, orientacoes, sinonimos)
+values (:'emp', 'Ultrassonografia', 'exame', 'Jejum de 8 horas e bexiga cheia.', 'ultrassom, ultra, usg') returning id as esp_usg \gset
+insert into public.profissionais (empresa_id, nome, especialidade_id) values (:'emp', 'Dr. Imagem', :'esp_usg') returning id as prof_usg \gset
+insert into public.agenda_grade (empresa_id, profissional_id, dia_semana, hora_inicio, hora_fim, duracao_min)
+select :'emp', :'prof_usg', d, '13:00', '17:00', 20 from generate_series(0, 6) d;
+insert into public.atendimentos (empresa_id, contato_id, canal_id, status) values (:'emp', :'c_rui', :'canal', 'pendente') returning id as at_x1 \gset
+select teste.paciente(:'at_x1', 'qual o preparo do ultrassom?') as x1 \gset
+select teste.ok('preparo de exame responde com as orientações cadastradas', :'x1' like '%Jejum de 8 horas%', :'x1');
+update public.atendimentos set status = 'encerrado' where id = :'at_x1';
+
+-- CPF e consulta para outra pessoa
+update public.empresas set assistente_exigir_cpf = true where id = :'emp';
+insert into public.atendimentos (empresa_id, contato_id, canal_id, status) values (:'emp', :'c_rui', :'canal', 'pendente') returning id as at_p1 \gset
+select teste.paciente(:'at_p1', 'quero agendar ultrassom');
+select teste.paciente(:'at_p1', '1');                           -- convênio Particular
+select teste.paciente(:'at_p1', '1') as p0 \gset
+select teste.ok('exame segue o mesmo fluxo e pergunta para quem é', :'p0' like '%para você?%', :'p0');
+select teste.paciente(:'at_p1', 'é para minha filha') as p1 \gset
+select teste.ok('para outra pessoa: pergunta o nome do paciente', :'p1' like '%nome completo* do paciente%', :'p1');
+select teste.paciente(:'at_p1', 'Bia Teste');
+select teste.paciente(:'at_p1', '01/02/2015') as p2 \gset
+select teste.ok('com CPF exigido, pede o CPF', :'p2' like '%CPF%', :'p2');
+select teste.paciente(:'at_p1', '111.111.111-11') as p3 \gset
+select teste.ok('CPF inválido é recusado', :'p3' like '%Não entendi%' or :'p3' like '%inválido%', :'p3');
+select teste.paciente(:'at_p1', '529.982.247-25') as p4 \gset
+select teste.ok('CPF aparece mascarado no resumo e na mensagem gravada', :'p4' like '%***.982.247-**%' and :'p4' not like '%529.982%'
+  and not exists (select 1 from public.mensagens where atendimento_id = :'at_p1' and conteudo like '%529.982.247-25%'), :'p4');
+select teste.paciente(:'at_p1', '1') as p5 \gset
+select id as cons_usg from public.consultas where contato_id = :'c_rui' and especialidade_id = :'esp_usg' \gset
+select teste.ok('exame agendado para outra pessoa, com o CPF completo só na consulta', :'p5' like '%Exame agendado!%' and :'p5' like '%Jejum%'
+  and (select paciente_cpf = '52998224725' and para_outra_pessoa and paciente_nome = 'Bia Teste' from public.consultas where id = :'cons_usg'), :'p5');
+select teste.ok('integração recebe o CPF e "outra pessoa"',
+  (select dados ->> 'paciente_cpf' = '52998224725' and (dados ->> 'para_outra_pessoa')::boolean from public.agenda_eventos where consulta_id = :'cons_usg' and tipo = 'agendada'));
+update public.consultas set status = 'cancelada' where id = :'cons_usg';
+select teste.ok('CPF é apagado quando a consulta termina', (select paciente_cpf is null from public.consultas where id = :'cons_usg'));
+update public.empresas set assistente_exigir_cpf = false where id = :'emp';
 update public.empresas set assistente_ativo = false where id = :'emp';
 insert into public.atendimentos (empresa_id, contato_id, canal_id, status) values (:'emp', :'c_carlos', :'canal', 'pendente') returning id as at_bot6 \gset
 select teste.paciente(:'at_bot6', 'oi');

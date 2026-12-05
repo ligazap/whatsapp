@@ -210,6 +210,14 @@
           <button id="busca-chat-proxima" type="button" class="btn-icone" title="Próxima (Enter)">▼</button>
           <button id="busca-chat-fechar" type="button" class="btn-icone" title="Fechar (Esc)"><span data-icone="fechar" data-icone-classe="w-4 h-4"></span></button>
         </div>
+        <div id="resumo-assistente" class="resumo-assistente hidden" role="note">
+          <span class="resumo-assistente-icone" data-icone="robo" data-icone-classe="w-4 h-4"></span>
+          <div class="flex-1 min-w-0">
+            <p class="resumo-assistente-titulo"><span id="resumo-urgente" class="selo-urgente hidden">Urgente</span> Resumo do assistente virtual</p>
+            <p id="resumo-assistente-texto" class="resumo-assistente-texto"></p>
+          </div>
+          <button id="resumo-assistente-fechar" type="button" class="btn-icone" title="Ocultar resumo"><span data-icone="fechar" data-icone-classe="w-4 h-4"></span></button>
+        </div>
         <div id="chat-mensagens" class="flex-1 overflow-y-auto px-3 sm:px-6 lg:px-10 py-4 flex flex-col"></div>
 
         <footer class="chat-rodape">
@@ -673,7 +681,10 @@
             <div><label class="rotulo" for="cons-nome">Nome do paciente</label><input id="cons-nome" class="campo campo-sm" maxlength="120" required /></div>
             <div><label class="rotulo" for="cons-nasc">Nascimento</label><input id="cons-nasc" type="date" class="campo campo-sm" /></div>
           </div>
-          <div><label class="rotulo" for="cons-obs">Observação (opcional)</label><input id="cons-obs" class="campo campo-sm" maxlength="500" placeholder="Ex.: primeira consulta, trazer exames" /></div>
+          <div class="grid grid-cols-[9.5rem_1fr] gap-2">
+            <div><label class="rotulo" for="cons-cpf">CPF (opcional)</label><input id="cons-cpf" class="campo campo-sm" inputmode="numeric" maxlength="14" placeholder="000.000.000-00" autocomplete="off" /></div>
+            <div><label class="rotulo" for="cons-obs">Observação (opcional)</label><input id="cons-obs" class="campo campo-sm" maxlength="500" placeholder="Ex.: primeira consulta, trazer exames" /></div>
+          </div>
         </div>
         <footer class="flex justify-end gap-2 pt-1">
           <button type="button" class="btn btn-secundario" data-fechar-modal>Cancelar</button>
@@ -1678,6 +1689,19 @@
                 <div><label class="rotulo" for="ass-cancelar">Cancelar ou remarcar até (horas antes)</label><input id="ass-cancelar" type="number" min="0" max="168" class="campo campo-sm" /></div>
                 <div><label class="rotulo" for="ass-espera">Encerrar sem resposta após (min)</label><input id="ass-espera" type="number" min="5" max="1440" class="campo campo-sm" /></div>
               </div>
+              <h6 class="config-subtitulo">Privacidade (LGPD) e segurança</h6>
+              <label class="flex items-start gap-2 text-sm cursor-pointer"><input id="ass-lgpd" type="checkbox" class="w-4 h-4 mt-0.5" />
+                <span>Pedir o <b>aceite da LGPD</b> antes de usar os dados do paciente <small class="block text-suave">Recomendado para hospitais e clínicas. O aceite é pedido uma vez por contato e fica registrado em Privacidade.</small></span></label>
+              <div><label class="rotulo" for="ass-privacidade">Link da política de privacidade (opcional)</label>
+                <input id="ass-privacidade" type="url" class="campo campo-sm" maxlength="300" placeholder="https://…" /></div>
+              <label class="flex items-start gap-2 text-sm cursor-pointer"><input id="ass-cpf" type="checkbox" class="w-4 h-4 mt-0.5" />
+                <span>Pedir o <b>CPF</b> ao agendar <small class="block text-suave">O CPF é validado, aparece mascarado na conversa (***.456.789-**) e é apagado da consulta quando ela termina. O paciente pode responder "não tenho".</small></span></label>
+              <div class="grid grid-cols-2 gap-2">
+                <div><label class="rotulo" for="ass-urgente">Equipe que recebe casos urgentes</label><select id="ass-urgente" class="campo campo-sm"></select></div>
+                <div><label class="rotulo" for="ass-emergencia">Orientação de emergência (opcional)</label>
+                  <input id="ass-emergencia" class="campo campo-sm" maxlength="300" placeholder="Ex.: Pronto-socorro 24 h na entrada principal" /></div>
+              </div>
+              <p class="dica">Triagem automática: sinais de emergência (dor no peito, falta de ar, desmaio, sangramento intenso…) recebem a orientação de ligar para o <b>SAMU 192</b>; sinais de risco à vida recebem o <b>CVV 188</b>. Nos dois casos a conversa vai na hora para a equipe, marcada como <b>URGENTE</b> e no topo da fila.</p>
             </div>
             <p id="ass-so-admin" class="dica hidden">Só administradores alteram estas opções.</p>
             <div class="config-salvar"><button type="button" id="btn-salvar-assistente" class="btn btn-primario btn-sm">Salvar assistente</button></div>
@@ -1692,12 +1716,26 @@
             </form>
           </section>
           <section class="config-bloco">
-            <div class="config-bloco-topo"><h5>Especialidades</h5><p>As orientações vão na confirmação da consulta (ex.: preparo, documentos, tempo de chegada).</p></div>
+            <div class="config-bloco-topo"><h5>Base de conhecimento</h5><p>Respostas prontas para dúvidas frequentes (endereço, estacionamento, documentos, horários). O assistente responde <b>só com estes textos</b>, nunca inventa. As palavras-chave ajudam a reconhecer a pergunta.</p></div>
+            <div id="lista-conhecimento" class="space-y-1 max-h-[40vh] overflow-y-auto"></div>
+            <form id="form-conhecimento" class="space-y-2 mt-2">
+              <input id="con-titulo" class="campo campo-sm" maxlength="60" required placeholder="Assunto (ex.: Estacionamento)" data-nao-altera />
+              <input id="con-palavras" class="campo campo-sm" maxlength="300" placeholder="Palavras-chave separadas por vírgula (ex.: estacionar, vaga, carro)" data-nao-altera />
+              <textarea id="con-resposta" rows="2" maxlength="1000" required class="campo campo-sm resize-none" placeholder="Resposta ao paciente" data-nao-altera></textarea>
+              <div class="flex justify-end"><button class="btn btn-primario btn-sm">Adicionar resposta</button></div>
+            </form>
+          </section>
+          <section class="config-bloco">
+            <div class="config-bloco-topo"><h5>Especialidades e exames</h5><p>As orientações (preparo, documentos, tempo de chegada) vão na confirmação; nos exames, o paciente também pode pedir o preparo. Sinônimos ajudam o assistente a entender frases como "quero um cardiologista".</p></div>
             <div id="lista-especialidades" class="space-y-1 max-h-[40vh] overflow-y-auto"></div>
             <form id="form-especialidade" class="space-y-2 mt-2">
-              <input id="esp-nome" class="campo campo-sm" maxlength="80" required placeholder="Nova especialidade (ex.: Cardiologia)" data-nao-altera />
-              <textarea id="esp-orientacoes" rows="2" maxlength="1000" class="campo campo-sm resize-none" placeholder="Orientações ao paciente (opcional)" data-nao-altera></textarea>
-              <div class="flex justify-end"><button class="btn btn-primario btn-sm">Adicionar especialidade</button></div>
+              <div class="flex gap-2">
+                <select id="esp-tipo" class="campo campo-sm w-auto" aria-label="Tipo" data-nao-altera><option value="consulta">Consulta</option><option value="exame">Exame</option></select>
+                <input id="esp-nome" class="campo campo-sm flex-1" maxlength="80" required placeholder="Nome (ex.: Cardiologia ou Ultrassonografia)" data-nao-altera />
+              </div>
+              <input id="esp-sinonimos" class="campo campo-sm" maxlength="300" placeholder="Sinônimos (opcional, ex.: cardiologista, coração)" data-nao-altera />
+              <textarea id="esp-orientacoes" rows="2" maxlength="1000" class="campo campo-sm resize-none" placeholder="Orientações ou preparo (opcional)" data-nao-altera></textarea>
+              <div class="flex justify-end"><button class="btn btn-primario btn-sm">Adicionar</button></div>
             </form>
           </section>
           <section class="config-bloco">

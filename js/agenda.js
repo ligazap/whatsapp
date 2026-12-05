@@ -10,6 +10,14 @@ import {
   escaparHtml, toast, abrirModal, fecharModal, perguntar, debounce, formatarTelefone, ic, hidratarIcones,
 } from './utils.js';
 
+/** CPF: mesmas regras do banco (privado.fn_cpf_valido); na tela aparece mascarado (***.456.789-**). */
+function cpfValido(d) {
+  if (!/^\d{11}$/.test(d) || /^(\d)\1{10}$/.test(d)) return false;
+  const dig = (n) => { let s = 0; for (let i = 0; i < n; i++) s += Number(d[i]) * (n + 1 - i); const r = (s * 10) % 11; return r === 10 ? 0 : r; };
+  return dig(9) === Number(d[9]) && dig(10) === Number(d[10]);
+}
+const mascararCpf = (d) => `***.${d.slice(3, 6)}.${d.slice(6, 9)}-**`;
+
 const $ = (id) => document.getElementById(id);
 let ctx = null;
 let pronto = false;
@@ -53,7 +61,7 @@ function idade(nasc) {
 
 async function carregarCadastros() {
   const [esp, prof, conv, grade] = await Promise.all([
-    supabase.from('especialidades').select('id, nome, ativo').order('nome'),
+    supabase.from('especialidades').select('id, nome, ativo, tipo').order('nome'),
     supabase.from('profissionais').select('id, nome, registro, especialidade_id, ativo').order('nome'),
     supabase.from('convenios').select('id, nome, ativo').order('nome'),
     supabase.from('agenda_grade').select('id', { count: 'exact', head: true }),
@@ -79,7 +87,7 @@ function preencherFiltros() {
 async function carregarDia() {
   const de = inicioDoDia(dia), ate = inicioDoDia(somarDias(dia, 1));
   const { data, error } = await supabase.from('consultas')
-    .select('id, codigo, inicio, fim, status, paciente_nome, paciente_nascimento, observacao, origem, profissional_id, especialidade_id, convenio_id, contato_id, cancelamento_motivo')
+    .select('id, codigo, inicio, fim, status, paciente_nome, paciente_nascimento, paciente_cpf, para_outra_pessoa, observacao, origem, profissional_id, especialidade_id, convenio_id, contato_id, cancelamento_motivo')
     .gte('inicio', de.toISOString()).lt('inicio', ate.toISOString()).order('inicio');
   if (error) return toast(error.message, 'erro');
   consultas = data ?? [];
@@ -149,6 +157,9 @@ function linhaConsulta(c) {
         <b class="consulta-paciente">${escaparHtml(c.paciente_nome)}</b>
         ${c.paciente_nascimento ? `<small class="text-suave">${idade(c.paciente_nascimento)}</small>` : ''}
         <span class="consulta-status">${st.rotulo}</span>
+        ${cad.esp.find((e) => e.id === c.especialidade_id)?.tipo === 'exame' ? '<span class="selo-exame">Exame</span>' : ''}
+        ${c.para_outra_pessoa ? '<span class="consulta-origem" title="Marcada por outra pessoa (responsável ou familiar) pelo mesmo WhatsApp">para outra pessoa</span>' : ''}
+        ${c.paciente_cpf ? `<button type="button" class="consulta-cpf" data-acao-consulta="cpf" title="Copiar o CPF completo">CPF ${escaparHtml(mascararCpf(c.paciente_cpf))} ${ic('copiar')}</button>` : ''}
         ${c.origem === 'assistente' ? `<span class="consulta-origem" title="Marcada pelo paciente no WhatsApp, com o assistente virtual">${ic('robo')} WhatsApp</span>` : ''}
       </div>
       <small class="text-suave">${escaparHtml(nomeDe(cad.esp, c.especialidade_id))}${c.convenio_id ? ` · ${escaparHtml(nomeDe(cad.conv, c.convenio_id))}` : ''} · código ${escaparHtml(c.codigo)}
@@ -165,6 +176,11 @@ async function acaoConsulta(id, acao) {
   const c = consultas.find((x) => x.id === id);
   if (!c) return;
   if (acao === 'contato') return ctx.abrirContato?.(c.contato_id);
+  if (acao === 'cpf') {
+    try { await navigator.clipboard.writeText(c.paciente_cpf); toast('CPF copiado.', 'sucesso', 1800); }
+    catch { toast('Não foi possível copiar.', 'aviso'); }
+    return;
+  }
   if (acao === 'remarcar') return abrirModalConsulta(c);
   if (acao === 'cancelar') {
     const motivo = await perguntar(`Cancelar a consulta?\n\n${c.paciente_nome} · ${inicioDoDia(dia).toLocaleDateString('pt-BR')} às ${hora(c.inicio)}. O horário volta a ficar livre.`,
@@ -257,6 +273,7 @@ export async function abrirModalConsulta(consulta = null, preset = {}) {
   $('cons-nome').value = preset.contato && !/^[+\d\s()-]+$/.test(preset.contato.nome ?? '') ? preset.contato.nome : '';
   $('cons-nasc').value = '';
   $('cons-obs').value = '';
+  $('cons-cpf').value = '';
   mostrarContatoEscolhido();
   await carregarHorarios();
   abrirModal($('modal-consulta'));
@@ -265,6 +282,8 @@ export async function abrirModalConsulta(consulta = null, preset = {}) {
 async function salvarConsulta(ev) {
   ev.preventDefault();
   if (!slotEscolhido) return toast('Escolha um horário livre.', 'aviso');
+  const cpf = $('cons-cpf').value.replace(/\D/g, '');
+  if (!remarcando && cpf && !cpfValido(cpf)) return toast('CPF inválido. Confira os números ou deixe em branco.', 'aviso');
   const botao = $('cons-salvar');
   botao.disabled = true;
   const { error } = remarcando
@@ -273,7 +292,7 @@ async function salvarConsulta(ev) {
       p_contato_id: contatoEscolhido?.id ?? null, p_profissional_id: slotEscolhido.profissional_id, p_inicio: slotEscolhido.inicio,
       p_convenio_id: $('cons-conv').value || null, p_paciente_nome: $('cons-nome').value.trim(),
       p_nascimento: $('cons-nasc').value || null, p_observacao: $('cons-obs').value.trim() || null,
-      p_atendimento_id: atendimentoOrigem,
+      p_atendimento_id: atendimentoOrigem, p_cpf: $('cons-cpf').value.replace(/\D/g, '') || null,
     });
   botao.disabled = false;
   if (error) {

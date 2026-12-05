@@ -1028,6 +1028,51 @@ create table if not exists public.assistente_sessoes (
 );
 create index if not exists assistente_sessoes_empresa_idx on public.assistente_sessoes (empresa_id);
 
+-- -----------------------------------------------------------------------------
+-- Assistente, fase 2 (dez/2026): LGPD, triagem de emergência, frases soltas, base de conhecimento,
+-- exames e preparo, CPF, consulta para outra pessoa e resumo para a equipe. Tudo por regras (gratuito).
+-- -----------------------------------------------------------------------------
+alter table public.empresas add column if not exists assistente_lgpd boolean not null default true;   -- pede o aceite antes de agendar
+alter table public.empresas add column if not exists assistente_privacidade_url text
+  check (assistente_privacidade_url is null or (char_length(assistente_privacidade_url) <= 300 and assistente_privacidade_url ~ '^https://'));
+alter table public.empresas add column if not exists assistente_exigir_cpf boolean not null default false;
+alter table public.empresas add column if not exists assistente_emergencia text
+  check (assistente_emergencia is null or char_length(assistente_emergencia) <= 300);  -- ex.: Pronto-socorro 24 h, entrada pela Rua X
+alter table public.empresas add column if not exists assistente_urgente_departamento_id uuid;   -- equipe que recebe os casos urgentes
+do $$ begin
+  alter table public.empresas add constraint empresas_assistente_urgente_fk
+    foreign key (assistente_urgente_departamento_id, id) references public.departamentos (id, empresa_id)
+    on delete set null (assistente_urgente_departamento_id);
+exception when duplicate_object then null; end $$;
+create index if not exists empresas_assistente_urgente_idx on public.empresas (assistente_urgente_departamento_id, id);
+
+-- Aceite da LGPD dado no WhatsApp (o registro detalhado fica em registros_lgpd)
+alter table public.contatos add column if not exists consentimento_lgpd_em timestamptz;
+-- Prioridade (2 = urgente, marcada pela triagem do assistente) e o resumo que o assistente deixa para a equipe
+alter table public.atendimentos add column if not exists prioridade smallint not null default 0 check (prioridade in (0, 1, 2));
+alter table public.atendimentos add column if not exists assistente_resumo text
+  check (assistente_resumo is null or char_length(assistente_resumo) <= 2000);
+-- Exames no mesmo catálogo das consultas; sinônimos ajudam a entender frases soltas ("cardiologista", "coração")
+alter table public.especialidades add column if not exists tipo text not null default 'consulta' check (tipo in ('consulta', 'exame'));
+alter table public.especialidades add column if not exists sinonimos text check (sinonimos is null or char_length(sinonimos) <= 300);
+-- CPF do paciente (só dígitos). Apagado quando a consulta termina (realizada, faltou ou cancelada).
+alter table public.consultas add column if not exists paciente_cpf text check (paciente_cpf is null or paciente_cpf ~ '^\d{11}$');
+alter table public.consultas add column if not exists para_outra_pessoa boolean not null default false;
+
+-- Base de conhecimento: o assistente responde dúvidas só com estes textos (nada inventado)
+create table if not exists public.assistente_conhecimento (
+  id          uuid primary key default gen_random_uuid(),
+  empresa_id  uuid not null references public.empresas (id) on delete cascade,
+  titulo      text not null check (char_length(btrim(titulo)) between 1 and 60),
+  palavras    text check (palavras is null or char_length(palavras) <= 300),   -- separadas por vírgula
+  resposta    text not null check (char_length(btrim(resposta)) between 1 and 1000),
+  ativo       boolean not null default true,
+  criado_em   timestamptz not null default now(),
+  unique (empresa_id, titulo)
+);
+create index if not exists assistente_conhecimento_empresa_idx on public.assistente_conhecimento (empresa_id);
+
+
 -- Pacotes prontos aplicados: o que cada pacote criou (ids) e os textos que ele substituiu, para poder remover depois.
 -- Sem acesso direto do painel: só pelas RPCs aplicar_pacote/remover_pacote/pacotes_aplicados (admin).
 create table if not exists public.pacotes_aplicados (
@@ -1060,7 +1105,7 @@ alter table public.empresas add column if not exists optin_mensagem text
 do $$ begin
   alter table public.registros_lgpd drop constraint if exists registros_lgpd_acao_check;
   alter table public.registros_lgpd add constraint registros_lgpd_acao_check
-    check (acao in ('exportar_contato', 'anonimizar_contato', 'excluir_contato', 'prazo_de_guarda', 'opt_out', 'opt_in'));
+    check (acao in ('exportar_contato', 'anonimizar_contato', 'excluir_contato', 'prazo_de_guarda', 'opt_out', 'opt_in', 'consentimento'));
 end $$;
 
 -- Automações (Etapa 3) -------------------------------------------------------
@@ -1348,7 +1393,8 @@ begin
                            'etiquetas', 'contato_etiquetas', 'motivos', 'campos_personalizados',
                            'grupos_contatos', 'grupo_contato_membros', 'contato_vinculos', 'mensagens_favoritas',
                            'pausas_escala', 'feriados', 'perfis_acesso', 'lembretes',
-                           'especialidades', 'convenios', 'profissionais', 'profissional_convenios', 'agenda_grade', 'agenda_bloqueios'] loop
+                           'especialidades', 'convenios', 'profissionais', 'profissional_convenios', 'agenda_grade', 'agenda_bloqueios',
+                           'assistente_conhecimento'] loop
     execute format('drop trigger if exists trg_%s_empresa on public.%I', t, t);
     execute format('create trigger trg_%s_empresa before insert on public.%I
                     for each row execute function privado.fn_forcar_empresa()', t, t);
@@ -1427,7 +1473,7 @@ begin
       ('usuarios', 'nome,funcao,ativo,codinome,ramal,perfil_acesso_id'), ('respostas_rapidas', '*'), ('etiquetas', '*'),
       ('motivos', '*'), ('campos_personalizados', '*'), ('feriados', '*'), ('pausas_escala', '*'), ('menu_opcoes', '*'), ('perfis_acesso', '*'),
       ('especialidades', '*'), ('convenios', '*'), ('profissionais', '*'), ('profissional_convenios', '*'), ('agenda_grade', '*'), ('agenda_bloqueios', '*'),
-      ('convites', 'email,funcao')) as t(tabela, campos)
+      ('assistente_conhecimento', '*'), ('convites', 'email,funcao')) as t(tabela, campos)
   loop
     execute format('drop trigger if exists trg_%s_registrar_config on public.%I', r.tabela, r.tabela);
     execute format('create trigger trg_%s_registrar_config after insert or update or delete on public.%I
@@ -1588,7 +1634,7 @@ begin
       select a.id, a.posicao_avisada, a.posicao_avisada_em, a.ultima_msg_cliente_em,
              e.fila_mensagem, e.fila_intervalo_min,
              row_number() over (partition by a.empresa_id, a.departamento_id
-                                order by coalesce(a.entrou_fila_em, a.criado_em), a.criado_em) as posicao
+                                order by a.prioridade desc, coalesce(a.entrou_fila_em, a.criado_em), a.criado_em) as posicao
       from public.atendimentos a
       join public.empresas e on e.id = a.empresa_id
       where a.status = 'pendente' and coalesce(btrim(e.fila_mensagem), '') <> ''
@@ -1757,7 +1803,7 @@ begin
       and (p_atendimento_id is null or a.id = p_atendimento_id)
       and a.menu_status is distinct from 'aguardando' and a.assistente_status is distinct from 'conversando'
       and privado.fn_em_expediente(a.empresa_id, a.departamento_id)
-    order by coalesce(a.entrou_fila_em, a.criado_em)
+    order by a.prioridade desc, coalesce(a.entrou_fila_em, a.criado_em)
     limit 100
     for update of a skip locked
   loop
@@ -2485,7 +2531,7 @@ begin
     return new;
   end if;
   -- Assistente virtual de agendamento: enquanto conversa com ele, a conversa fica fora da fila da equipe
-  if new.remetente_tipo = 'cliente' and privado.fn_processar_assistente(new.atendimento_id, new.conteudo) then
+  if new.remetente_tipo = 'cliente' and privado.fn_processar_assistente(new.atendimento_id, new.conteudo, new.id) then
     return new;
   end if;
   -- Menu de boas-vindas: enquanto o paciente escolhe, nada de aviso de fila nem distribuição
@@ -3645,7 +3691,7 @@ begin
   -- Consultas: as futuras são canceladas; o nome e a data de nascimento somem de todas
   update public.consultas set status = 'cancelada', status_em = now(), cancelamento_motivo = 'Contato anonimizado (LGPD)'
    where contato_id = v_c.id and status in ('agendada', 'confirmada');
-  update public.consultas set paciente_nome = 'Titular anonimizado', paciente_nascimento = null, observacao = null
+  update public.consultas set paciente_nome = 'Titular anonimizado', paciente_nascimento = null, paciente_cpf = null, observacao = null
    where contato_id = v_c.id;
 
   select coalesce(array_agg(id), '{}') into v_ids from public.atendimentos where contato_id = v_c.id;
@@ -4224,14 +4270,16 @@ begin
     'profissional_id', p_c.profissional_id, 'especialidade_id', p_c.especialidade_id, 'convenio_id', p_c.convenio_id,
     'paciente_nome', p_c.paciente_nome, 'paciente_nascimento', p_c.paciente_nascimento, 'origem', p_c.origem,
     'externo_id', p_c.externo_id, 'motivo', p_c.cancelamento_motivo,
+    'paciente_cpf', p_c.paciente_cpf, 'para_outra_pessoa', p_c.para_outra_pessoa,
     'telefone', (select c.ddi || c.numero_telefone from public.contatos c where c.id = p_c.contato_id)) || coalesce(p_extra, '{}'));
 end $$;
 
 -- Marca a consulta num horário livre. p_anterior = remarcação (o evento sai como "remarcada").
+drop function if exists privado.fn_agenda_marcar(uuid, uuid, uuid, timestamptz, uuid, text, date, text, uuid, uuid, text, public.consultas);
 create or replace function privado.fn_agenda_marcar(p_empresa_id uuid, p_contato_id uuid, p_profissional_id uuid,
   p_inicio timestamptz, p_convenio_id uuid, p_nome text, p_nascimento date, p_origem text,
   p_atendimento_id uuid default null, p_usuario_id uuid default null, p_observacao text default null,
-  p_anterior public.consultas default null)
+  p_anterior public.consultas default null, p_cpf text default null, p_outra_pessoa boolean default false)
 returns public.consultas language plpgsql security definer set search_path = '' as $$
 declare v_l record; v_c public.consultas;
 begin
@@ -4240,6 +4288,10 @@ begin
   end if;
   if p_nascimento is not null and (p_nascimento > current_date or p_nascimento < date '1900-01-01') then
     raise exception 'Data de nascimento inválida.' using errcode = '22023';
+  end if;
+  p_cpf := nullif(regexp_replace(coalesce(p_cpf, ''), '\D', '', 'g'), '');
+  if p_cpf is not null and not privado.fn_cpf_valido(p_cpf) then
+    raise exception 'CPF inválido.' using errcode = '22023';
   end if;
   if p_convenio_id is not null and not exists (select 1 from public.convenios
                                                 where id = p_convenio_id and empresa_id = p_empresa_id and ativo) then
@@ -4252,10 +4304,12 @@ begin
   end if;
   begin
     insert into public.consultas (empresa_id, contato_id, profissional_id, especialidade_id, convenio_id, inicio, fim,
-                                  paciente_nome, paciente_nascimento, observacao, origem, atendimento_id, criado_por)
+                                  paciente_nome, paciente_nascimento, observacao, origem, atendimento_id, criado_por,
+                                  paciente_cpf, para_outra_pessoa)
     values (p_empresa_id, p_contato_id, p_profissional_id, v_l.especialidade_id, p_convenio_id, v_l.inicio, v_l.fim,
             left(regexp_replace(btrim(p_nome), '\s+', ' ', 'g'), 120), p_nascimento,
-            nullif(btrim(coalesce(p_observacao, '')), ''), p_origem, p_atendimento_id, p_usuario_id)
+            nullif(btrim(coalesce(p_observacao, '')), ''), p_origem, p_atendimento_id, p_usuario_id,
+            p_cpf, coalesce(p_outra_pessoa, false))
     returning * into v_c;
   exception when unique_violation then
     raise exception 'Esse horário acabou de ser ocupado. Escolha outro.' using errcode = '23505';
@@ -4284,6 +4338,17 @@ begin
   return v_c;
 end $$;
 
+-- CPF só enquanto a consulta está em aberto (minimização): realizada, faltou ou cancelada → apaga
+create or replace function privado.fn_consulta_limpar_cpf()
+returns trigger language plpgsql set search_path = '' as $$
+begin
+  if new.status in ('realizada', 'faltou', 'cancelada') then new.paciente_cpf := null; end if;
+  return new;
+end $$;
+drop trigger if exists trg_consultas_limpar_cpf on public.consultas;
+create trigger trg_consultas_limpar_cpf before update of status on public.consultas
+  for each row execute function privado.fn_consulta_limpar_cpf();
+
 -- RPCs do painel (qualquer pessoa da equipe agenda; cadastros são de gestores, pelas tabelas)
 create or replace function public.agenda_horarios_livres(p_especialidade_id uuid, p_profissional_id uuid,
   p_convenio_id uuid, p_dia date)
@@ -4299,8 +4364,10 @@ begin
            ((p_dia + 1)::timestamp at time zone v_fuso) - interval '1 second', 200) l;
 end $$;
 
+drop function if exists public.marcar_consulta(uuid, uuid, timestamptz, uuid, text, date, text, uuid);
 create or replace function public.marcar_consulta(p_contato_id uuid, p_profissional_id uuid, p_inicio timestamptz,
-  p_convenio_id uuid, p_paciente_nome text, p_nascimento date, p_observacao text default null, p_atendimento_id uuid default null)
+  p_convenio_id uuid, p_paciente_nome text, p_nascimento date, p_observacao text default null, p_atendimento_id uuid default null,
+  p_cpf text default null)
 returns uuid language plpgsql security definer set search_path = '' as $$
 declare v_eu public.usuarios := privado.fn_exigir_usuario(); v_c public.consultas;
 begin
@@ -4317,7 +4384,7 @@ begin
     p_atendimento_id := null;
   end if;
   v_c := privado.fn_agenda_marcar(v_eu.empresa_id, p_contato_id, p_profissional_id, p_inicio, p_convenio_id,
-                                  p_paciente_nome, p_nascimento, 'equipe', p_atendimento_id, v_eu.id, p_observacao);
+                                  p_paciente_nome, p_nascimento, 'equipe', p_atendimento_id, v_eu.id, p_observacao, null, p_cpf);
   return v_c.id;
 end $$;
 
@@ -4354,13 +4421,235 @@ begin
   v_old := privado.fn_agenda_cancelar(p_id, v_eu.empresa_id, 'Remarcada', true);
   v_c := privado.fn_agenda_marcar(v_eu.empresa_id, v_old.contato_id, p_profissional_id, p_inicio, v_old.convenio_id,
                                   v_old.paciente_nome, v_old.paciente_nascimento, 'equipe', v_old.atendimento_id, v_eu.id,
-                                  v_old.observacao, v_old);
+                                  v_old.observacao, v_old, v_old.paciente_cpf, v_old.para_outra_pessoa);
   return v_c.id;
 end $$;
 
 -- Motor do assistente: recebe a etapa (estado) e o texto do paciente e devolve
 -- { respostas: [...], estado: {...}, acao: continuar | transferir | encerrar }.
 -- p_simular = teste pelo painel: nada é gravado e "Minhas consultas" fica vazio.
+-- ---------------------------------------------------------------------------
+-- Assistente: auxiliares por regras (gratuitas). Nenhuma delas executa ação: só interpretam o texto.
+-- ---------------------------------------------------------------------------
+
+-- CPF com dígitos verificadores válidos (só números ou com pontuação)
+create or replace function privado.fn_cpf_valido(p_cpf text)
+returns boolean language plpgsql immutable set search_path = '' as $$
+declare d text := regexp_replace(coalesce(p_cpf, ''), '\D', '', 'g'); s int; r int; i int;
+begin
+  if char_length(d) <> 11 or d ~ '^(\d)\1{10}$' then return false; end if;
+  for k in 9..10 loop
+    s := 0;
+    for i in 1..k loop s := s + substr(d, i, 1)::int * (k + 2 - i); end loop;
+    r := (s * 10) % 11;
+    if r = 10 then r := 0; end if;
+    if r <> substr(d, k + 1, 1)::int then return false; end if;
+  end loop;
+  return true;
+end $$;
+
+-- Troca os CPFs válidos do texto por ***.456.789-** (minimização, LGPD art. 6º, III). Celulares ficam como estão.
+create or replace function privado.fn_mascarar_cpf(p_texto text)
+returns text language plpgsql immutable set search_path = '' as $$
+declare v text := coalesce(p_texto, ''); m text; d text;
+begin
+  for m in select (regexp_matches(v, '\d{3}\.?\d{3}\.?\d{3}\s*-?\s*\d{2}', 'g'))[1] loop
+    d := regexp_replace(m, '\D', '', 'g');
+    if privado.fn_cpf_valido(d) then
+      v := replace(v, m, '***.' || substr(d, 4, 3) || '.' || substr(d, 7, 3) || '-**');
+    end if;
+  end loop;
+  return v;
+end $$;
+
+-- Triagem por palavras-chave, conservadora. NÃO é avaliação clínica: só orienta a procurar socorro.
+-- nivel 'alto' = orienta e passa para a equipe como urgente; 'aviso' = termo citado em contexto de agendamento.
+create or replace function privado.fn_assistente_emergencia(p_texto text)
+returns jsonb language plpgsql immutable set search_path = '' as $$
+declare
+  t text := ' ' || privado.fn_assistente_norm(p_texto) || ' ';
+  v text;
+  mental text[] := array['suicid', 'me matar', 'tirar minha vida', 'tirar a minha vida', 'quero morrer', 'acabar com a minha vida',
+    'acabar com minha vida', 'me machucar', 'nao quero mais viver', 'nao aguento mais viver', 'vou me matar'];
+  medico text[] := array['dor no peito', 'dor forte no peito', 'aperto no peito', 'infarto', 'parada cardiaca',
+    'falta de ar', 'nao consigo respirar', 'nao consegue respirar', 'dificuldade para respirar', 'dificuldade de respirar', 'sufocando',
+    'desmaiou', 'desmaiando', 'desmaio', 'inconsciente', 'nao acorda', 'convulsao', 'convulsionando', 'convulsionou',
+    'avc', 'derrame', 'boca torta', 'perdeu a forca', 'perda de forca', 'fala enrolada',
+    'sangramento forte', 'sangramento intenso', 'hemorragia', 'muito sangue', 'vomitando sangue',
+    'envenenamento', 'envenenado', 'overdose', 'engasgado', 'engasgou', 'queimadura grave', 'acidente grave',
+    'picada de cobra', 'reacao alergica grave', 'garganta fechando', 'febre alta em bebe', 'bebe roxo'];
+begin
+  if btrim(t) = '' then return null; end if;
+  foreach v in array mental loop
+    if position(v in t) > 0 then return jsonb_build_object('tipo', 'saude_mental', 'nivel', 'alto', 'termo', v); end if;
+  end loop;
+  foreach v in array medico loop
+    if position(' ' || v || ' ' in t) > 0 then
+      return jsonb_build_object('tipo', 'medica', 'termo', v, 'nivel',
+        case when t ~ '\m(marcar|agendar|agendamento|consulta|retorno|exame|remarcar|cancelar|acompanhamento|historico|tive|teve|ja tive|pos)\M'
+             then 'aviso' else 'alto' end);
+    end if;
+  end loop;
+  return null;
+end $$;
+
+-- Entende frases soltas: intenção + especialidade/exame, convênio, profissional, dia e período.
+-- Ex.: "pediatra sexta de tarde pela Unimed" → agendar, Pediatria, Unimed, próxima sexta, tarde.
+create or replace function privado.fn_assistente_entender(p_empresa_id uuid, p_texto text, p_fuso text)
+returns jsonb language plpgsql stable security definer set search_path = '' as $$
+declare
+  t      text := privado.fn_assistente_norm(p_texto);
+  v_int  text := 'outro';
+  v_hoje date := (now() at time zone coalesce(p_fuso, 'America/Fortaleza'))::date;
+  v_dia  date;
+  v_per  text;
+  v_esp  uuid; v_tipo text; v_n int;
+  v_conv uuid; v_prof uuid;
+  v_m    text[];
+  v_dow  int;
+begin
+  if t = '' then return jsonb_build_object('intencao', 'outro'); end if;
+  v_int := case
+    when t ~ '\m(atendente|humano|pessoa de verdade|falar com alguem|falar com uma pessoa|operador|recepcao|recepcionista|secretaria)\M' then 'atendente'
+    when t ~ '\m(cancel\w*|desmarc\w*)\M' then 'cancelar'
+    when t ~ '\m(remarc\w*|reagend\w*|adiar|trocar (o |de )?horario|mudar (o |de )?horario|mudar (a |de )?data)\M' then 'remarcar'
+    when t ~ '\m(confirmar (a )?(minha )?(presenca|consulta|exame)|vou comparecer|confirmo (a )?presenca)\M' then 'confirmar'
+    when t ~ '\m(meus? (agendamentos?|horarios?|exames? marcados?)|minhas? consultas?|minha consulta|quando e (a )?minha|ver (minhas|meus))\M' then 'minhas'
+    when t ~ '\m(preparo|jejum|como me preparar|precisa de jejum|precisa jejum)\M' then 'preparo'
+    when t ~ '\m(endereco|onde fica|como chegar|estacionamento|horario de funcionamento|que horas abre|que horas fecha|aceita|aceitam|convenios? aceitos?|plano de saude|telefone|resultado|resultados|documentos?|levar)\M' then 'informacao'
+    when t ~ '\m(exame|exames|ultrassom|ultrassonografia|ultra som|raio x|raiox|tomografia|ressonancia|hemograma|ecocardiograma|eletrocardiograma|mamografia|coleta|endoscopia|colonoscopia)\M' then 'agendar_exame'
+    when t ~ '\m(marcar|agendar|agendamento|consulta|medico|medica|doutor|doutora|especialista|retorno|pediatra|psiquiatra|clinico geral|\w+logista|\w+logia)\M' then 'agendar_consulta'
+    when t ~ '\m(obrigad\w*|valeu|agradeco|grato|grata)\M' then 'agradecimento'
+    when t ~ '^(oi+|ola|bom dia|boa tarde|boa noite|e ai|opa|tudo bem)\M' then 'saudacao'
+    else 'outro' end;
+
+  -- Especialidade ou exame: nome ou sinônimo no texto, ou palavra com o mesmo começo ("cardiologista" ~ "cardiologia")
+  select min(x.id::text)::uuid, min(x.tipo), count(*) into v_esp, v_tipo, v_n
+  from (select x0.* from (
+    select s.id, s.tipo, max(case when position(privado.fn_assistente_norm(s.nome) in t) > 0 then 3 else 1 end) as pontos
+    from public.especialidades s
+    cross join lateral regexp_split_to_table(privado.fn_assistente_norm(s.nome || ' ' || replace(coalesce(s.sinonimos, ''), ',', ' ')), ' ') a(w)
+    cross join lateral regexp_split_to_table(t, ' ') b(w)
+    where s.empresa_id = p_empresa_id and s.ativo
+      and char_length(a.w) >= 4 and char_length(b.w) >= 4
+      and a.w not in ('consulta', 'exame', 'exames', 'geral', 'clinica', 'medica', 'medico')
+      and (a.w = b.w or (char_length(a.w) >= 6 and char_length(b.w) >= 6 and left(a.w, 6) = left(b.w, 6)))
+    group by s.id, s.tipo
+  ) x0
+  cross join lateral (select 1) y
+  where x0.pontos = (select max(pontos) from (
+    select max(case when position(privado.fn_assistente_norm(s.nome) in t) > 0 then 3 else 1 end) as pontos
+    from public.especialidades s
+    cross join lateral regexp_split_to_table(privado.fn_assistente_norm(s.nome || ' ' || replace(coalesce(s.sinonimos, ''), ',', ' ')), ' ') a(w)
+    cross join lateral regexp_split_to_table(t, ' ') b(w)
+    where s.empresa_id = p_empresa_id and s.ativo
+      and char_length(a.w) >= 4 and char_length(b.w) >= 4
+      and a.w not in ('consulta', 'exame', 'exames', 'geral', 'clinica', 'medica', 'medico')
+      and (a.w = b.w or (char_length(a.w) >= 6 and char_length(b.w) >= 6 and left(a.w, 6) = left(b.w, 6)))
+    group by s.id) z)
+  ) x;
+  if v_n <> 1 then v_esp := null; v_tipo := null; end if;
+  if v_esp is not null and v_int in ('outro', 'saudacao', 'agendar_consulta', 'agendar_exame') then
+    v_int := case when v_tipo = 'exame' then 'agendar_exame' else 'agendar_consulta' end;
+  end if;
+
+  -- Convênio citado pelo nome inteiro ("pela Unimed")
+  select min(c.id::text)::uuid, count(*) into v_conv, v_n from public.convenios c
+   where c.empresa_id = p_empresa_id and c.ativo and char_length(privado.fn_assistente_norm(c.nome)) >= 3
+     and (' ' || t || ' ') like '% ' || privado.fn_assistente_norm(c.nome) || ' %';
+  if v_n <> 1 then v_conv := null; end if;
+
+  -- Profissional: "com o Dr. Fulano" / "doutora Fulana"
+  if t ~ '\m(dr|dra|doutor|doutora|com o|com a)\M' then
+    select min(p.id::text)::uuid, count(distinct p.id) into v_prof, v_n from public.profissionais p
+    cross join lateral regexp_split_to_table(privado.fn_assistente_norm(p.nome), ' ') a(w)
+    where p.empresa_id = p_empresa_id and p.ativo and char_length(a.w) >= 4 and a.w not in ('doutor', 'doutora')
+      and (' ' || t || ' ') like '% ' || a.w || ' %';
+    if v_n <> 1 then v_prof := null; end if;
+  end if;
+
+  -- Dia: hoje, amanhã, depois de amanhã, dia da semana, "dia 15", 15/12
+  if t ~ '\mdepois de amanha\M' then v_dia := v_hoje + 2;
+  elsif t ~ '\mamanha\M' then v_dia := v_hoje + 1;
+  elsif t ~ '\mhoje\M' then v_dia := v_hoje;
+  else
+    v_dow := case when t ~ '\mdomingo\M' then 0 when t ~ '\msegunda\M' then 1 when t ~ '\mterca\M' then 2
+                  when t ~ '\mquarta\M' then 3 when t ~ '\mquinta\M' then 4 when t ~ '\msexta\M' then 5
+                  when t ~ '\msabado\M' then 6 end;
+    if v_dow is not null then
+      v_dia := v_hoje + ((v_dow - extract(dow from v_hoje)::int + 7) % 7);
+      if t ~ '\m(proxima|que vem)\M' and v_dia = v_hoje then v_dia := v_dia + 7; end if;
+    else
+      v_m := regexp_match(t, '\m(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?\M');
+      begin
+        if v_m is not null then
+          v_dia := make_date(coalesce(case when char_length(v_m[3]) = 2 then 2000 + v_m[3]::int else v_m[3]::int end,
+                                      extract(year from v_hoje)::int), v_m[2]::int, v_m[1]::int);
+          if v_m[3] is null and v_dia < v_hoje then v_dia := v_dia + interval '1 year'; end if;
+        else
+          v_m := regexp_match(t, '\mdia (\d{1,2})\M');
+          if v_m is not null then
+            v_dia := make_date(extract(year from v_hoje)::int, extract(month from v_hoje)::int, v_m[1]::int);
+            if v_dia < v_hoje then v_dia := (v_dia + interval '1 month')::date; end if;
+          end if;
+        end if;
+      exception when others then v_dia := null;
+      end;
+    end if;
+  end if;
+  if v_dia < v_hoje then v_dia := null; end if;
+
+  v_per := case when t ~ '\m(manha|cedo)\M' then 'manha' when t ~ '\mtarde\M' then 'tarde' when t ~ '\mnoite\M' then 'noite' end;
+  if v_int = 'outro' and (v_dia is not null or v_per is not null) then v_int := 'data'; end if;
+
+  return jsonb_strip_nulls(jsonb_build_object('intencao', v_int, 'esp', v_esp, 'tipo', v_tipo, 'conv', v_conv, 'prof', v_prof,
+                                              'dia', v_dia, 'periodo', v_per));
+end $$;
+
+-- Base de conhecimento: o tópico que casa com o texto (palavras-chave ou título). Nunca inventa.
+create or replace function privado.fn_assistente_resposta_base(p_empresa_id uuid, p_texto text)
+returns uuid language sql stable security definer set search_path = '' as $$
+  select k.id from public.assistente_conhecimento k
+  cross join lateral (select count(*) as n from regexp_split_to_table(
+           privado.fn_assistente_norm(k.titulo) || ',' || coalesce(k.palavras, ''), ',') w(p)
+         where char_length(btrim(privado.fn_assistente_norm(w.p))) >= 3
+           and (' ' || privado.fn_assistente_norm(p_texto) || ' ') like '% ' || btrim(privado.fn_assistente_norm(w.p)) || ' %') m
+  where k.empresa_id = p_empresa_id and k.ativo and m.n > 0
+  order by m.n desc, k.titulo
+  limit 1
+$$;
+
+-- Resumo para a equipe: o que o paciente já escolheu, sem CPF
+create or replace function privado.fn_assistente_resumo(p_e jsonb, p_motivo text, p_texto text, p_fuso text)
+returns text language sql stable security definer set search_path = '' as $$
+  select left(concat_ws(E'\n',
+    'Motivo: ' || p_motivo,
+    'Etapa: ' || coalesce(p_e ->> 'etapa', 'início'),
+    case when p_e ? 'esp' then (case when s.tipo = 'exame' then 'Exame: ' else 'Especialidade: ' end) || s.nome end,
+    case when p_e ->> 'conv' is not null then 'Convênio: ' || c.nome end,
+    case when p_e ->> 'prof' is not null then 'Profissional: ' || p.nome end,
+    case when p_e -> 'slot' ->> 'i' is not null then 'Horário escolhido: ' || privado.fn_data_br((p_e -> 'slot' ->> 'i')::timestamptz, p_fuso)
+         when p_e ->> 'dia' is not null then 'Dia desejado: ' || to_char((p_e ->> 'dia')::date, 'DD/MM') end,
+    case when p_e ->> 'periodo' is not null then 'Período: ' || replace(p_e ->> 'periodo', 'manha', 'manhã') end,
+    case when p_e ->> 'nome' is not null then 'Paciente: ' || (p_e ->> 'nome') ||
+         case when (p_e ->> 'outro')::boolean then ' (outra pessoa)' else '' end end,
+    case when p_e ->> 'remarcar' is not null then 'Remarcação de consulta já marcada' end,
+    case when btrim(coalesce(p_texto, '')) <> '' then 'Última mensagem: "' || left(privado.fn_mascarar_cpf(p_texto), 200) || '"' end), 2000)
+  from (select 1) x
+  left join public.especialidades s on s.id = (p_e ->> 'esp')::uuid
+  left join public.convenios c on c.id = (p_e ->> 'conv')::uuid
+  left join public.profissionais p on p.id = (p_e ->> 'prof')::uuid
+$$;
+
+-- Resultado padrão de "passar para a equipe"
+create or replace function privado.fn_assistente_transferir(p_resp text[], p_e jsonb, p_motivo text, p_texto text, p_fuso text,
+  p_urgente boolean default false)
+returns jsonb language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object('respostas', to_jsonb(p_resp), 'estado', '{}'::jsonb, 'acao', 'transferir',
+                            'motivo', p_motivo, 'urgente', p_urgente,
+                            'resumo', privado.fn_assistente_resumo(p_e, p_motivo, p_texto, p_fuso))
+$$;
+
 create or replace function privado.fn_assistente_passo(p_empresa_id uuid, p_contato_id uuid, p_estado jsonb,
   p_texto text, p_simular boolean default false, p_atendimento_id uuid default null)
 returns jsonb language plpgsql security definer set search_path = '' as $$
@@ -4374,6 +4663,8 @@ declare
   v_resp   text[] := '{}';
   v_acao   text := 'continuar';
   v_ok     boolean := true;
+  v_livre  boolean := false;   -- interpretar como frase solta (início, menu, depois do aceite)
+  v_mascarar boolean := false;
   v_opts   jsonb;
   v_lista  text;
   v_n      int;
@@ -4388,48 +4679,108 @@ declare
   v_fuso   text;
   v_cli    text;
   v_txt2   text;
-  v_r      record;
+  v_ent    jsonb;
+  v_alerta jsonb;
+  v_chave  text;
+  v_rot    text;
   v_guarda int := 0;
   v_fim    text := E'\n\n_0 - Voltar ao início_';
+  v_equipe text := 'Certo! Vou te encaminhar para a nossa equipe. Aguarde um momento, por favor.';
 begin
   select * into v_emp from public.empresas where id = p_empresa_id;
   v_fuso := coalesce(v_emp.fuso, 'America/Fortaleza');
   v_num := (substring(v_txt from '^(?:opcao |numero |n )?(\d{1,2})$'))::int;
 
-  -- Comandos que valem em qualquer etapa
-  if v_etapa <> 'inicio' and v_txt ~ '^(quero )?(falar com )?(um |uma |o |a )?(atendente|humano|pessoa|atendimento humano|secretaria|recepcao|recepcionista)$' then
-    return jsonb_build_object('respostas', jsonb_build_array('Certo! Vou te encaminhar para a nossa equipe. Aguarde um momento, por favor.'),
-                              'estado', '{}'::jsonb, 'acao', 'transferir');
+  -- 0) Triagem de emergência: sempre primeiro, inclusive antes do aceite da LGPD
+  v_alerta := privado.fn_assistente_emergencia(p_texto);
+  if v_alerta ->> 'nivel' = 'alto' then
+    if v_alerta ->> 'tipo' = 'saude_mental' then
+      v_resp := v_resp || ('💙 Sinto muito que você esteja passando por isso. Você não precisa enfrentar isso sozinho(a).' || E'\n\n' ||
+        'Se houver risco imediato, ligue *192 (SAMU)* ou vá ao pronto-socorro mais próximo.' || E'\n\n' ||
+        'Você também pode conversar agora, de graça e com sigilo, com o *CVV pelo 188* (24 horas) ou em cvv.org.br.' || E'\n\n' ||
+        'Já estou chamando uma pessoa da nossa equipe para falar com você.');
+    else
+      v_resp := v_resp || ('🚨 *Atenção:* pelo que você descreveu, pode ser uma situação de urgência.' || E'\n\n' ||
+        '➡️ Ligue agora para o *SAMU (192)* ou procure o pronto-socorro mais próximo.' ||
+        coalesce(E'\n🏥 ' || nullif(btrim(v_emp.assistente_emergencia), ''), '') || E'\n\n' ||
+        'Não espere por uma consulta agendada. Já estou avisando a nossa equipe.');
+    end if;
+    return privado.fn_assistente_transferir(v_resp, v_e || jsonb_build_object('etapa', v_etapa),
+      'POSSÍVEL EMERGÊNCIA (' || case when v_alerta ->> 'tipo' = 'saude_mental' then 'saúde mental' else 'médica' end ||
+      ') · termo: "' || (v_alerta ->> 'termo') || '"', p_texto, v_fuso, true);
+  elsif v_alerta ->> 'nivel' = 'aviso' then
+    v_resp := v_resp || ('⚠️ Se você estiver com sintomas *agora* (como dor no peito, falta de ar ou fraqueza súbita), ligue *192* ou procure o pronto-socorro. Para consultas de acompanhamento, sigo te ajudando por aqui.'::text);
   end if;
-  if v_etapa <> 'inicio' and (v_txt in ('menu', 'inicio', 'voltar', 'recomecar', 'comecar de novo') or v_num = 0) then
-    v_e := '{}'::jsonb; v_etapa := 'menu'; v_ok := null;   -- null = não interpreta, só mostra o menu
+
+  -- Comandos que valem em qualquer etapa
+  if v_txt ~ '^(quero )?(falar com )?(um |uma |o |a )?(atendente|humano|pessoa|atendimento humano|secretaria|recepcao|recepcionista)$' then
+    return privado.fn_assistente_transferir(v_resp || v_equipe, v_e, 'Paciente pediu para falar com a equipe', p_texto, v_fuso);
+  end if;
+  if v_etapa not in ('inicio', 'lgpd') and (v_txt in ('menu', 'inicio', 'voltar', 'recomecar', 'comecar de novo') or v_num = 0) then
+    v_e := v_e - array['opts', 'tipo', 'esp', 'conv', 'prof', 'dia', 'periodo', 'pular', 'slot', 'outro', 'nome', 'nasc', 'cpf',
+                       'remarcar', 'consulta', 'tent'];
+    v_etapa := 'menu'; v_ok := null;   -- null = não interpreta, só mostra o menu
+  end if;
+
+  -- Aceite da LGPD antes de tratar dados pessoais e de saúde
+  if v_emp.assistente_lgpd and v_etapa = 'inicio' and not coalesce((v_e ->> 'lgpd')::boolean, false)
+     and (p_simular or p_contato_id is null
+          or not exists (select 1 from public.contatos where id = p_contato_id and consentimento_lgpd_em is not null)) then
+    if p_contato_id is not null then
+      select case when nome ~ '^[+0-9 ()-]+$' then '' else split_part(btrim(nome), ' ', 1) end into v_cli
+      from public.contatos where id = p_contato_id;
+    end if;
+    v_cli := coalesce(v_cli, '');
+    v_txt2 := replace(replace(replace(replace(v_emp.assistente_saudacao, '{{, cliente}}', case when v_cli <> '' then ', ' || v_cli else '' end),
+                      '{{cliente}}', v_cli), '{{assistente}}', v_emp.assistente_nome), '{{empresa}}', v_emp.nome);
+    v_resp := v_resp || btrim(regexp_replace(v_txt2, '\s+([,.!?])', '\1', 'g'));
+    v_e := v_e || jsonb_build_object('pend', left(privado.fn_mascarar_cpf(v_bruto), 300));
+    v_etapa := 'lgpd'; v_ok := null;
   end if;
 
   -- 1) Interpreta a resposta da etapa atual
   if v_ok then
     case v_etapa
+    when 'lgpd' then
+      if v_num = 1 or v_txt ~ '^(sim|s|concordo|aceito|ok|autorizo|pode|pode sim|claro|concordo sim)$' then
+        if not p_simular and p_contato_id is not null then
+          update public.contatos set consentimento_lgpd_em = now() where id = p_contato_id and consentimento_lgpd_em is null;
+          perform privado.fn_registrar_lgpd(p_empresa_id, 'consentimento', p_contato_id,
+            jsonb_build_object('canal', 'whatsapp', 'atendimento_id', p_atendimento_id, 'finalidade', 'agendamento'));
+        end if;
+        v_e := v_e || jsonb_build_object('lgpd', true);
+        v_resp := v_resp || ('Obrigado! ✅'::text);
+        v_txt := privado.fn_assistente_norm(v_e ->> 'pend'); v_num := null;
+        v_e := v_e - 'pend';
+        v_livre := true;
+      elsif v_num = 2 or v_txt ~ '^(nao|n|nao concordo|nao aceito|nao autorizo)$' then
+        return privado.fn_assistente_transferir(v_resp || ('Tudo bem, respeitamos a sua decisão. Sem o seu consentimento eu não consigo agendar por aqui, ' ||
+          'mas a nossa equipe pode te atender. Vou te encaminhar, aguarde um momento.'), v_e, 'Paciente não deu o consentimento da LGPD no assistente',
+          p_texto, v_fuso);
+      else v_ok := false;
+      end if;
     when 'inicio' then
       if p_contato_id is not null then
         select case when nome ~ '^[+0-9 ()-]+$' then '' else split_part(btrim(nome), ' ', 1) end into v_cli
         from public.contatos where id = p_contato_id;
       end if;
       v_cli := coalesce(v_cli, '');
-      v_txt2 := v_emp.assistente_saudacao;
-      v_txt2 := replace(v_txt2, '{{, cliente}}', case when v_cli <> '' then ', ' || v_cli else '' end);
-      v_txt2 := replace(v_txt2, '{{cliente}}', v_cli);
-      v_txt2 := replace(v_txt2, '{{assistente}}', v_emp.assistente_nome);
-      v_txt2 := replace(v_txt2, '{{empresa}}', v_emp.nome);
+      v_txt2 := replace(replace(replace(replace(v_emp.assistente_saudacao, '{{, cliente}}', case when v_cli <> '' then ', ' || v_cli else '' end),
+                        '{{cliente}}', v_cli), '{{assistente}}', v_emp.assistente_nome), '{{empresa}}', v_emp.nome);
       v_resp := v_resp || btrim(regexp_replace(v_txt2, '\s+([,.!?])', '\1', 'g'));
-      v_etapa := case when v_txt ~ '(cancel|desmarc|remarc|minhas|confirmar)' then 'minhas'
-                      when v_txt ~ '(agendar|marcar|agendamento)' then 'especialidade'
-                      else 'menu' end;
+      v_livre := true;
     when 'menu' then
-      if v_num = 1 or v_txt ~ '(agendar|marcar|agendamento)' then v_etapa := 'especialidade';
-      elsif v_num = 2 or v_txt ~ '(cancel|desmarc|remarc|minhas|confirmar)' then v_etapa := 'minhas';
-      elsif v_num = 3 then
-        return jsonb_build_object('respostas', jsonb_build_array('Certo! Vou te encaminhar para a nossa equipe. Aguarde um momento, por favor.'),
-                                  'estado', '{}'::jsonb, 'acao', 'transferir');
-      else v_ok := false;
+      v_opts := coalesce(v_e -> 'opts', '[]');
+      if v_num between 1 and jsonb_array_length(v_opts) then
+        v_chave := v_opts ->> (v_num - 1);
+        if v_chave = 'atendente' then
+          return privado.fn_assistente_transferir(v_resp || v_equipe, v_e, 'Paciente pediu para falar com a equipe', p_texto, v_fuso);
+        end if;
+        v_e := v_e - 'opts';
+        v_etapa := case v_chave when 'consulta' then 'especialidade' when 'exame' then 'especialidade' else v_chave end;
+        if v_chave in ('consulta', 'exame') then v_e := v_e || jsonb_build_object('tipo', v_chave); end if;
+      else
+        v_livre := true;
       end if;
     when 'especialidade', 'convenio', 'minhas' then
       v_opts := coalesce(v_e -> 'opts', '[]');
@@ -4444,6 +4795,10 @@ begin
           select c.id from public.convenios c where v_etapa = 'convenio' and c.empresa_id = p_empresa_id
              and c.id::text in (select jsonb_array_elements_text(v_opts)) and privado.fn_assistente_norm(c.nome) like '%' || v_txt || '%') x;
         if v_n <> 1 then v_id := null; end if;
+        if v_id is null and v_etapa = 'especialidade' then   -- "cardiologista", sinônimos
+          v_ent := privado.fn_assistente_entender(p_empresa_id, v_txt, v_fuso);
+          if v_opts ? (v_ent ->> 'esp') then v_id := (v_ent ->> 'esp')::uuid; end if;
+        end if;
       end if;
       if v_id is null then v_ok := false;
       elsif v_etapa = 'especialidade' then v_e := v_e || jsonb_build_object('esp', v_id); v_etapa := 'convenio';
@@ -4453,38 +4808,37 @@ begin
     when 'profissional' then
       v_opts := coalesce(v_e -> 'opts', '[]');
       if v_num = 1 then
-        v_e := v_e || jsonb_build_object('prof', null, 'pular', 0, 'dia', null); v_etapa := 'horario';
+        v_e := v_e || jsonb_build_object('prof', null, 'pular', 0); v_etapa := 'horario';
       elsif v_num between 2 and jsonb_array_length(v_opts) then
-        v_e := v_e || jsonb_build_object('prof', v_opts -> (v_num - 1), 'pular', 0, 'dia', null); v_etapa := 'horario';
+        v_e := v_e || jsonb_build_object('prof', v_opts -> (v_num - 1), 'pular', 0); v_etapa := 'horario';
       else
         select min(p.id::text), count(*) into v_txt2, v_n from public.profissionais p
          where p.empresa_id = p_empresa_id and p.id::text in (select jsonb_array_elements_text(v_opts))
            and char_length(v_txt) >= 3 and privado.fn_assistente_norm(p.nome) like '%' || v_txt || '%';
-        if v_n = 1 then v_e := v_e || jsonb_build_object('prof', v_txt2, 'pular', 0, 'dia', null); v_etapa := 'horario';
+        if v_n = 1 then v_e := v_e || jsonb_build_object('prof', v_txt2, 'pular', 0); v_etapa := 'horario';
+        elsif v_txt ~ '\m(qualquer|tanto faz|primeiro|o que tiver)\M' then
+          v_e := v_e || jsonb_build_object('prof', null, 'pular', 0); v_etapa := 'horario';
         else v_ok := false; end if;
       end if;
     when 'horario' then
       v_opts := coalesce(v_e -> 'opts', '[]');
-      v_m := regexp_match(v_txt, '^(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?$');
       if v_num between 1 and jsonb_array_length(v_opts) then
         v_e := v_e || jsonb_build_object('slot', v_opts -> (v_num - 1));
-        v_etapa := case when v_e ? 'remarcar' then 'confirmar' else 'nome' end;
+        v_etapa := case when v_e ? 'remarcar' then 'confirmar' else 'quem' end;
       elsif v_num = 9 then
         v_e := v_e || jsonb_build_object('pular', coalesce((v_e ->> 'pular')::int, 0) + 5);
-      elsif v_txt in ('hoje', 'amanha') or v_m is not null then
-        v_dia := (now() at time zone v_fuso)::date + case when v_txt = 'amanha' then 1 else 0 end;
-        if v_m is not null then
-          begin
-            v_ano := coalesce(v_m[3]::int, extract(year from v_dia)::int);
-            if v_ano < 100 then v_ano := v_ano + 2000; end if;
-            v_dia := make_date(v_ano, v_m[2]::int, v_m[1]::int);
-            if v_m[3] is null and v_dia < (now() at time zone v_fuso)::date then v_dia := v_dia + interval '1 year'; end if;
-          exception when others then v_dia := null;
-          end;
+      else
+        v_ent := privado.fn_assistente_entender(p_empresa_id, v_txt, v_fuso);
+        if v_ent ? 'dia' or v_ent ? 'periodo' then
+          v_e := v_e || jsonb_build_object('pular', 0, 'dia', v_ent -> 'dia', 'periodo', v_ent -> 'periodo');
+        else v_ok := false;
         end if;
-        if v_dia is null then v_ok := false;
-        else v_e := v_e || jsonb_build_object('dia', v_dia, 'pular', 0);
-        end if;
+      end if;
+    when 'quem' then
+      if v_num = 1 or v_txt ~ '^(sim|s|eu|pra mim|para mim|e pra mim|e para mim|sou eu|minha|meu)$' then
+        v_e := v_e || jsonb_build_object('outro', false); v_etapa := 'nome';
+      elsif v_num = 2 or v_txt ~ '\m(nao|outra pessoa|outro|filh[oa]|mae|pai|espos[oa]|marido|mulher|avo|neto|neta|irma[o]?|crianca|bebe)\M' then
+        v_e := v_e || jsonb_build_object('outro', true); v_etapa := 'nome';
       else v_ok := false;
       end if;
     when 'nome' then
@@ -4506,7 +4860,17 @@ begin
         end;
       end if;
       if v_dia is null or v_dia > current_date or v_dia < date '1900-01-01' then v_ok := false;
-      else v_e := v_e || jsonb_build_object('nasc', v_dia); v_etapa := 'confirmar';
+      else
+        v_e := v_e || jsonb_build_object('nasc', v_dia);
+        v_etapa := case when v_emp.assistente_exigir_cpf then 'cpf' else 'confirmar' end;
+      end if;
+    when 'cpf' then
+      v_txt2 := regexp_replace(v_bruto, '\D', '', 'g');
+      if privado.fn_cpf_valido(v_txt2) then
+        v_e := v_e || jsonb_build_object('cpf', v_txt2); v_mascarar := true; v_etapa := 'confirmar';
+      elsif v_txt ~ '\m(nao tenho|nao tem|nao possui|sem cpf|nao sei)\M' then
+        v_e := v_e || jsonb_build_object('cpf', null); v_etapa := 'confirmar';
+      else v_ok := false;
       end if;
     when 'confirmar' then
       if v_num = 1 or v_txt in ('sim', 'confirmar', 'confirmo', 'ok') then
@@ -4527,19 +4891,24 @@ begin
             end if;
             v_c := privado.fn_agenda_marcar(p_empresa_id, p_contato_id, (v_e -> 'slot' ->> 'p')::uuid,
                      (v_e -> 'slot' ->> 'i')::timestamptz, (v_e ->> 'conv')::uuid, v_e ->> 'nome', (v_e ->> 'nasc')::date,
-                     'assistente', p_atendimento_id, null, null, v_old);
+                     'assistente', p_atendimento_id, null, null, v_old,
+                     coalesce(v_e ->> 'cpf', v_old.paciente_cpf), coalesce((v_e ->> 'outro')::boolean, v_old.para_outra_pessoa, false));
           end if;
-          select coalesce(s.orientacoes, '') into v_txt2 from public.especialidades s where s.id = v_c.especialidade_id;
-          v_resp := v_resp || (case when v_old.id is null then '✅ *Consulta agendada!*' else '✅ *Consulta remarcada!*' end || E'\n\n' ||
+          select coalesce(s.orientacoes, ''), case when s.tipo = 'exame' then 'Exame' else 'Consulta' end into v_txt2, v_rot
+            from public.especialidades s where s.id = v_c.especialidade_id;
+          v_resp := v_resp || ('✅ *' || v_rot || case when v_old.id is null then ' agendad' else ' remarcad' end ||
+            case when v_rot = 'Exame' then 'o!*' else 'a!*' end || E'\n\n' ||
             '*Código:* ' || v_c.codigo || E'\n' ||
             '*Data:* ' || privado.fn_data_br(v_c.inicio, v_fuso) || E'\n' ||
             '*Profissional:* ' || (select nome from public.profissionais where id = v_c.profissional_id) || E'\n' ||
-            '*Especialidade:* ' || (select nome from public.especialidades where id = v_c.especialidade_id) ||
+            case when v_rot = 'Exame' then '*Exame:* ' else '*Especialidade:* ' end ||
+            (select nome from public.especialidades where id = v_c.especialidade_id) ||
             case when btrim(v_txt2) <> '' then E'\n\n' || btrim(v_txt2) else '' end || E'\n\n' ||
             'Para confirmar, remarcar ou cancelar, é só mandar uma mensagem e escolher "Minhas consultas".' ||
             case when p_simular then E'\n\n_(Simulação: nada foi gravado.)_' else '' end);
-          return jsonb_build_object('respostas', to_jsonb(v_resp), 'estado', '{}'::jsonb, 'acao', 'encerrar',
-                                    'resumo', 'consulta ' || v_c.codigo || case when v_old.id is null then ' agendada' else ' remarcada' end);
+          return jsonb_build_object('respostas', to_jsonb(v_resp), 'estado', '{}'::jsonb, 'acao', 'encerrar', 'mascarar', v_mascarar,
+                                    'resumo', lower(v_rot) || ' ' || v_c.codigo || case when v_old.id is null then ' agendad' else ' remarcad' end ||
+                                    case when v_rot = 'Exame' then 'o' else 'a' end);
         exception when sqlstate '23505' or sqlstate '22023' then
           v_resp := v_resp || ('Que pena, esse horário não está mais disponível. Escolha outro, por favor.'::text);
           v_e := v_e - 'slot' || jsonb_build_object('pular', 0); v_etapa := 'horario';
@@ -4558,17 +4927,19 @@ begin
           update public.consultas set status = 'confirmada', status_em = now() where id = v_c.id returning * into v_c;
           perform privado.fn_agenda_evento(v_c, 'status');
         end if;
-        return jsonb_build_object('respostas', jsonb_build_array('✅ Presença confirmada para ' || privado.fn_data_br(v_c.inicio, v_fuso) ||
-                                    '. Até lá!'), 'estado', '{}'::jsonb, 'acao', 'encerrar', 'resumo', 'consulta ' || v_c.codigo || ' confirmada');
+        return jsonb_build_object('respostas', to_jsonb(v_resp || ('✅ Presença confirmada para ' || privado.fn_data_br(v_c.inicio, v_fuso) ||
+                                    '. Até lá!')), 'estado', '{}'::jsonb, 'acao', 'encerrar', 'resumo', 'consulta ' || v_c.codigo || ' confirmada');
       elsif v_num in (2, 3) then
         if v_c.inicio < now() + make_interval(hours => v_emp.assistente_cancelar_h) then
-          return jsonb_build_object('respostas', jsonb_build_array('Como a consulta é em menos de ' || v_emp.assistente_cancelar_h ||
+          return privado.fn_assistente_transferir(v_resp || ('Como a consulta é em menos de ' || v_emp.assistente_cancelar_h ||
                    ' hora(s), vou te encaminhar para a nossa equipe resolver. Aguarde um momento, por favor.'),
-                   'estado', '{}'::jsonb, 'acao', 'transferir');
+                   v_e || jsonb_build_object('etapa', v_etapa), 'Paciente quer ' || case when v_num = 2 then 'remarcar' else 'cancelar' end ||
+                   ' a consulta ' || v_c.codigo || ' em cima da hora', p_texto, v_fuso);
         end if;
         if v_num = 2 then
           v_e := jsonb_build_object('remarcar', v_c.id, 'esp', v_c.especialidade_id, 'conv', v_c.convenio_id,
-                                    'prof', v_c.profissional_id, 'nome', v_c.paciente_nome, 'nasc', v_c.paciente_nascimento, 'pular', 0);
+                                    'prof', v_c.profissional_id, 'nome', v_c.paciente_nome, 'nasc', v_c.paciente_nascimento, 'pular', 0,
+                                    'lgpd', v_e -> 'lgpd');
           v_etapa := 'horario';
         else
           v_etapa := 'cancelar';
@@ -4583,61 +4954,182 @@ begin
           exception when sqlstate '22023' then null;
           end;
         end if;
-        return jsonb_build_object('respostas', jsonb_build_array('Consulta cancelada. Se quiser marcar outra, é só mandar uma mensagem.'),
+        return jsonb_build_object('respostas', to_jsonb(v_resp || 'Consulta cancelada. Se quiser marcar outra, é só mandar uma mensagem.'::text),
                                   'estado', '{}'::jsonb, 'acao', 'encerrar', 'resumo', 'consulta cancelada');
       elsif v_num = 2 or v_txt in ('nao') then
-        v_resp := v_resp || ('Tudo bem, a consulta continua marcada.'::text); v_e := '{}'::jsonb; v_etapa := 'menu';
+        v_resp := v_resp || ('Tudo bem, a consulta continua marcada.'::text); v_e := v_e - 'consulta'; v_etapa := 'menu';
       else v_ok := false;
+      end if;
+    when 'preparo', 'info' then
+      v_opts := coalesce(v_e -> 'opts', '[]');
+      v_id := null;
+      if v_num between 1 and jsonb_array_length(v_opts) then
+        v_id := (v_opts ->> (v_num - 1))::uuid;
+      elsif v_etapa = 'info' then
+        v_id := privado.fn_assistente_resposta_base(p_empresa_id, v_txt);
+      else
+        v_ent := privado.fn_assistente_entender(p_empresa_id, v_txt, v_fuso);
+        if v_opts ? (v_ent ->> 'esp') then v_id := (v_ent ->> 'esp')::uuid; end if;
+      end if;
+      if v_id is null then v_ok := false;
+      else
+        if v_etapa = 'info' then
+          select k.resposta into v_txt2 from public.assistente_conhecimento k where k.id = v_id and k.empresa_id = p_empresa_id;
+        else
+          select '📋 *Preparo para ' || s.nome || E'*\n\n' || btrim(s.orientacoes) into v_txt2
+            from public.especialidades s where s.id = v_id and s.empresa_id = p_empresa_id;
+        end if;
+        v_resp := v_resp || coalesce(v_txt2, '');
+        v_e := v_e - 'opts'; v_etapa := 'menu';
       end if;
     else
       v_etapa := 'menu';
     end case;
   end if;
 
+  -- Frase solta (início, menu, depois do aceite): entende a intenção e já adianta as escolhas
+  if v_livre then
+    v_ent := privado.fn_assistente_entender(p_empresa_id, v_txt, v_fuso);
+    v_chave := v_ent ->> 'intencao';
+    v_ok := true;
+    if v_chave = 'atendente' then
+      return privado.fn_assistente_transferir(v_resp || v_equipe, v_e, 'Paciente pediu para falar com a equipe', p_texto, v_fuso);
+    elsif v_chave in ('cancelar', 'remarcar', 'confirmar', 'minhas') then
+      v_etapa := 'minhas';
+    elsif v_chave = 'preparo' then
+      v_etapa := 'preparo';
+      if v_ent ->> 'tipo' = 'exame' and exists (select 1 from public.especialidades
+                                                where id = (v_ent ->> 'esp')::uuid and btrim(coalesce(orientacoes, '')) <> '') then
+        select '📋 *Preparo para ' || s.nome || E'*\n\n' || btrim(s.orientacoes) into v_txt2
+          from public.especialidades s where s.id = (v_ent ->> 'esp')::uuid;
+        v_resp := v_resp || v_txt2; v_etapa := 'menu';
+      end if;
+    elsif v_chave = 'informacao' then
+      v_id := privado.fn_assistente_resposta_base(p_empresa_id, v_txt);
+      if v_id is not null then
+        v_resp := v_resp || (select k.resposta from public.assistente_conhecimento k where k.id = v_id);
+        v_etapa := 'menu';
+      elsif exists (select 1 from public.assistente_conhecimento where empresa_id = p_empresa_id and ativo) then
+        v_etapa := 'info';
+      else
+        v_resp := v_resp || ('Não tenho essa informação por aqui. Se quiser, escolha *Falar com um atendente* no menu.'::text);
+        v_etapa := 'menu';
+      end if;
+    elsif v_chave in ('agendar_consulta', 'agendar_exame') or v_ent ? 'esp' then
+      v_e := v_e || jsonb_build_object('tipo', coalesce(v_ent ->> 'tipo', case when v_chave = 'agendar_exame' then 'exame' else 'consulta' end),
+                                       'pular', 0)
+                 || jsonb_strip_nulls(jsonb_build_object('esp', v_ent -> 'esp', 'conv', v_ent -> 'conv', 'prof', v_ent -> 'prof',
+                                                         'dia', v_ent -> 'dia', 'periodo', v_ent -> 'periodo'));
+      v_etapa := 'especialidade';
+    elsif v_chave = 'agradecimento' and v_etapa = 'menu' then
+      return jsonb_build_object('respostas', to_jsonb(v_resp || 'Por nada! 😊 Sempre que precisar, é só mandar uma mensagem.'::text),
+                                'estado', '{}'::jsonb, 'acao', 'encerrar', 'resumo', 'paciente agradeceu');
+    elsif v_etapa = 'menu' and v_chave not in ('saudacao') and coalesce(p_estado ->> 'etapa', 'inicio') = 'menu' then
+      v_ok := false;    -- já estava no menu e não entendeu
+    else
+      v_etapa := 'menu';
+    end if;
+  elsif v_ok is false and v_txt !~ '^\d+$' and v_etapa not in ('nome', 'nascimento', 'cpf', 'lgpd') then
+    -- Fora das opções: o paciente mudou de assunto? ("quero cancelar", "onde fica", "falar com atendente")
+    v_ent := privado.fn_assistente_entender(p_empresa_id, v_txt, v_fuso);
+    v_chave := v_ent ->> 'intencao';
+    if v_chave = 'atendente' then
+      return privado.fn_assistente_transferir(v_resp || v_equipe, v_e || jsonb_build_object('etapa', v_etapa),
+        'Paciente pediu para falar com a equipe', p_texto, v_fuso);
+    elsif v_chave in ('cancelar', 'remarcar', 'confirmar', 'minhas') and v_etapa not in ('minhas', 'consulta', 'cancelar') then
+      v_e := jsonb_build_object('lgpd', v_e -> 'lgpd'); v_etapa := 'minhas'; v_ok := true;
+    elsif v_chave = 'informacao' and privado.fn_assistente_resposta_base(p_empresa_id, v_txt) is not null then
+      v_resp := v_resp || (select k.resposta from public.assistente_conhecimento k
+                           where k.id = privado.fn_assistente_resposta_base(p_empresa_id, v_txt));
+      v_resp := v_resp || ('Voltando ao que estávamos fazendo:'::text);
+      v_ok := true;
+    end if;
+  end if;
+
   -- Não entendeu: repete a pergunta; na 3ª vez seguida, passa para a equipe
   if v_ok is false then
     if coalesce((v_e ->> 'tent')::int, 0) >= 2 then
-      return jsonb_build_object('respostas', jsonb_build_array('Não consegui entender. Vou te encaminhar para a nossa equipe, aguarde um momento.'),
-                                'estado', '{}'::jsonb, 'acao', 'transferir');
+      return privado.fn_assistente_transferir(v_resp || 'Não consegui entender. Vou te encaminhar para a nossa equipe, aguarde um momento.'::text,
+        v_e || jsonb_build_object('etapa', v_etapa), 'O assistente não entendeu 3 respostas seguidas', p_texto, v_fuso);
     end if;
     v_e := v_e || jsonb_build_object('tent', coalesce((v_e ->> 'tent')::int, 0) + 1);
     v_resp := v_resp || ('Não entendi. 🙂 ' || case v_etapa
       when 'nome' then 'Envie só o nome completo do paciente, sem números.'
       when 'nascimento' then 'Envie a data no formato dia/mês/ano, por exemplo 25/03/1980.'
+      when 'cpf' then 'Envie os 11 números do CPF (ex.: 123.456.789-09). Se o paciente não tiver CPF, responda *NÃO TENHO*.'
+      when 'lgpd' then 'Responda *1* para concordar ou *2* se não concordar.'
+      when 'horario' then 'Responda com o número de um horário, ou escreva o dia que prefere (ex.: sexta de manhã).'
+      when 'menu' then 'Responda com o número de uma opção, ou escreva o que precisa (ex.: quero marcar cardiologista).'
       else 'Responda com o número de uma das opções.' end);
   else
     v_e := v_e - 'tent';
   end if;
 
-  -- 2) Mostra a pergunta da etapa (pula as que não têm escolha)
+  -- 2) Mostra a pergunta da etapa (pula as que não têm escolha ou já foram respondidas)
   <<mostrar>>
   loop
     v_guarda := v_guarda + 1;
-    exit when v_guarda > 8;
+    exit when v_guarda > 10;
     case v_etapa
+    when 'lgpd' then
+      v_resp := v_resp || ('🔒 Antes de começarmos: para agendar, vamos usar seus dados pessoais e de saúde (como nome, data de nascimento' ||
+        case when v_emp.assistente_exigir_cpf then ', CPF' else '' end ||
+        ' e os dados da consulta) *apenas para o seu atendimento*, conforme a LGPD.' ||
+        coalesce(E'\n\nPolítica de privacidade: ' || v_emp.assistente_privacidade_url, '') ||
+        E'\n\nVocê concorda?\n\n*1* - Concordo\n*2* - Não concordo' ||
+        E'\n\n_Se preferir, escreva "atendente" a qualquer momento._');
+      exit;
     when 'menu' then
-      v_resp := v_resp || (E'Como posso ajudar? Responda com o número:\n\n*1* - Agendar consulta\n' ||
-                           E'*2* - Minhas consultas (confirmar, remarcar ou cancelar)\n*3* - Falar com um atendente');
+      select coalesce(jsonb_agg(k.chave order by k.ordem), '[]'),
+             string_agg('*' || k.n || '* - ' || k.rotulo, E'\n' order by k.ordem)
+        into v_opts, v_lista
+      from (select k0.*, row_number() over (order by k0.ordem) as n from (values
+              (1, 'consulta', 'Agendar consulta', exists (select 1 from public.especialidades s where s.empresa_id = p_empresa_id and s.ativo
+                     and s.tipo = 'consulta' and exists (select 1 from public.profissionais p join public.agenda_grade g on g.profissional_id = p.id
+                                                         where p.especialidade_id = s.id and p.ativo))),
+              (2, 'exame', 'Agendar exame', exists (select 1 from public.especialidades s where s.empresa_id = p_empresa_id and s.ativo
+                     and s.tipo = 'exame' and exists (select 1 from public.profissionais p join public.agenda_grade g on g.profissional_id = p.id
+                                                      where p.especialidade_id = s.id and p.ativo))),
+              (3, 'minhas', 'Minhas consultas (confirmar, remarcar ou cancelar)', true),
+              (4, 'preparo', 'Preparo de exames', exists (select 1 from public.especialidades s where s.empresa_id = p_empresa_id and s.ativo
+                     and s.tipo = 'exame' and btrim(coalesce(s.orientacoes, '')) <> '')),
+              (5, 'info', 'Informações (endereço, horários, convênios)',
+                     exists (select 1 from public.assistente_conhecimento k where k.empresa_id = p_empresa_id and k.ativo)),
+              (6, 'atendente', 'Falar com um atendente', true)) k0(ordem, chave, rotulo, mostra)
+            where k0.mostra) k;
+      v_e := v_e || jsonb_build_object('opts', v_opts);
+      v_resp := v_resp || ('Como posso ajudar? Responda com o número:' || E'\n\n' || v_lista ||
+                           E'\n\n_Você também pode escrever o que precisa, por exemplo: "cardiologista sexta de manhã"._');
       exit;
     when 'especialidade' then
+      v_rot := coalesce(v_e ->> 'tipo', 'consulta');
+      if v_e ->> 'esp' is not null then
+        if exists (select 1 from public.especialidades s where s.id = (v_e ->> 'esp')::uuid and s.empresa_id = p_empresa_id and s.ativo) then
+          select s.tipo into v_rot from public.especialidades s where s.id = (v_e ->> 'esp')::uuid;
+          v_e := v_e || jsonb_build_object('tipo', v_rot); v_etapa := 'convenio'; continue mostrar;
+        end if;
+        v_e := v_e - 'esp';
+      end if;
       select coalesce(jsonb_agg(s.id order by s.nome), '[]'),
              string_agg('*' || x.n || '* - ' || s.nome, E'\n' order by s.nome), count(*)
         into v_opts, v_lista, v_n
       from (select s0.*, row_number() over (order by s0.nome) as n from public.especialidades s0
-            where s0.empresa_id = p_empresa_id and s0.ativo
+            where s0.empresa_id = p_empresa_id and s0.ativo and s0.tipo = v_rot
               and exists (select 1 from public.profissionais p join public.agenda_grade g on g.profissional_id = p.id
                           where p.especialidade_id = s0.id and p.ativo)) x
       join public.especialidades s on s.id = x.id;
       if v_n = 0 then
-        return jsonb_build_object('respostas', to_jsonb(v_resp || 'No momento não há agenda disponível por aqui. Vou te encaminhar para a nossa equipe.'::text),
-                                  'estado', '{}'::jsonb, 'acao', 'transferir');
+        return privado.fn_assistente_transferir(v_resp || ('No momento não há agenda de ' || case when v_rot = 'exame' then 'exames' else 'consultas' end ||
+          ' disponível por aqui. Vou te encaminhar para a nossa equipe.'), v_e || jsonb_build_object('etapa', v_etapa),
+          'Sem agenda de ' || v_rot || ' cadastrada no assistente', p_texto, v_fuso);
       elsif v_n = 1 then
         v_e := v_e || jsonb_build_object('esp', v_opts -> 0); v_etapa := 'convenio'; continue mostrar;
       end if;
       v_e := v_e || jsonb_build_object('opts', v_opts);
-      v_resp := v_resp || ('Qual *especialidade*?' || E'\n\n' || v_lista || v_fim);
+      v_resp := v_resp || (case when v_rot = 'exame' then 'Qual *exame*?' else 'Qual *especialidade*?' end || E'\n\n' || v_lista || v_fim);
       exit;
     when 'convenio' then
+      if v_e ? 'conv' then v_etapa := 'profissional'; continue mostrar; end if;
       select coalesce(jsonb_agg(c.id order by c.nome), '[]'), string_agg('*' || c.n || '* - ' || c.nome, E'\n' order by c.nome), count(*)
         into v_opts, v_lista, v_n
       from (select c0.*, row_number() over (order by c0.nome) as n from public.convenios c0
@@ -4649,6 +5141,13 @@ begin
       v_resp := v_resp || ('Qual o seu *convênio*?' || E'\n\n' || v_lista || v_fim);
       exit;
     when 'profissional' then
+      if v_e ? 'prof' then
+        if v_e ->> 'prof' is null or exists (select 1 from public.profissionais p where p.id = (v_e ->> 'prof')::uuid and p.ativo
+                                               and p.especialidade_id = (v_e ->> 'esp')::uuid) then
+          v_etapa := 'horario'; continue mostrar;
+        end if;
+        v_e := v_e - 'prof';
+      end if;
       select coalesce(jsonb_agg(p.id order by p.nome), '[]'), string_agg('*' || (p.n + 1) || '* - ' || p.nome, E'\n' order by p.nome), count(*)
         into v_opts, v_lista, v_n
       from (select p0.*, row_number() over (order by p0.nome) as n from public.profissionais p0
@@ -4659,10 +5158,10 @@ begin
                    or exists (select 1 from public.profissional_convenios pc where pc.profissional_id = p0.id
                               and pc.convenio_id = (v_e ->> 'conv')::uuid))) p;
       if v_n = 0 then
-        return jsonb_build_object('respostas', to_jsonb(v_resp || 'Não encontrei profissional dessa especialidade para o seu convênio. Vou te encaminhar para a nossa equipe.'::text),
-                                  'estado', '{}'::jsonb, 'acao', 'transferir');
+        return privado.fn_assistente_transferir(v_resp || 'Não encontrei profissional dessa especialidade para o seu convênio. Vou te encaminhar para a nossa equipe.'::text,
+          v_e || jsonb_build_object('etapa', v_etapa), 'Sem profissional para a especialidade e o convênio escolhidos', p_texto, v_fuso);
       elsif v_n = 1 then
-        v_e := v_e || jsonb_build_object('prof', v_opts -> 0, 'pular', 0, 'dia', null); v_etapa := 'horario'; continue mostrar;
+        v_e := v_e || jsonb_build_object('prof', v_opts -> 0, 'pular', 0); v_etapa := 'horario'; continue mostrar;
       end if;
       v_e := v_e || jsonb_build_object('opts', jsonb_build_array(null) || v_opts);
       v_resp := v_resp || ('Com qual *profissional*?' || E'\n\n*1* - Primeiro horário disponível (qualquer profissional)\n' || v_lista || v_fim);
@@ -4675,44 +5174,69 @@ begin
         v_de := greatest(v_de, v_dia::timestamp at time zone v_fuso);
         v_ate := least(v_ate, ((v_dia + 1)::timestamp at time zone v_fuso) - interval '1 second');
       end if;
-      select coalesce(jsonb_agg(jsonb_build_object('p', l.profissional_id, 'i', l.inicio) order by l.inicio, l.profissional), '[]'),
-             string_agg('*' || l.n || '* - ' || privado.fn_data_br(l.inicio, v_fuso) ||
-                        case when (v_e ->> 'prof') is null then ' · ' || l.profissional else '' end, E'\n' order by l.inicio, l.profissional),
+      select coalesce(jsonb_agg(jsonb_build_object('p', l.profissional_id, 'i', l.inicio) order by l.n), '[]'),
+             string_agg('*' || (l.n - coalesce((v_e ->> 'pular')::int, 0)) || '* - ' || privado.fn_data_br(l.inicio, v_fuso) ||
+                        case when (v_e ->> 'prof') is null then ' · ' || l.profissional else '' end, E'\n' order by l.n),
              count(*)
         into v_opts, v_lista, v_n
       from (select f.*, row_number() over (order by f.inicio, f.profissional) as n
             from privado.fn_agenda_livres(p_empresa_id, (v_e ->> 'esp')::uuid, (v_e ->> 'prof')::uuid, (v_e ->> 'conv')::uuid,
-                                          v_de, v_ate, 5, coalesce((v_e ->> 'pular')::int, 0)) f) l;
+                                          v_de, v_ate, 200, 0) f
+            where v_e ->> 'periodo' is null
+               or (v_e ->> 'periodo' = 'manha' and extract(hour from f.inicio at time zone v_fuso) < 12)
+               or (v_e ->> 'periodo' = 'tarde' and extract(hour from f.inicio at time zone v_fuso) between 12 and 17)
+               or (v_e ->> 'periodo' = 'noite' and extract(hour from f.inicio at time zone v_fuso) >= 18)) l
+      where l.n > coalesce((v_e ->> 'pular')::int, 0) and l.n <= coalesce((v_e ->> 'pular')::int, 0) + 5;
       if v_n = 0 then
         if coalesce((v_e ->> 'pular')::int, 0) > 0 then
           v_resp := v_resp || ('Não há mais horários nesse período. Veja os primeiros de novo:'::text);
           v_e := v_e || jsonb_build_object('pular', 0); continue mostrar;
+        elsif v_e ->> 'periodo' is not null then
+          v_resp := v_resp || ('Não há horários livres ' || case v_e ->> 'periodo' when 'manha' then 'pela manhã' when 'tarde' then 'à tarde' else 'à noite' end ||
+                               case when v_dia is not null then ' em ' || to_char(v_dia, 'DD/MM') else '' end || '. Veja os outros disponíveis:');
+          v_e := v_e - 'periodo'; continue mostrar;
         elsif v_dia is not null then
           v_resp := v_resp || ('Não há horários livres em ' || to_char(v_dia, 'DD/MM') || '. Veja os próximos disponíveis:');
-          v_e := v_e || jsonb_build_object('dia', null); continue mostrar;
+          v_e := v_e - 'dia'; continue mostrar;
         end if;
-        return jsonb_build_object('respostas', to_jsonb(v_resp || ('Não há horários livres nos próximos ' || v_emp.assistente_dias ||
-                                  ' dias. Vou te encaminhar para a nossa equipe.')), 'estado', '{}'::jsonb, 'acao', 'transferir');
+        return privado.fn_assistente_transferir(v_resp || ('Não há horários livres nos próximos ' || v_emp.assistente_dias ||
+                                  ' dias. Vou te encaminhar para a nossa equipe.'), v_e || jsonb_build_object('etapa', v_etapa),
+                                  'Sem horários livres no período do assistente', p_texto, v_fuso);
       end if;
       v_e := v_e || jsonb_build_object('opts', v_opts);
-      v_resp := v_resp || ('Escolha o *horário*' || case when v_dia is not null then ' (' || to_char(v_dia, 'DD/MM') || ')' else '' end ||
-                           E':\n\n' || v_lista || E'\n\n*9* - Ver mais horários\nOu envie uma data (ex.: ' ||
-                           to_char((now() at time zone v_fuso)::date + 7, 'DD/MM') || ') para ver outro dia.' || v_fim);
+      v_resp := v_resp || ('Escolha o *horário*' ||
+                           case when v_dia is not null or v_e ->> 'periodo' is not null then ' (' ||
+                             concat_ws(', ', to_char(v_dia, 'DD/MM'),
+                               case v_e ->> 'periodo' when 'manha' then 'manhã' when 'tarde' then 'tarde' when 'noite' then 'noite' end) || ')'
+                           else '' end ||
+                           E':\n\n' || v_lista || E'\n\n*9* - Ver mais horários\nOu escreva o dia que prefere (ex.: ' ||
+                           to_char((now() at time zone v_fuso)::date + 7, 'DD/MM') || ' ou "sexta à tarde").' || v_fim);
+      exit;
+    when 'quem' then
+      v_resp := v_resp || (E'O atendimento é para você?\n\n*1* - Sim, para mim\n*2* - Para outra pessoa (filho, mãe, pai…)'::text || v_fim);
       exit;
     when 'nome' then
-      v_resp := v_resp || ('Para quem é a consulta? Envie o *nome completo* do paciente.'::text);
+      v_resp := v_resp || (case when (v_e ->> 'outro')::boolean then 'Qual o *nome completo* do paciente?'
+                                else 'Qual o seu *nome completo*?' end);
       exit;
     when 'nascimento' then
-      v_resp := v_resp || ('Qual a *data de nascimento* do paciente? (ex.: 25/03/1980)'::text);
+      v_resp := v_resp || (case when (v_e ->> 'outro')::boolean then 'Qual a *data de nascimento* do paciente? (ex.: 25/03/1980)'
+                                else 'Qual a sua *data de nascimento*? (ex.: 25/03/1980)' end);
+      exit;
+    when 'cpf' then
+      v_resp := v_resp || (case when (v_e ->> 'outro')::boolean then 'Qual o *CPF* do paciente?' else 'Qual o seu *CPF*?' end ||
+                           E' Usamos só para localizar o cadastro.\n\n_Se o paciente não tiver CPF, responda NÃO TENHO._');
       exit;
     when 'confirmar' then
+      select case when s.tipo = 'exame' then 'Exame' else 'Especialidade' end into v_rot from public.especialidades s where s.id = (v_e ->> 'esp')::uuid;
       v_resp := v_resp || (case when v_e ? 'remarcar' then 'Confira a *remarcação*:' else 'Confira os dados:' end || E'\n\n' ||
-        '*Especialidade:* ' || coalesce((select nome from public.especialidades where id = (v_e ->> 'esp')::uuid), '') || E'\n' ||
+        '*' || coalesce(v_rot, 'Especialidade') || ':* ' || coalesce((select nome from public.especialidades where id = (v_e ->> 'esp')::uuid), '') || E'\n' ||
         '*Profissional:* ' || coalesce((select nome from public.profissionais where id = (v_e -> 'slot' ->> 'p')::uuid), '') || E'\n' ||
         '*Data:* ' || privado.fn_data_br((v_e -> 'slot' ->> 'i')::timestamptz, v_fuso) || E'\n' ||
         coalesce('*Convênio:* ' || (select nome from public.convenios where id = (v_e ->> 'conv')::uuid) || E'\n', '') ||
         '*Paciente:* ' || coalesce(v_e ->> 'nome', '') ||
         coalesce(' (' || to_char((v_e ->> 'nasc')::date, 'DD/MM/YYYY') || ')', '') ||
+        coalesce(E'\n*CPF:* ***.' || substr(v_e ->> 'cpf', 4, 3) || '.' || substr(v_e ->> 'cpf', 7, 3) || '-**', '') ||
         E'\n\n*1* - Confirmar\n*2* - Escolher outro horário' || v_fim);
       exit;
     when 'minhas' then
@@ -4729,7 +5253,7 @@ begin
       join public.profissionais p on p.id = c.profissional_id;
       if v_n = 0 then
         v_resp := v_resp || ('Não encontrei consultas futuras marcadas para este número.'::text);
-        v_e := '{}'::jsonb; v_etapa := 'menu'; continue mostrar;
+        v_e := v_e - 'opts'; v_etapa := 'menu'; continue mostrar;
       end if;
       v_e := v_e || jsonb_build_object('opts', v_opts);
       v_resp := v_resp || ('Suas *consultas*:' || E'\n\n' || v_lista || E'\n\nResponda com o número da consulta.' || v_fim);
@@ -4745,17 +5269,40 @@ begin
       v_resp := v_resp || ('Tem certeza de que deseja *cancelar* a consulta de ' || privado.fn_data_br(v_c.inicio, v_fuso) ||
                            E'?\n\n*1* - Sim, cancelar\n*2* - Não');
       exit;
+    when 'preparo' then
+      select coalesce(jsonb_agg(x.id order by x.nome), '[]'), string_agg('*' || x.n || '* - ' || x.nome, E'\n' order by x.nome), count(*)
+        into v_opts, v_lista, v_n
+      from (select s.id, s.nome, row_number() over (order by s.nome) as n from public.especialidades s
+            where s.empresa_id = p_empresa_id and s.ativo and s.tipo = 'exame' and btrim(coalesce(s.orientacoes, '')) <> '') x;
+      if v_n = 0 then
+        v_resp := v_resp || ('Ainda não há orientações de preparo cadastradas. Se quiser, fale com um atendente.'::text);
+        v_etapa := 'menu'; continue mostrar;
+      end if;
+      v_e := v_e || jsonb_build_object('opts', v_opts);
+      v_resp := v_resp || ('Preparo de qual *exame*?' || E'\n\n' || v_lista || v_fim);
+      exit;
+    when 'info' then
+      select coalesce(jsonb_agg(x.id order by x.titulo), '[]'), string_agg('*' || x.n || '* - ' || x.titulo, E'\n' order by x.titulo), count(*)
+        into v_opts, v_lista, v_n
+      from (select k.id, k.titulo, row_number() over (order by k.titulo) as n from public.assistente_conhecimento k
+            where k.empresa_id = p_empresa_id and k.ativo) x;
+      if v_n = 0 then v_etapa := 'menu'; continue mostrar; end if;
+      v_e := v_e || jsonb_build_object('opts', v_opts);
+      v_resp := v_resp || ('Sobre o que você quer saber?' || E'\n\n' || v_lista || v_fim);
+      exit;
     else
       v_etapa := 'menu';
     end case;
   end loop;
 
-  return jsonb_build_object('respostas', to_jsonb(v_resp), 'estado', v_e || jsonb_build_object('etapa', v_etapa), 'acao', v_acao);
+  return jsonb_build_object('respostas', to_jsonb(v_resp), 'estado', v_e || jsonb_build_object('etapa', v_etapa), 'acao', v_acao,
+                            'mascarar', v_mascarar);
 end $$;
 
 -- Chamado a cada mensagem do paciente (antes do menu de boas-vindas). true = o assistente cuidou da mensagem.
 -- Só conversa nova (fila geral, sem equipe e sem menu) ou já com o assistente; parou quando alguém assumiu ou transferiu.
-create or replace function privado.fn_processar_assistente(p_atendimento_id uuid, p_texto text)
+drop function if exists privado.fn_processar_assistente(uuid, text);
+create or replace function privado.fn_processar_assistente(p_atendimento_id uuid, p_texto text, p_mensagem_id uuid default null)
 returns boolean language plpgsql security definer set search_path = '' as $$
 declare
   v_at     public.atendimentos;
@@ -4763,6 +5310,7 @@ declare
   v_estado jsonb;
   v_r      jsonb;
   v_txt    text;
+  v_urg    boolean;
 begin
   select * into v_at from public.atendimentos where id = p_atendimento_id for update;
   if not found or v_at.status <> 'pendente' or v_at.usuario_id is not null then return false; end if;
@@ -4780,6 +5328,12 @@ begin
   select estado into v_estado from public.assistente_sessoes where atendimento_id = p_atendimento_id;
   v_r := privado.fn_assistente_passo(v_at.empresa_id, v_at.contato_id, v_estado, p_texto, false, p_atendimento_id);
   v_txt := array_to_string(array(select jsonb_array_elements_text(v_r -> 'respostas')), E'\n\n');
+  -- CPF digitado pelo paciente: a mensagem fica gravada com o número mascarado (o completo vai só para a consulta)
+  if coalesce((v_r ->> 'mascarar')::boolean, false) and p_mensagem_id is not null then
+    update public.mensagens set conteudo = privado.fn_mascarar_cpf(conteudo) where id = p_mensagem_id;
+    update public.atendimentos set ultima_mensagem = left(privado.fn_mascarar_cpf(ultima_mensagem), 280)
+     where id = p_atendimento_id and ultima_mensagem_id = p_mensagem_id;
+  end if;
   if btrim(coalesce(v_txt, '')) <> '' then
     insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, conteudo, status_leitura)
     values (p_atendimento_id, 'atendente', v_emp.assistente_nome, left(v_txt, 4096), 'pendente');
@@ -4787,9 +5341,21 @@ begin
 
   if v_r ->> 'acao' = 'transferir' then
     delete from public.assistente_sessoes where atendimento_id = p_atendimento_id;
-    perform privado.fn_registrar_sistema(p_atendimento_id, 'Assistente virtual encaminhou a conversa para a equipe');
+    v_urg := coalesce((v_r ->> 'urgente')::boolean, false);
+    perform privado.fn_registrar_sistema(p_atendimento_id,
+      case when v_urg then 'URGENTE: assistente virtual encaminhou a conversa para a equipe'
+           else 'Assistente virtual encaminhou a conversa para a equipe' end
+      || coalesce(' · ' || (v_r ->> 'motivo'), ''));
     update public.atendimentos set assistente_status = 'transferido',
-           departamento_id = coalesce(v_emp.assistente_departamento_id, departamento_id)
+           assistente_resumo = left(nullif(btrim(v_r ->> 'resumo'), ''), 2000),
+           prioridade = case when v_urg then 2 else prioridade end,
+           departamento_id = case when v_urg
+             then coalesce(v_emp.assistente_urgente_departamento_id, v_emp.assistente_departamento_id, departamento_id)
+             else coalesce(v_emp.assistente_departamento_id, departamento_id) end,
+           -- urgência sem equipe definida: não passa pelo menu de boas-vindas
+           menu_status = case when v_urg and coalesce(v_emp.assistente_urgente_departamento_id,
+                                v_emp.assistente_departamento_id, departamento_id) is null
+                              then 'desistiu' else menu_status end
      where id = p_atendimento_id;
     return false;     -- segue o fluxo normal (menu, expediente, distribuição, aviso de fila)
   elsif v_r ->> 'acao' = 'encerrar' then
@@ -4889,7 +5455,9 @@ grant update (nome, saudacao_automatica, fila_mensagem, fila_intervalo_min,
               alerta_espera_min, optout_mensagem, optin_mensagem, mensagem_encerramento,
               mensagem_transferencia, alta_demanda_limite, alta_demanda_mensagem,
               assistente_ativo, assistente_nome, assistente_saudacao, assistente_dias, assistente_antecedencia_h,
-              assistente_cancelar_h, assistente_espera_min, assistente_departamento_id) on public.empresas to authenticated;
+              assistente_cancelar_h, assistente_espera_min, assistente_departamento_id,
+              assistente_lgpd, assistente_privacidade_url, assistente_exigir_cpf, assistente_emergencia,
+              assistente_urgente_departamento_id) on public.empresas to authenticated;
 grant select                        on public.menu_opcoes to authenticated;
 grant select, delete                on public.feriados to authenticated;
 grant insert (data, nome, anual), update (data, nome, anual) on public.feriados to authenticated;
@@ -4897,7 +5465,11 @@ grant select                        on public.config_registros to authenticated;
 -- Agenda: toda a empresa lê; gestores cadastram (políticas); consultas só pelas RPCs
 grant select, delete on public.especialidades, public.convenios, public.profissionais, public.profissional_convenios,
                         public.agenda_grade, public.agenda_bloqueios to authenticated;
-grant insert (nome, orientacoes, ativo), update (nome, orientacoes, ativo) on public.especialidades to authenticated;
+grant insert (nome, orientacoes, ativo, tipo, sinonimos), update (nome, orientacoes, ativo, tipo, sinonimos)
+  on public.especialidades to authenticated;
+grant select, delete on public.assistente_conhecimento to authenticated;
+grant insert (titulo, palavras, resposta, ativo), update (titulo, palavras, resposta, ativo)
+  on public.assistente_conhecimento to authenticated;
 grant insert (nome, ativo), update (nome, ativo) on public.convenios to authenticated;
 grant insert (nome, registro, especialidade_id, ativo), update (nome, registro, especialidade_id, ativo) on public.profissionais to authenticated;
 grant insert (profissional_id, convenio_id) on public.profissional_convenios to authenticated;
@@ -5029,7 +5601,7 @@ grant execute on function
   public.cancelar_agendamento(uuid),
   public.anonimizar_contato(uuid),
   public.agenda_horarios_livres(uuid, uuid, uuid, date),
-  public.marcar_consulta(uuid, uuid, timestamptz, uuid, text, date, text, uuid),
+  public.marcar_consulta(uuid, uuid, timestamptz, uuid, text, date, text, uuid, text),
   public.cancelar_consulta(uuid, text), public.definir_status_consulta(uuid, text),
   public.remarcar_consulta(uuid, uuid, timestamptz), public.simular_assistente(jsonb, text)
 to authenticated;
@@ -5074,6 +5646,7 @@ alter table public.midias_remover        enable row level security;  -- sem pol�
 alter table public.mensagens_favoritas   enable row level security;
 alter table public.lembretes             enable row level security;
 alter table public.especialidades        enable row level security;
+alter table public.assistente_conhecimento enable row level security;
 alter table public.convenios             enable row level security;
 alter table public.profissionais         enable row level security;
 alter table public.profissional_convenios enable row level security;
@@ -5124,7 +5697,8 @@ begin
                                'agendamento_destinos','pausas_registro','pausas_escala','presencas',
                                'feriados','config_registros','menu_opcoes','perfis_acesso','modelos_pedidos','push_inscricoes',
                                'lembretes','pausas_dispensas','especialidades','convenios','profissionais',
-                               'profissional_convenios','agenda_grade','agenda_bloqueios','consultas')
+                               'profissional_convenios','agenda_grade','agenda_bloqueios','consultas',
+                               'assistente_conhecimento')
   loop
     execute format('drop policy if exists %I on public.%I', p.policyname, p.tablename);
   end loop;
@@ -5323,6 +5897,15 @@ create policy registros_lgpd_select on public.registros_lgpd for select to authe
   using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_admin()));
 
 -- AGENDA (cadastros): a empresa toda lê; administradores e supervisores cadastram
+create policy assistente_conhecimento_select on public.assistente_conhecimento for select to authenticated
+  using (empresa_id = (select privado.fn_empresa_atual()));
+create policy assistente_conhecimento_insert on public.assistente_conhecimento for insert to authenticated
+  with check (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_gestor()));
+create policy assistente_conhecimento_update on public.assistente_conhecimento for update to authenticated
+  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_gestor()))
+  with check (empresa_id = (select privado.fn_empresa_atual()));
+create policy assistente_conhecimento_delete on public.assistente_conhecimento for delete to authenticated
+  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_gestor()));
 create policy especialidades_select on public.especialidades for select to authenticated
   using (empresa_id = (select privado.fn_empresa_atual()));
 create policy especialidades_insert on public.especialidades for insert to authenticated

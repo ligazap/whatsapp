@@ -108,7 +108,7 @@ avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy co
 
 ### Testes (rode antes de todo commit que mexa no código)
 ```bash
-tests/sql/run.sh                 # banco: 306 de segurança + 219 de integração (Postgres local do hook)
+tests/sql/run.sh                 # banco: 306 de segurança + 239 de integração (Postgres local do hook)
 cd backend && npm test           # webhook: 55 testes, com Supabase falso e Meta simulada
 ```
 O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem.
@@ -462,3 +462,13 @@ select jobname, schedule, active from cron.job;
   expira por `fn_expirar_assistente` em `fn_automacoes`. Caixa de saída `agenda_eventos` (sem acesso do painel; a
   integração lê com service_role e marca `processado_em`). Aba Agenda (`js/agenda.js`), botão "Marcar consulta" no chat e
   Configurações → Agenda e assistente (`js/config/agenda.js`, com simulador). Contrato: `docs/INTEGRACAO-AGENDA.md`.
+- ✅ Assistente, fase 1 (dez/2026, tudo por regras e gratuito): aceite da LGPD (`empresas.assistente_lgpd`, `_privacidade_url`;
+  `contatos.consentimento_lgpd_em` + `registros_lgpd` ação `consentimento`; o pedido original segue depois do aceite), triagem de
+  emergência em toda mensagem (`privado.fn_assistente_emergencia`: SAMU 192 / CVV 188, transferência urgente para
+  `assistente_urgente_departamento_id`, `atendimentos.prioridade = 2` no topo da fila e da distribuição), frases soltas
+  (`privado.fn_assistente_entender`: intenção, especialidade por nome/`especialidades.sinonimos`, convênio, profissional, dia e
+  período), base de conhecimento (`assistente_conhecimento`, gestores gravam; só responde com o texto cadastrado), exames
+  (`especialidades.tipo`) e preparo, "para quem é" (`consultas.para_outra_pessoa`), CPF opcional (`empresas.assistente_exigir_cpf`,
+  `privado.fn_cpf_valido`/`fn_mascarar_cpf`; mensagem do paciente regravada mascarada; `consultas.paciente_cpf` apagado por
+  `trg_consultas_limpar_cpf` quando a consulta termina) e resumo para a equipe (`atendimentos.assistente_resumo`, faixa no topo do
+  chat, selo URGENTE na lista). `fn_processar_assistente(atendimento, texto, mensagem_id)`.

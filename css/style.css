@@ -773,6 +773,7 @@ body.modo-transcricao #painel-lista, body.modo-transcricao #painel-chat, body.mo
 /* Configurações: cadastros */
 .cad-linha { display: flex; align-items: center; gap: .6rem; padding: .45rem .5rem; border-radius: 8px; }
 .cad-linha:hover { background: rgb(var(--cor-elevado)); }
+.selo-exame { display: inline-block; font-size: .65rem; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; padding: 0 .35rem; border-radius: 4px; background: rgb(var(--cor-avatar) / .12); color: rgb(var(--cor-avatar)); vertical-align: 1px; }
 .cad-cartao { border: 1px solid rgb(var(--cor-borda)); border-radius: 10px; padding: .7rem; }
 .cad-cor { width: 36px; height: 32px; border-radius: 6px; border: 1px solid rgb(var(--cor-borda)); padding: 2px; background: transparent; cursor: pointer; flex-shrink: 0; }
 
@@ -918,6 +919,7 @@ body.modo-transcricao #painel-lista, body.modo-transcricao #painel-chat, body.mo
 .config-bloco { border: 1px solid rgb(var(--cor-borda)); border-radius: 12px; padding: 1rem 1.1rem; background: rgb(var(--cor-painel)); }
 .config-bloco-topo { margin-bottom: .8rem; }
 .config-bloco-topo h5 { font-size: .95rem; font-weight: 650; }
+.config-subtitulo { font-size: .78rem; font-weight: 650; text-transform: uppercase; letter-spacing: .03em; color: rgb(var(--cor-suave)); padding-top: .75rem; margin-top: .25rem; border-top: 1px solid rgb(var(--cor-borda)); }
 .config-bloco-topo p { font-size: .78rem; color: rgb(var(--cor-suave)); margin-top: .2rem; line-height: 1.45; }
 .config-salvar { display: flex; justify-content: flex-end; position: sticky; bottom: -2rem; padding: .8rem 0 .2rem;
   background: linear-gradient(to top, rgb(var(--cor-painel)) 70%, transparent); }
@@ -1576,3 +1578,14 @@ body.modo-transcricao #painel-lista, body.modo-transcricao #painel-chat, body.mo
 .sim-robo { align-self: flex-start; background: rgb(var(--cor-bolha-entrada)); color: rgb(var(--cor-texto)); }
 .sim-sistema { align-self: center; max-width: 95%; background: rgb(var(--cor-painel) / .85); color: rgb(var(--cor-suave)); font-size: .72rem; text-align: center; }
 @media (max-width: 640px) { .consulta-linha { flex-wrap: wrap; } .consulta-acoes { max-width: none; width: 100%; justify-content: flex-start; } }
+
+/* Assistente: selo de urgência (triagem) e resumo deixado para a equipe */
+.selo-urgente { display: inline-block; font-size: .62rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; padding: 0 .35rem; border-radius: 4px; background: rgb(var(--cor-perigo)); color: #fff; vertical-align: 1px; line-height: 1.35; }
+.resumo-assistente { display: flex; align-items: flex-start; gap: .6rem; margin: .5rem .75rem 0; padding: .55rem .7rem; border-radius: 10px; background: rgb(var(--cor-painel)); border: 1px solid rgb(var(--cor-borda)); border-left: 3px solid rgb(var(--cor-destaque)); box-shadow: 0 1px 2px rgb(0 0 0 / .06); }
+.resumo-assistente.urgente { border-left-color: rgb(var(--cor-perigo)); }
+.resumo-assistente-icone { color: rgb(var(--cor-destaque)); margin-top: .1rem; }
+.resumo-assistente.urgente .resumo-assistente-icone { color: rgb(var(--cor-perigo)); }
+.resumo-assistente-titulo { font-size: .75rem; font-weight: 650; color: rgb(var(--cor-suave)); }
+.resumo-assistente-texto { font-size: .82rem; white-space: pre-line; max-height: 7.5rem; overflow-y: auto; color: rgb(var(--cor-texto)); }
+.consulta-cpf { display: inline-flex; align-items: center; gap: .25rem; font-size: .72rem; padding: 0 .4rem; border-radius: 4px; background: rgb(var(--cor-elevado)); color: rgb(var(--cor-suave)); font-variant-numeric: tabular-nums; }
+.consulta-cpf:hover { color: rgb(var(--cor-texto)); }

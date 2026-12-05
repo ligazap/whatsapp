@@ -44,7 +44,7 @@ import {
 // ---------------------------------------------------------------------------
 const CAMPOS_ATENDIMENTO = `
   id, codigo_ticket, status, contato_id, canal_id, departamento_id, usuario_id,
-  ultima_mensagem, ultima_mensagem_em, ultima_msg_cliente_em, entrou_fila_em, ultima_remetente, ultima_status, ultima_mensagem_id, assumido_em, primeiro_atendimento_em, variaveis, nps_status, nps_nota, nao_lidas, assistente_status, criado_em, atualizado_em, encerrado_em,
+  ultima_mensagem, ultima_mensagem_em, ultima_msg_cliente_em, entrou_fila_em, ultima_remetente, ultima_status, ultima_mensagem_id, assumido_em, primeiro_atendimento_em, variaveis, nps_status, nps_nota, nao_lidas, assistente_status, prioridade, assistente_resumo, criado_em, atualizado_em, encerrado_em,
   contato:contatos ( id, nome, ddi, numero_telefone, email, observacoes, opt_out_em ),
   canal:canais ( id, nome, numero_whatsapp ),
   departamento:departamentos ( id, nome, cor_identificacao ),
@@ -337,6 +337,9 @@ function preencherFiltros() {
 // ---------------------------------------------------------------------------
 // Lista / caixa de entrada
 // ---------------------------------------------------------------------------
+/** Marcada como urgente pela triagem do assistente (sinais de emergência): vai ao topo e ganha selo. */
+const urgente = (a) => a.prioridade === 2 && a.status !== 'encerrado';
+
 /** Conversa sendo atendida pelo assistente virtual (agendamento): fica fora da fila até ele passar para a equipe. */
 const comAssistente = (a) => a.status === 'pendente' && a.assistente_status === 'conversando';
 
@@ -421,7 +424,7 @@ function renderizarLista() {
     .map((g) => {
       const fix = fixadas();
       const itens = filtrados.filter(g.filtro)
-        .sort((x, y) => (fix.includes(y.id) - fix.includes(x.id)) || (dataOrdem(y) - dataOrdem(x)));
+        .sort((x, y) => (fix.includes(y.id) - fix.includes(x.id)) || (urgente(y) - urgente(x)) || (dataOrdem(y) - dataOrdem(x)));
       if (!itens.length && (buscando || ['outros', 'assistente', 'encerrados'].includes(g.id))) return '';
       const recolhido = recolhidos.has(g.id) && !buscando;
       return `
@@ -482,7 +485,7 @@ function htmlItemLista(a, grupo) {
       </div>
       <div class="flex-1 min-w-0">
         <div class="item-linha">
-          <span class="item-nome truncate">${escaparHtml(nome)}</span>
+          <span class="item-nome truncate">${urgente(a) ? '<span class="selo-urgente">Urgente</span> ' : ''}${escaparHtml(nome)}</span>
           <span class="item-hora" title="Horário da última mensagem">${escaparHtml(formatarHora(a.ultima_mensagem_em || a.criado_em))}</span>
         </div>
         <div class="item-linha mt-0.5">
@@ -721,6 +724,17 @@ function upsertMensagem(m, forcarRolagem = false) {
 const podeResponder = (a) =>
   a?.status === 'ativo' && (a.usuario_id === estado.perfil.id || ehGestor());
 
+/** Resumo que o assistente deixou ao passar a conversa para a equipe (CPF já vem mascarado do banco). */
+const resumosOcultos = new Set();
+function renderizarResumoAssistente(a) {
+  const ver = Boolean(a.assistente_resumo) && a.status !== 'encerrado' && !resumosOcultos.has(a.id);
+  mostrar('resumo-assistente', ver);
+  if (!ver) return;
+  $('resumo-assistente-texto').textContent = a.assistente_resumo;
+  mostrar('resumo-urgente', urgente(a));
+  $('resumo-assistente').classList.toggle('urgente', urgente(a));
+}
+
 function renderizarCabecalho() {
   const a = atual();
   if (!a) return;
@@ -734,6 +748,7 @@ function renderizarCabecalho() {
   const situacao = { pendente: 'Em espera', ativo: 'Em atendimento', encerrado: 'Encerrado' }[a.status] ?? a.status;
   $('chat-chips').innerHTML = escaparHtml(`${a.departamento?.nome ?? 'Fila geral'} · ${situacao} · ${a.codigo_ticket}`)
     + (a.contato?.opt_out_em ? ` · ${ic('proibido')}não recebe mensagens programadas` : '');
+  renderizarResumoAssistente(a);
 
   mostrar('btn-assumir', a.status === 'pendente');
   mostrar('btn-transferir', a.status !== 'encerrado');
@@ -2015,6 +2030,7 @@ function vincularEventos() {
   $('filtro-canal').addEventListener('change', (ev) => { estado.filtroCanal = ev.target.value; renderizarLista(); });
 
   $('btn-novo-atendimento').addEventListener('click', () => abrirModalAtendimento());
+  $('resumo-assistente-fechar').addEventListener('click', () => { resumosOcultos.add(estado.selecionadoId); mostrar('resumo-assistente', false); });
   $('btn-assumir').addEventListener('click', acaoAssumir);
   $('btn-assumir-rodape').addEventListener('click', acaoAssumir);
   $('btn-encerrar').addEventListener('click', acaoEncerrar);

@@ -2,7 +2,8 @@
  * config/agenda.js
  * Configurações → Agenda e assistente (administradores e supervisores):
  *   • assistente virtual (liga/desliga e regras; só administrador grava) e simulador de conversa;
- *   • especialidades, convênios, profissionais (convênios aceitos e grade semanal) e bloqueios.
+ *   • privacidade (aceite da LGPD, CPF), triagem de emergência e base de conhecimento;
+ *   • especialidades e exames, convênios, profissionais (convênios aceitos e grade semanal) e bloqueios.
  * Os cadastros gravam na hora (como os feriados). As regras ficam no banco (fn_assistente_passo).
  */
 import { supabase } from '../supabase-client.js';
@@ -12,7 +13,7 @@ import { limpar } from './alteracoes.js';
 const $ = (id) => document.getElementById(id);
 let ctx = null;
 let pronto = false;
-let d = { esp: [], conv: [], prof: [], pc: [], grade: [], bloq: [] };
+let d = { esp: [], conv: [], prof: [], pc: [], grade: [], bloq: [], con: [] };
 let simEstado = null;
 
 const DIAS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
@@ -35,17 +36,18 @@ async function executar(promessa, ok) {
 }
 
 async function recarregar() {
-  const [esp, conv, prof, pc, grade, bloq] = await Promise.all([
-    supabase.from('especialidades').select('id, nome, orientacoes, ativo').order('nome'),
+  const [esp, conv, prof, pc, grade, bloq, con] = await Promise.all([
+    supabase.from('especialidades').select('id, nome, orientacoes, ativo, tipo, sinonimos').order('nome'),
     supabase.from('convenios').select('id, nome, ativo').order('nome'),
     supabase.from('profissionais').select('id, nome, registro, especialidade_id, ativo').order('nome'),
     supabase.from('profissional_convenios').select('profissional_id, convenio_id'),
     supabase.from('agenda_grade').select('id, profissional_id, dia_semana, hora_inicio, hora_fim, duracao_min').order('dia_semana').order('hora_inicio'),
     supabase.from('agenda_bloqueios').select('id, profissional_id, inicio, fim, motivo').gte('fim', new Date().toISOString()).order('inicio'),
+    supabase.from('assistente_conhecimento').select('id, titulo, palavras, resposta, ativo').order('titulo'),
   ]);
-  const erro = [esp, conv, prof, pc, grade, bloq].find((r) => r.error)?.error;
+  const erro = [esp, conv, prof, pc, grade, bloq, con].find((r) => r.error)?.error;
   if (erro) return toast(erro.message, 'erro');
-  d = { esp: esp.data, conv: conv.data, prof: prof.data, pc: pc.data, grade: grade.data, bloq: bloq.data };
+  d = { esp: esp.data, conv: conv.data, prof: prof.data, pc: pc.data, grade: grade.data, bloq: bloq.data, con: con.data };
   renderizar();
 }
 
@@ -54,13 +56,29 @@ async function recarregar() {
 // ---------------------------------------------------------------------------
 function renderizar() {
   $('lista-especialidades').innerHTML = d.esp.length ? d.esp.map((e) => `
-    <div class="cad-linha ${e.ativo ? '' : 'opacity-60'}" data-esp="${e.id}">
-      <span class="flex-1 min-w-0 text-sm"><b class="block truncate">${escaparHtml(e.nome)}</b>
-        <small class="text-suave line-clamp-2">${e.orientacoes ? escaparHtml(e.orientacoes) : 'Sem orientações'}</small></span>
-      <button type="button" class="btn btn-secundario btn-xs" data-esp-acao="orientacoes">Orientações</button>
+    <div class="cad-linha flex-wrap ${e.ativo ? '' : 'opacity-60'}" data-esp="${e.id}">
+      <span class="flex-1 min-w-0 text-sm"><b class="block truncate">${e.tipo === 'exame' ? '<span class="selo-exame">Exame</span> ' : ''}${escaparHtml(e.nome)}</b>
+        <small class="text-suave line-clamp-2">${e.orientacoes ? escaparHtml(e.orientacoes) : 'Sem orientações'}</small>
+        ${e.sinonimos ? `<small class="block text-suave truncate">Sinônimos: ${escaparHtml(e.sinonimos)}</small>` : ''}</span>
+      <div class="w-full flex flex-wrap justify-end items-center gap-1.5">
+      <button type="button" class="btn btn-secundario btn-xs" data-esp-acao="orientacoes">${e.tipo === 'exame' ? 'Preparo' : 'Orientações'}</button>
+      <button type="button" class="btn btn-secundario btn-xs" data-esp-acao="sinonimos">Sinônimos</button>
       <button type="button" class="btn btn-secundario btn-xs" data-esp-acao="ativo">${e.ativo ? 'Desativar' : 'Ativar'}</button>
       <button type="button" class="btn-icone" data-esp-acao="apagar" title="Apagar" aria-label="Apagar ${escaparHtml(e.nome)}">✕</button>
+      </div>
     </div>`).join('') : '<p class="text-sm text-suave">Nenhuma especialidade.</p>';
+
+  $('lista-conhecimento').innerHTML = d.con.length ? d.con.map((c) => `
+    <div class="cad-linha flex-wrap ${c.ativo ? '' : 'opacity-60'}" data-con="${c.id}">
+      <span class="flex-1 min-w-0 text-sm"><b class="block truncate">${escaparHtml(c.titulo)}</b>
+        <small class="text-suave line-clamp-2">${escaparHtml(c.resposta)}</small>
+        ${c.palavras ? `<small class="block text-suave truncate">Palavras-chave: ${escaparHtml(c.palavras)}</small>` : ''}</span>
+      <div class="w-full flex flex-wrap justify-end items-center gap-1.5">
+      <button type="button" class="btn btn-secundario btn-xs" data-con-acao="editar">Editar</button>
+      <button type="button" class="btn btn-secundario btn-xs" data-con-acao="ativo">${c.ativo ? 'Desativar' : 'Ativar'}</button>
+      <button type="button" class="btn-icone" data-con-acao="apagar" title="Apagar" aria-label="Apagar ${escaparHtml(c.titulo)}">✕</button>
+      </div>
+    </div>`).join('') : '<p class="text-sm text-suave">Nenhuma resposta cadastrada: a opção "Informações" não aparece no menu.</p>';
 
   $('lista-convenios').innerHTML = d.conv.length ? d.conv.map((c) => `
     <div class="cad-linha ${c.ativo ? '' : 'opacity-60'}" data-conv="${c.id}">
@@ -135,11 +153,35 @@ async function cliqueCadastros(ev) {
     const e = d.esp.find((x) => x.id === id);
     if (esp.dataset.espAcao === 'ativo') return executar(supabase.from('especialidades').update({ ativo: !e.ativo }).eq('id', id));
     if (esp.dataset.espAcao === 'orientacoes') {
-      const t = await perguntar(`Orientações de ${e.nome}\n\nVão na mensagem de confirmação da consulta.`, { valor: e.orientacoes ?? '', max: 1000, placeholder: 'Ex.: Chegue 15 minutos antes.' });
+      const exame = e.tipo === 'exame';
+      const t = await perguntar(`${exame ? 'Preparo' : 'Orientações'} de ${e.nome}\n\nVão na mensagem de confirmação${exame ? ' e respondem quem pergunta o preparo do exame' : ' da consulta'}.`,
+        { valor: e.orientacoes ?? '', max: 1000, placeholder: exame ? 'Ex.: Jejum de 8 horas.' : 'Ex.: Chegue 15 minutos antes.' });
       if (t !== null) return executar(supabase.from('especialidades').update({ orientacoes: t.trim() || null }).eq('id', id), 'Orientações salvas.');
       return;
     }
+    if (esp.dataset.espAcao === 'sinonimos') {
+      const t = await perguntar(`Sinônimos de ${e.nome}\n\nOutras palavras que o paciente usa, separadas por vírgula.`,
+        { valor: e.sinonimos ?? '', max: 300, placeholder: 'Ex.: cardiologista, coração' });
+      if (t !== null) return executar(supabase.from('especialidades').update({ sinonimos: t.trim() || null }).eq('id', id), 'Sinônimos salvos.');
+      return;
+    }
     if (await confirmar(`Apagar a especialidade ${e.nome}?`)) return executar(supabase.from('especialidades').delete().eq('id', id));
+    return;
+  }
+  const con = ev.target.closest('[data-con-acao]');
+  if (con) {
+    const id = con.closest('[data-con]').dataset.con;
+    const c = d.con.find((x) => x.id === id);
+    if (con.dataset.conAcao === 'ativo') return executar(supabase.from('assistente_conhecimento').update({ ativo: !c.ativo }).eq('id', id));
+    if (con.dataset.conAcao === 'editar') {
+      const resposta = await perguntar(`Resposta: ${c.titulo}\n\nO texto que o paciente recebe.`, { valor: c.resposta, max: 1000 });
+      if (resposta === null) return;
+      if (!resposta.trim()) return toast('A resposta não pode ficar vazia.', 'aviso');
+      const palavras = await perguntar(`Palavras-chave: ${c.titulo}\n\nSeparadas por vírgula.`, { valor: c.palavras ?? '', max: 300 });
+      if (palavras === null) return;
+      return executar(supabase.from('assistente_conhecimento').update({ resposta: resposta.trim(), palavras: palavras.trim() || null }).eq('id', id), 'Resposta salva.');
+    }
+    if (await confirmar(`Apagar a resposta ${c.titulo}?`)) return executar(supabase.from('assistente_conhecimento').delete().eq('id', id));
     return;
   }
   const conv = ev.target.closest('[data-conv-acao]');
@@ -203,7 +245,8 @@ async function mudancaCadastros(ev) {
 // ---------------------------------------------------------------------------
 async function carregarAssistente() {
   const { data, error } = await supabase.from('empresas')
-    .select('assistente_ativo, assistente_nome, assistente_saudacao, assistente_dias, assistente_antecedencia_h, assistente_cancelar_h, assistente_espera_min, assistente_departamento_id')
+    .select('assistente_ativo, assistente_nome, assistente_saudacao, assistente_dias, assistente_antecedencia_h, assistente_cancelar_h, assistente_espera_min, assistente_departamento_id, '
+      + 'assistente_lgpd, assistente_privacidade_url, assistente_exigir_cpf, assistente_emergencia, assistente_urgente_departamento_id')
     .eq('id', ctx.perfil().empresa_id).maybeSingle();
   if (error) return toast(error.message, 'erro');
   const e = data ?? {};
@@ -217,6 +260,13 @@ async function carregarAssistente() {
   $('ass-equipe').innerHTML = `<option value="">Fila geral (ou menu de boas-vindas)</option>${ctx.departamentos()
     .map((x) => `<option value="${x.id}">${escaparHtml(x.nome)}</option>`).join('')}`;
   $('ass-equipe').value = e.assistente_departamento_id ?? '';
+  $('ass-urgente').innerHTML = `<option value="">A mesma que recebe quem pede atendente</option>${ctx.departamentos()
+    .map((x) => `<option value="${x.id}">${escaparHtml(x.nome)}</option>`).join('')}`;
+  $('ass-urgente').value = e.assistente_urgente_departamento_id ?? '';
+  $('ass-lgpd').checked = e.assistente_lgpd ?? true;
+  $('ass-privacidade').value = e.assistente_privacidade_url ?? '';
+  $('ass-cpf').checked = Boolean(e.assistente_exigir_cpf);
+  $('ass-emergencia').value = e.assistente_emergencia ?? '';
   const admin = ehAdmin();
   $('ass-so-admin').classList.toggle('hidden', admin);
   document.querySelectorAll('[data-painel-config="agenda"] [data-salvavel] input, [data-painel-config="agenda"] [data-salvavel] textarea, [data-painel-config="agenda"] [data-salvavel] select')
@@ -233,9 +283,17 @@ async function salvarAssistente() {
     assistente_dias: n('ass-dias', 1, 180), assistente_antecedencia_h: n('ass-antecedencia', 0, 168),
     assistente_cancelar_h: n('ass-cancelar', 0, 168), assistente_espera_min: n('ass-espera', 5, 1440),
     assistente_departamento_id: $('ass-equipe').value || null,
+    assistente_lgpd: $('ass-lgpd').checked,
+    assistente_privacidade_url: $('ass-privacidade').value.trim() || null,
+    assistente_exigir_cpf: $('ass-cpf').checked,
+    assistente_emergencia: $('ass-emergencia').value.trim() || null,
+    assistente_urgente_departamento_id: $('ass-urgente').value || null,
   };
   if (!dados.assistente_nome || !dados.assistente_saudacao) return toast('Preencha o nome do assistente e a saudação.', 'aviso');
-  if (Object.values(dados).some((v) => v === null && v !== dados.assistente_departamento_id)) {
+  if (dados.assistente_privacidade_url && !/^https:\/\/\S+$/.test(dados.assistente_privacidade_url)) {
+    return toast('O link da política de privacidade precisa começar com https://', 'aviso');
+  }
+  if (['assistente_dias', 'assistente_antecedencia_h', 'assistente_cancelar_h', 'assistente_espera_min'].some((k) => dados[k] === null)) {
     return toast('Confira os números: dias (1 a 180), horas (0 a 168) e minutos (5 a 1440).', 'aviso');
   }
   if (dados.assistente_ativo && !d.grade.length) {
@@ -294,7 +352,16 @@ export async function carregar(opcoesCtx) {
     $('sim-recomecar').addEventListener('click', recomecarSim);
     $('form-especialidade').addEventListener('submit', async (ev) => {
       ev.preventDefault();
-      if (await executar(supabase.from('especialidades').insert({ nome: $('esp-nome').value.trim(), orientacoes: $('esp-orientacoes').value.trim() || null }), 'Especialidade adicionada.')) ev.target.reset();
+      const tipo = $('esp-tipo').value;
+      if (await executar(supabase.from('especialidades').insert({
+        nome: $('esp-nome').value.trim(), tipo, orientacoes: $('esp-orientacoes').value.trim() || null, sinonimos: $('esp-sinonimos').value.trim() || null,
+      }), tipo === 'exame' ? 'Exame adicionado.' : 'Especialidade adicionada.')) ev.target.reset();
+    });
+    $('form-conhecimento').addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      if (await executar(supabase.from('assistente_conhecimento').insert({
+        titulo: $('con-titulo').value.trim(), palavras: $('con-palavras').value.trim() || null, resposta: $('con-resposta').value.trim(),
+      }), 'Resposta adicionada.')) ev.target.reset();
     });
     $('form-convenio').addEventListener('submit', async (ev) => {
       ev.preventDefault();

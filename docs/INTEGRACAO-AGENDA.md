@@ -30,6 +30,17 @@ Paciente (WhatsApp) ──► Meta ──► backend (/api/webhook) ──► me
 - Enquanto o assistente conversa, o atendimento fica em `atendimentos.assistente_status = 'conversando'`
   (grupo "Com o assistente virtual" no painel, fora da fila). Depois: `concluido`, `transferido` ou `expirado`
   (sem resposta por `empresas.assistente_espera_min`).
+- **Antes de qualquer dado pessoal**, o assistente pede o aceite da LGPD (uma vez por contato; fica em
+  `contatos.consentimento_lgpd_em` e em `registros_lgpd`, ação `consentimento`). Sem aceite, vai para a equipe.
+- **Triagem de emergência** em todas as mensagens: sinais de urgência médica recebem a orientação do SAMU 192
+  (mais o texto de `empresas.assistente_emergencia`); sinais de risco à vida recebem o CVV 188. A conversa vai na
+  hora para a equipe (`assistente_urgente_departamento_id`), com `atendimentos.prioridade = 2` (topo da fila).
+- Entende **frases soltas** por regras ("quero um cardiologista amanhã de manhã"): especialidade (nome ou
+  `especialidades.sinonimos`), convênio, profissional, dia e período. Responde dúvidas só com os textos da
+  **base de conhecimento** (`assistente_conhecimento`) e o **preparo de exames** (`especialidades.orientacoes`).
+- Agenda **consultas e exames** (`especialidades.tipo`), para o próprio paciente ou **outra pessoa**
+  (`consultas.para_outra_pessoa`), com **CPF** opcional (`empresas.assistente_exigir_cpf`).
+- Ao passar para a equipe, deixa um **resumo** em `atendimentos.assistente_resumo` (o painel mostra no topo do chat).
 - A equipe usa a aba **Agenda** do painel e configura tudo em **Configurações → Agenda e assistente**
   (há um simulador que não envia nada ao WhatsApp).
 
@@ -46,14 +57,15 @@ dados de outra empresa. O painel acessa com RLS; a integração usa a `service_r
 
 | Tabela | Para quê | Quem grava hoje |
 |---|---|---|
-| `especialidades` | nome, `orientacoes` (vão na confirmação), `ativo` | painel (gestores) |
+| `especialidades` | nome, `tipo` (`consulta` ou `exame`), `orientacoes` (vão na confirmação; nos exames, também o preparo), `sinonimos`, `ativo` | painel (gestores) |
+| `assistente_conhecimento` | respostas prontas da base de conhecimento (`titulo`, `palavras`, `resposta`, `ativo`) | painel (gestores) |
 | `convenios` | nome, `ativo`. Sem nenhum convênio, o assistente não pergunta | painel |
 | `profissionais` | nome, `registro` (ex.: CRM), `especialidade_id`, `ativo` | painel |
 | `profissional_convenios` | convênios aceitos; nenhum = aceita todos | painel |
 | `agenda_grade` | `dia_semana` (0 = domingo), `hora_inicio`, `hora_fim`, `duracao_min`, no fuso `empresas.fuso` | painel |
 | `agenda_bloqueios` | férias/congresso; `profissional_id` nulo = todos | painel |
 | `feriados` | dias sem atendimento (já existia) | painel |
-| `consultas` | a consulta: `inicio`/`fim` (timestamptz), `status`, `paciente_nome`, `paciente_nascimento`, `convenio_id`, `origem`, **`externo_id`**, `codigo` | RPCs e assistente |
+| `consultas` | a consulta: `inicio`/`fim` (timestamptz), `status`, `paciente_nome`, `paciente_nascimento`, `paciente_cpf` (11 dígitos), `para_outra_pessoa`, `convenio_id`, `origem`, **`externo_id`**, `codigo` | RPCs e assistente |
 | `agenda_eventos` | **caixa de saída** para o hospital | só o banco |
 
 Regras importantes de `consultas`:
@@ -98,7 +110,7 @@ Cada consulta marcada, cancelada, remarcada ou com status novo gera **um evento*
 | `id` | sequencial (`bigserial`); processe em ordem crescente |
 | `tipo` | `agendada`, `cancelada`, `remarcada` ou `status` |
 | `consulta_id` | id da consulta no LigaZap |
-| `dados` | jsonb: `codigo`, `status`, `inicio`, `fim`, `profissional_id`, `especialidade_id`, `convenio_id`, `paciente_nome`, `paciente_nascimento`, `origem`, `externo_id`, `motivo`, `telefone` (DDI+número) e, na remarcação, `anterior_id`, `anterior_codigo` e `anterior_externo_id` |
+| `dados` | jsonb: `codigo`, `status`, `inicio`, `fim`, `profissional_id`, `especialidade_id`, `convenio_id`, `paciente_nome`, `paciente_nascimento`, `paciente_cpf`, `para_outra_pessoa`, `origem`, `externo_id`, `motivo`, `telefone` (DDI+número) e, na remarcação, `anterior_id`, `anterior_codigo` e `anterior_externo_id` |
 | `processado_em` | nulo até a integração marcar |
 
 Leitura e confirmação (com a `service_role`, no servidor do hospital, nunca no navegador):
@@ -162,14 +174,18 @@ Cuidados que valem para a versão com IA:
 
 ## 6. LGPD (já implementado)
 
-- `anonimizar_contato` cancela as consultas em aberto do contato e apaga nome e nascimento nas consultas.
+- `anonimizar_contato` cancela as consultas em aberto do contato e apaga nome, nascimento e CPF nas consultas.
+- Aceite registrado antes de tratar dados (base legal: consentimento e tutela da saúde), com link opcional da política
+  de privacidade (`empresas.assistente_privacidade_url`).
+- **CPF minimizado:** validado, gravado só em `consultas.paciente_cpf`, mascarado (`***.456.789-**`) na conversa e no
+  resumo, e apagado quando a consulta termina (realizada, faltou ou cancelada). Leia o CPF da caixa de saída logo que
+  o evento chegar.
+- A triagem de emergência **não faz diagnóstico**: só orienta procurar o SAMU/pronto-socorro ou o CVV e chama a equipe.
 - `exportar_dados_contato` inclui as consultas.
 - O painel só mostra consultas a quem é da empresa; atendentes veem a agenda toda (necessário para remarcar),
   e só gestores mudam cadastros. A `service_role` da integração fica só no servidor do hospital.
 
 ## 7. Próximos passos previstos
 
-- Exames e procedimentos: mesma estrutura (um "tipo de serviço" no lugar da especialidade, preparo nas
-  orientações e duração própria).
 - Lembrete automático 24 h antes da consulta (exige modelo aprovado na Meta, porque costuma cair fora da
   janela de 24 h).
