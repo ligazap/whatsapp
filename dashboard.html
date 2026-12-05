@@ -331,8 +331,11 @@
         <select id="agenda-filtro-esp" class="campo campo-sm w-auto" aria-label="Filtrar por especialidade"></select>
         <select id="agenda-filtro-prof" class="campo campo-sm w-auto" aria-label="Filtrar por profissional"></select>
         <label class="flex items-center gap-1.5 text-xs text-suave"><input id="agenda-ver-canceladas" type="checkbox" class="w-4 h-4" /> Mostrar canceladas</label>
+        <button type="button" id="agenda-ver-pedidos" class="chip-filtro" aria-pressed="false" title="Pedidos de agendamento feitos pelo WhatsApp que esperam a equipe encaixar o horário">
+          <span data-icone="lista" data-icone-classe="ic"></span> Pedidos <span id="agenda-pedidos-n" class="agenda-pedidos-n hidden"></span></button>
         <span id="agenda-resumo" class="agenda-resumo"></span>
       </div>
+      <div id="agenda-pedidos" class="agenda-lista hidden"></div>
       <div id="agenda-vazia" class="agenda-vazia hidden">
         <span data-icone="calendario" data-icone-classe="w-10 h-10"></span>
         <p><b>A agenda ainda não foi montada.</b></p>
@@ -477,6 +480,20 @@
           <section class="rel-cartao"><h3>Satisfação (NPS)</h3><div id="rel-nps" class="space-y-1.5"></div></section>
           <section class="rel-cartao"><h3>Por equipe</h3><div id="rel-equipes" class="overflow-x-auto"></div></section>
           <section class="rel-cartao rel-largo"><h3>Por atendente</h3><div id="rel-atendentes" class="overflow-x-auto"></div></section>
+        </div>
+        <div id="rel-assistente" class="hidden space-y-4 pt-2">
+          <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <h2 class="text-base font-semibold">Assistente virtual</h2>
+            <span class="text-xs text-suave">Conversas do assistente no período (os filtros de equipe e atendente não se aplicam). Nenhum texto do paciente é guardado nestas métricas.</span>
+          </div>
+          <div id="rel-ass-tiles" class="rel-tiles"></div>
+          <div class="rel-grade">
+            <section class="rel-cartao rel-largo"><h3>Conversas por dia</h3><div id="rel-ass-dias"></div></section>
+            <section class="rel-cartao"><h3>Por que foi para a equipe</h3><div id="rel-ass-motivos" class="space-y-1.5"></div></section>
+            <section class="rel-cartao"><h3>Onde o paciente travou</h3><div id="rel-ass-etapas" class="space-y-1.5"></div></section>
+            <section class="rel-cartao"><h3>Especialidades</h3><div id="rel-ass-esp" class="overflow-x-auto"></div></section>
+            <section class="rel-cartao"><h3>Lembrete na véspera</h3><div id="rel-ass-lembretes" class="space-y-1.5"></div></section>
+          </div>
         </div>
         <p class="text-[11px] text-suave">TME: tempo médio de espera, da abertura até o primeiro atendimento. TMA: tempo médio de atendimento, do primeiro atendimento ao encerramento.
           NPS: % de promotores (notas 9–10) menos % de detratores (0–6). Os períodos seguem o fuso da empresa.</p>
@@ -660,6 +677,7 @@
         <button type="button" class="btn-icone -mr-2 -mt-1" data-fechar-modal title="Fechar"><span data-icone="fechar"></span></button>
       </header>
       <form id="form-consulta" class="modal-corpo space-y-3" autocomplete="off">
+        <div id="cons-pedido" class="pedido-resumo hidden"></div>
         <div class="grid grid-cols-2 gap-2">
           <div><label class="rotulo" for="cons-esp">Especialidade</label><select id="cons-esp" class="campo campo-sm" required></select></div>
           <div><label class="rotulo" for="cons-prof">Profissional</label><select id="cons-prof" class="campo campo-sm"></select></div>
@@ -1689,6 +1707,14 @@
                 <div><label class="rotulo" for="ass-cancelar">Cancelar ou remarcar até (horas antes)</label><input id="ass-cancelar" type="number" min="0" max="168" class="campo campo-sm" /></div>
                 <div><label class="rotulo" for="ass-espera">Encerrar sem resposta após (min)</label><input id="ass-espera" type="number" min="5" max="1440" class="campo campo-sm" /></div>
               </div>
+              <div><label class="rotulo" for="ass-modo">Como o paciente agenda</label>
+                <select id="ass-modo" class="campo campo-sm">
+                  <option value="agenda">Escolhe um horário livre da agenda (marca na hora)</option>
+                  <option value="solicitacao">Faz um pedido e a equipe encaixa o horário (modo solicitação)</option>
+                </select>
+                <p class="dica">No modo solicitação o assistente coleta especialidade, convênio, período preferido e os dados do paciente; o pedido aparece na aba <b>Agenda → Pedidos</b> e a equipe responde por lá. Útil quando a agenda real fica em outro sistema.</p></div>
+              <label class="flex items-start gap-2 text-sm cursor-pointer"><input id="ass-pedido-sem-horario" type="checkbox" class="w-4 h-4 mt-0.5" />
+                <span>Sem horário livre, registrar um <b>pedido</b> para a equipe <small class="block text-suave">No modo agenda: quando não há horário para a especialidade e o convênio, o paciente deixa o pedido em vez de ir para a fila. Remarcações sempre vão para a equipe.</small></span></label>
               <label class="flex items-start gap-2 text-sm cursor-pointer"><input id="ass-botoes" type="checkbox" class="w-4 h-4 mt-0.5" />
                 <span>Mostrar as opções como <b>botões e listas do WhatsApp</b> <small class="block text-suave">Vale para o assistente e o menu de boas-vindas. Até 3 opções viram botões; até 10, uma lista. O paciente também pode digitar o número.</small></span></label>
               <h6 class="config-subtitulo">Privacidade (LGPD) e segurança</h6>

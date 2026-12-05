@@ -6,7 +6,8 @@
  *   • período (hoje, ontem, 7 e 30 dias, este mês, personalizado), equipe e atendente;
  *   • indicadores: volume, encerrados, TME, TMA, NPS e mensagens;
  *   • gráficos: volume por dia, por hora e motivos de encerramento;
- *   • tabelas por atendente e por equipe; exportação em CSV.
+ *   • tabelas por atendente e por equipe; exportação em CSV;
+ *   • assistente virtual (só gestores ou "relatorios_empresa"): RPC metricas_assistente.
  */
 import { supabase } from './supabase-client.js';
 import { escaparHtml, toast } from './utils.js';
@@ -14,6 +15,13 @@ import { escaparHtml, toast } from './utils.js';
 const $ = (id) => document.getElementById(id);
 let ctx = null;
 let dados = null;
+let assistente = null;
+const ETAPAS = {
+  inicio: 'Início', lgpd: 'Aceite da LGPD', menu: 'Menu inicial', especialidade: 'Especialidade', convenio: 'Convênio',
+  profissional: 'Profissional', horario: 'Horário', preferencia: 'Período preferido', quem: 'Para quem é', nome: 'Nome',
+  nascimento: 'Data de nascimento', cpf: 'CPF', confirmar: 'Confirmação', minhas: 'Minhas consultas', consulta: 'Consulta escolhida',
+  cancelar: 'Confirmar cancelamento', preparo: 'Preparo de exames', info: 'Informações',
+};
 let periodo = { inicio: null, fim: null };
 
 /**
@@ -74,16 +82,78 @@ async function carregarRelatorio() {
   periodo = calcularPeriodo();
   if (!periodo.inicio || !periodo.fim) return;
   $('rel-conteudo').classList.add('carregando');
-  const { data, error } = await supabase.rpc('relatorio_atendimentos', {
-    p_inicio: periodo.inicio,
-    p_fim: periodo.fim,
-    p_departamento_id: $('rel-equipe').value || null,
-    p_usuario_id: $('rel-atendente').value || null,
-  });
+  const [rel, ass] = await Promise.all([
+    supabase.rpc('relatorio_atendimentos', {
+      p_inicio: periodo.inicio,
+      p_fim: periodo.fim,
+      p_departamento_id: $('rel-equipe').value || null,
+      p_usuario_id: $('rel-atendente').value || null,
+    }),
+    ctx.ehGestor() ? supabase.rpc('metricas_assistente', { p_inicio: periodo.inicio, p_fim: periodo.fim }) : Promise.resolve({ data: null }),
+  ]);
   $('rel-conteudo').classList.remove('carregando');
-  if (error) return toast(error.message, 'erro');
-  dados = data;
+  if (rel.error) return toast(rel.error.message, 'erro');
+  dados = rel.data;
+  assistente = ass.error ? null : ass.data;
   renderizar();
+  renderizarAssistente();
+}
+
+/** Barras horizontais ordenadas: [{ rotulo, n }] */
+function hbarras(itens, vazio) {
+  if (!itens.length) return `<p class="rel-vazio">${vazio}</p>`;
+  const total = itens.reduce((s, i) => s + i.n, 0);
+  const max = Math.max(1, ...itens.map((i) => i.n));
+  return itens.map((i) => `
+    <div class="rel-hbarra" data-dica="${escaparHtml(`<b>${escaparHtml(i.rotulo)}</b><br>${num(i.n)} (${pct(i.n, total)}%)`)}" tabindex="0">
+      <span class="rel-hbarra-rotulo">${escaparHtml(i.rotulo)}</span>
+      <span class="rel-hbarra-trilho"><span class="rel-hbarra-valor" style="width:${(i.n / max) * 100}%"></span></span>
+      <span class="rel-hbarra-num">${num(i.n)} <small>${pct(i.n, total)}%</small></span>
+    </div>`).join('');
+}
+
+function renderizarAssistente() {
+  const a = assistente;
+  const tem = a && (a.conversas || a.pedidos?.total || a.lembretes?.enviados);
+  $('rel-assistente').classList.toggle('hidden', !tem);
+  if (!tem) return;
+  const t = a.por_tipo ?? {};
+  const p = a.pedidos ?? {};
+  const tile = (rotulo, valor, sub = '') => `
+    <div class="rel-tile"><span class="rel-tile-rotulo">${rotulo}</span>
+      <span class="rel-tile-valor">${valor}</span>${sub ? `<span class="rel-tile-sub">${sub}</span>` : ''}</div>`;
+  const encaminhadas = (a.transferidas ?? 0) + (a.urgentes ?? 0);
+  $('rel-ass-tiles').innerHTML = [
+    tile('Conversas', num(a.conversas), `${num(a.nao_entendeu)} resposta(s) não entendida(s)`),
+    tile('Resolvidas pelo assistente', `${pct(a.resolvidas, a.conversas)}%`, `${num(a.resolvidas)} sem precisar da equipe`),
+    tile('Encaminhadas à equipe', num(encaminhadas), a.urgentes ? `${num(a.urgentes)} urgente(s)` : `${pct(encaminhadas, a.conversas)}% das conversas`),
+    tile('Sem resposta do paciente', num(a.expiradas), 'encerradas por inatividade'),
+    tile('Consultas marcadas', num((t.agendou ?? 0) + (t.remarcou ?? 0)),
+      `${num(t.remarcou ?? 0)} remarcadas · ${num(t.confirmou ?? 0)} confirmadas · ${num(t.cancelou ?? 0)} canceladas`),
+    tile('Pedidos de agendamento', num(p.total),
+      p.total ? `${num(p.agendados)} agendados · ${num(p.pendentes)} esperando${p.resposta_media_h != null ? ` · resposta em ${String(p.resposta_media_h).replace('.', ',')} h` : ''}` : 'nenhum no período'),
+  ].join('');
+
+  const dias = a.por_dia ?? [];
+  const passo = Math.ceil(dias.length / 10) || 1;
+  $('rel-ass-dias').innerHTML = dias.length ? barrasVerticais(dias.map((d, i) => ({
+    valor: d.conversas, rotulo: i % passo === 0 ? dataCurta(d.dia) : '',
+    dica: `<b>${dataCurta(d.dia)}</b><br>${num(d.conversas)} conversas<br>${num(d.resolvidas)} resolvidas<br>${num(d.transferidas)} para a equipe`,
+  })), Math.max(1, ...dias.map((d) => d.conversas))) : '<p class="rel-vazio">Sem conversas no período.</p>';
+
+  $('rel-ass-motivos').innerHTML = hbarras((a.motivos ?? []).map((m) => ({ rotulo: m.motivo, n: m.n })), 'Nenhuma conversa foi para a equipe.');
+  $('rel-ass-etapas').innerHTML = hbarras((a.etapas_nao_entendeu ?? []).map((e) => ({ rotulo: ETAPAS[e.etapa] ?? e.etapa, n: e.n })),
+    'O assistente entendeu todas as respostas.');
+  const esp = a.especialidades ?? [];
+  $('rel-ass-esp').innerHTML = esp.length ? `<table class="rel-tabela"><thead><tr><th>Especialidade</th><th>Marcadas</th><th>Pedidos</th></tr></thead>
+    <tbody>${esp.map((e) => `<tr><td>${escaparHtml(e.nome)}</td><td>${num(e.agendou)}</td><td>${num(e.solicitou)}</td></tr>`).join('')}</tbody></table>`
+    : '<p class="rel-vazio">Nenhuma consulta marcada pelo assistente.</p>';
+  const l = a.lembretes ?? {};
+  $('rel-ass-lembretes').innerHTML = l.enviados
+    ? `<p class="text-sm"><b>${num(l.enviados)}</b> lembrete(s) enviado(s) · ${pct((l.confirmou ?? 0) + (l.remarcar ?? 0) + (l.cancelar ?? 0), l.enviados)}% responderam</p>
+      ${hbarras([{ rotulo: 'Confirmaram', n: l.confirmou ?? 0 }, { rotulo: 'Pediram para remarcar', n: l.remarcar ?? 0 }, { rotulo: 'Cancelaram', n: l.cancelar ?? 0 }]
+        .filter((x) => x.n), 'Ninguém respondeu pelos botões ainda.')}`
+    : '<p class="rel-vazio">Nenhum lembrete enviado no período.</p>';
 }
 
 // ---------------------------------------------------------------- formatação
@@ -206,6 +276,15 @@ function exportarCsv() {
     linha('Dia', 'Atendimentos', 'Encerrados'),
     ...dados.por_dia.map((d) => linha(d.dia, d.total, d.encerrados)),
   ];
+  if (assistente?.conversas || assistente?.pedidos?.total) {
+    const a = assistente;
+    linhas.push('', linha('Assistente virtual', 'Valor'),
+      linha('Conversas', a.conversas), linha('Resolvidas pelo assistente', a.resolvidas),
+      linha('Encaminhadas à equipe', (a.transferidas ?? 0) + (a.urgentes ?? 0)), linha('Urgentes', a.urgentes),
+      linha('Sem resposta do paciente', a.expiradas), linha('Pedidos de agendamento', a.pedidos?.total ?? 0),
+      '', linha('Motivo de encaminhamento', 'Quantidade'), ...(a.motivos ?? []).map((m) => linha(m.motivo, m.n)),
+      '', linha('Especialidade', 'Marcadas pelo assistente', 'Pedidos'), ...(a.especialidades ?? []).map((e) => linha(e.nome, e.agendou, e.solicitou)));
+  }
   // BOM para o Excel abrir com acentos; ";" é o separador padrão do Excel em português
   const blob = new Blob([`﻿${linhas.join('\r\n')}`], { type: 'text/csv;charset=utf-8' });
   const a = document.createElement('a');

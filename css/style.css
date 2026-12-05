@@ -1604,3 +1604,17 @@ body.modo-transcricao #painel-lista, body.modo-transcricao #painel-chat, body.mo
 .sim-lista[open] > summary { border-bottom: 1px solid rgb(var(--cor-borda)); }
 .sim-lista .sim-opcao { align-items: flex-start; color: rgb(var(--cor-texto)); }
 .consulta-lembrete { font-size: .68rem; color: rgb(var(--cor-suave)); }
+
+/* Agenda → Pedidos de agendamento (modo solicitação do assistente) */
+.agenda-pedidos-n { margin-left: .2rem; min-width: 1.15rem; padding: 0 .35rem; border-radius: 999px; font-size: .68rem; font-weight: 700; text-align: center;
+  background: rgb(var(--cor-alerta)); color: #fff; }
+#agenda-ver-pedidos[aria-pressed="true"] { background: rgb(var(--cor-destaque) / .14); border-color: rgb(var(--cor-destaque)); color: rgb(var(--cor-destaque-forte)); }
+.pedido-cartao { display: flex; flex-direction: column; gap: .45rem; padding: .75rem .85rem; background: rgb(var(--cor-painel));
+  border: 1px solid rgb(var(--cor-borda)); border-left: 3px solid rgb(var(--cor-alerta)); border-radius: 12px; font-size: .8125rem; }
+.pedido-cartao small { color: rgb(var(--cor-suave)); }
+.pedido-cartao dl { display: grid; grid-template-columns: auto 1fr; gap: .1rem .6rem; margin: 0; }
+.pedido-cartao dt { color: rgb(var(--cor-suave)); font-size: .75rem; }
+.pedido-cartao dd { margin: 0; overflow-wrap: anywhere; }
+.pedido-acoes { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .35rem; }
+.pedido-resumo { padding: .55rem .7rem; border-radius: 10px; font-size: .8125rem; background: rgb(var(--cor-alerta) / .1);
+  border: 1px solid rgb(var(--cor-alerta) / .35); }

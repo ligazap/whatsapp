@@ -108,7 +108,7 @@ avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy co
 
 ### Testes (rode antes de todo commit que mexa no código)
 ```bash
-tests/sql/run.sh                 # banco: 306 de segurança + 254 de integração (Postgres local do hook)
+tests/sql/run.sh                 # banco: 306 de segurança + 278 de integração (Postgres local do hook)
 cd backend && npm test           # webhook: 62 testes, com Supabase falso e Meta simulada
 ```
 O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem.
@@ -483,3 +483,16 @@ select jobname, schedule, active from cron.job;
   do lembrete nasce encerrada. Resposta: `privado.fn_processar_lembrete` (com o assistente, etapa "consulta"; sem ele, confirma ou passa
   à equipe com resumo). `pedir_modelo(..., p_botoes)` cria modelos com respostas rápidas (`modelos_pedidos.botoes`). **PG 17:** coluna
   nova em `consultas` exige incluir o nome na lista do bloco "Postgres 17" do schema.sql (derruba e recria as funções com o tipo da linha).
+- ✅ Assistente, fase 3 (dez/2026): **modo solicitação** (`empresas.assistente_modo` agenda/solicitacao). No modo solicitação o assistente
+  pula profissional e horário e pergunta o período (etapa `preferencia`: manhã/tarde/qualquer ou um dia) e, depois de quem/nome/nascimento/
+  CPF, grava em `solicitacoes_agendamento` (status pendente/agendada/recusada/cancelada; `codigo` = protocolo; a empresa lê, ninguém grava
+  pelo painel; CPF apagado ao sair de pendente por `trg_solicitacoes_limpar_cpf`) e encerra a conversa. No modo agenda, sem profissional ou
+  horário livre vira pedido com `motivo = 'sem_horario'` se `empresas.assistente_pedido_sem_horario` (padrão ligado; remarcação continua
+  indo para a equipe). Equipe: aba Agenda → **Pedidos** → RPCs `atender_solicitacao(id, profissional, inicio, obs)` (marca por
+  `fn_agenda_marcar`, origem equipe; avisa pela conversa do pedido com `fn_enviar_automatica` só com a janela de 24 h aberta, devolve
+  `avisado`) e `recusar_solicitacao(id, motivo)`. "Minhas consultas" avisa dos pedidos em análise. LGPD: entra em `exportar_dados_contato`
+  e `anonimizar_contato`; respondidos somem após 1 ano (`fn_aplicar_prazo_guarda`). **Métricas**: `assistente_eventos` (tipo + detalhe curto,
+  nunca texto do paciente; sem acesso do painel; 2 anos) gravados por `privado.fn_assistente_evento` em `fn_processar_assistente` (inicio,
+  agendou/remarcou/confirmou/cancelou/solicitou/concluiu pelo resumo, transferiu/urgente pelo motivo sem códigos, nao_entendeu pela etapa),
+  `fn_expirar_assistente`, lembretes (enviado e resposta). RPC `metricas_assistente(inicio, fim)` (gestor ou `relatorios_empresa`) →
+  Relatórios, seção "Assistente virtual" (também no CSV).

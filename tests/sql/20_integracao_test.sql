@@ -1169,6 +1169,119 @@ update public.atendimentos set status = 'encerrado' where id = :'at_l6';
 update public.empresas set assistente_ativo = true, lembrete_ativo = false where id = :'emp';
 select teste.falha('modelo com mais de 3 botões é recusado',
   format($$select public.pedir_modelo(%L, 'lembrete_botoes', 'UTILITY', 'Olá, tudo bem?', '{}', 'pt_BR', array['A','B','C','D'])$$, :'canal'), 'Botões');
+-- Assistente, fase 3: modo solicitação (o paciente pede, a equipe encaixa) e métricas
+insert into public.especialidades (empresa_id, nome) values (:'emp', 'Neurologia') returning id as esp_neuro \gset
+update public.empresas set assistente_modo = 'solicitacao' where id = :'emp';
+insert into public.atendimentos (empresa_id, contato_id, canal_id, status) values (:'emp', :'c_rui', :'canal', 'pendente') returning id as at_s1 \gset
+select teste.paciente(:'at_s1', 'quero marcar neurologia') as s1 \gset
+select teste.ok('modo solicitação: especialidade sem agenda aparece e pergunta o convênio', :'s1' like '%convênio%', :'s1');
+select teste.paciente(:'at_s1', 'particular') as s2 \gset
+select teste.ok('modo solicitação: pergunta o período preferido (sem lista de horários)',
+  :'s2' like '%pedido de agendamento%' and :'s2' like '%*1* - Manhã%' and :'s2' not like '%Escolha o *horário*%', :'s2');
+select teste.paciente(:'at_s1', 'banana') as s2b \gset
+select teste.ok('resposta fora das opções na preferência conta como "não entendi"', :'s2b' like '%Responda *1*, *2* ou *3*%', :'s2b');
+select teste.paciente(:'at_s1', '1');
+select teste.paciente(:'at_s1', '1');
+select teste.paciente(:'at_s1', 'Rui Teste');
+select teste.paciente(:'at_s1', '01/01/1980') as s3 \gset
+select teste.ok('confirmação mostra o pedido com a preferência', :'s3' like '%Confira o *pedido*%' and :'s3' like '%Preferência:* manhã%'
+  and :'s3' like '%Enviar pedido%', :'s3');
+select teste.paciente(:'at_s1', '1') as s4 \gset
+select id as sol1, codigo as sol1_cod from public.solicitacoes_agendamento where atendimento_id = :'at_s1' \gset
+select teste.ok('pedido registrado com protocolo e a conversa termina', :'s4' like '%Pedido registrado!%' and :'s4' like '%' || :'sol1_cod' || '%'
+  and (select status = 'pendente' and motivo = 'modo' and especialidade_id = :'esp_neuro' and preferencia_periodo = 'manha'
+          and paciente_nome = 'Rui Teste' and convenio_id = :'conv_part' from public.solicitacoes_agendamento where id = :'sol1')
+  and (select status = 'encerrado' and assistente_status = 'concluido' from public.atendimentos where id = :'at_s1'), :'s4');
+select teste.ok('métricas registram início, "não entendi" e o pedido, sem texto do paciente',
+  (select count(*) filter (where tipo = 'inicio') = 1 and count(*) filter (where tipo = 'nao_entendeu' and detalhe = 'preferencia') = 1
+          and count(*) filter (where tipo = 'solicitou' and detalhe = 'Neurologia') = 1
+          and bool_and(coalesce(detalhe, '') not like '%banana%')
+     from public.assistente_eventos where atendimento_id = :'at_s1'));
+insert into public.atendimentos (empresa_id, contato_id, canal_id, status) values (:'emp', :'c_rui', :'canal', 'pendente') returning id as at_s2 \gset
+select teste.paciente(:'at_s2', 'minhas consultas') as s5 \gset
+select teste.ok('"Minhas consultas" avisa do pedido em análise', :'s5' like '%Pedido de agendamento em análise (protocolo ' || :'sol1_cod' || ')%', :'s5');
+update public.atendimentos set status = 'encerrado' where id = :'at_s2';
+select public.simular_assistente('{"lgpd": true}', 'quero marcar neurologia') as sim_s \gset
+select teste.ok('simulador também segue o modo solicitação', :'sim_s'::jsonb -> 'estado' ->> 'etapa' = 'convenio', :'sim_s');
+
+-- Modo agenda sem horário livre: vira pedido (motivo sem_horario) em vez de só transferir
+update public.empresas set assistente_modo = 'agenda' where id = :'emp';
+insert into public.agenda_bloqueios (empresa_id, profissional_id, inicio, fim, motivo)
+values (:'emp', :'prof_c', now() - interval '1 day', now() + interval '400 days', 'Férias') returning id as bloq_c \gset
+insert into public.atendimentos (empresa_id, contato_id, canal_id, status) values (:'emp', :'c_rui', :'canal', 'pendente') returning id as at_s3 \gset
+select teste.paciente(:'at_s3', 'quero marcar dermatologia');
+select teste.paciente(:'at_s3', 'particular') as s6 \gset
+select teste.ok('sem horário livre: avisa e oferece registrar o pedido',
+  :'s6' like '%Não há horários livres por aqui%' and :'s6' like '%pedido de agendamento%'
+  and (select estado ->> 'motivo' = 'sem_horario' and (estado ->> 'sol')::boolean from public.assistente_sessoes where atendimento_id = :'at_s3'), :'s6');
+update public.empresas set assistente_pedido_sem_horario = false where id = :'emp';
+update public.atendimentos set status = 'encerrado' where id = :'at_s3';
+insert into public.atendimentos (empresa_id, contato_id, canal_id, status) values (:'emp', :'c_rui', :'canal', 'pendente') returning id as at_s4 \gset
+select teste.paciente(:'at_s4', 'quero marcar dermatologia');
+select teste.paciente(:'at_s4', 'particular');
+select teste.ok('com a opção desligada, sem horário a conversa vai para a equipe',
+  (select assistente_status = 'transferido' from public.atendimentos where id = :'at_s4')
+  and exists (select 1 from public.assistente_eventos where atendimento_id = :'at_s4' and tipo = 'transferiu'
+              and detalhe = 'Sem horários livres no período do assistente'));
+update public.empresas set assistente_pedido_sem_horario = true where id = :'emp';
+update public.atendimentos set status = 'encerrado' where id in (:'at_s3', :'at_s4');
+delete from public.agenda_bloqueios where id = :'bloq_c';
+
+-- A equipe atende ou recusa o pedido
+insert into public.profissionais (empresa_id, nome, especialidade_id) values (:'emp', 'Dra. Neuro', :'esp_neuro') returning id as prof_neuro \gset
+insert into public.agenda_grade (empresa_id, profissional_id, dia_semana, hora_inicio, hora_fim, duracao_min)
+select :'emp', :'prof_neuro', d, '08:00', '12:00', 30 from generate_series(0, 6) d;
+insert into public.solicitacoes_agendamento (empresa_id, contato_id, atendimento_id, especialidade_id, paciente_nome, paciente_cpf)
+values (:'emp', :'c_rui', :'at_s2', :'esp_neuro', 'Rui Teste', '52998224725') returning id as sol2 \gset
+select set_config('request.jwt.claim.sub', teste.uid('sergio@loja-a.com'), false);
+set role authenticated;
+select teste.ok('equipe vê os pedidos da empresa', (select count(*) = 2 from public.solicitacoes_agendamento));
+select teste.falha('painel não grava pedido direto',
+  format($$insert into public.solicitacoes_agendamento (especialidade_id, paciente_nome) values (%L, 'X')$$, :'esp_neuro'), 'permission denied');
+select teste.falha('painel não lê os eventos do assistente', $$select * from public.assistente_eventos$$, 'permission denied');
+select teste.falha('atender exige profissional da especialidade pedida',
+  format($$select public.atender_solicitacao(%L, %L, now() + interval '3 days')$$, :'sol1', :'prof_b'), 'especialidade pedida');
+select inicio as slot_neuro from public.agenda_horarios_livres(:'esp_neuro', :'prof_neuro', null, current_date + 3) order by inicio limit 1 \gset
+select public.atender_solicitacao(:'sol1', :'prof_neuro', :'slot_neuro', 'Encaixe pela manhã') as at_sol \gset
+select teste.ok('atender marca a consulta e avisa o paciente na mesma conversa',
+  (:'at_sol'::jsonb ->> 'avisado')::boolean
+  and (select status = 'agendada' and consulta_id is not null and atendido_em is not null from public.solicitacoes_agendamento where id = :'sol1')
+  and (select origem = 'equipe' and profissional_id = :'prof_neuro' and paciente_nome = 'Rui Teste' and convenio_id = :'conv_part'
+         from public.consultas where id = (:'at_sol'::jsonb ->> 'consulta_id')::uuid), :'at_sol');
+select teste.falha('pedido respondido não é atendido de novo',
+  format($$select public.atender_solicitacao(%L, %L, %L)$$, :'sol1', :'prof_neuro', :'slot_neuro'), 'já respondido');
+select teste.falha('recusar exige o motivo', format($$select public.recusar_solicitacao(%L, 'x')$$, :'sol2'), 'motivo');
+select public.recusar_solicitacao(:'sol2', 'A agenda de neurologia está fechada este mês.') as rec_sol \gset
+reset role;
+select teste.ok('mensagem de agendamento sai na conversa do pedido',
+  exists (select 1 from public.mensagens where atendimento_id = :'at_s1' and conteudo like '✅ *Consulta agendada!* (pedido ' || :'sol1_cod' || ')%'));
+select teste.ok('recusar avisa o paciente e apaga o CPF do pedido',
+  (select status = 'recusada' and paciente_cpf is null and resposta like 'A agenda de neurologia%' from public.solicitacoes_agendamento where id = :'sol2')
+  and exists (select 1 from public.mensagens where atendimento_id = :'at_s2' and conteudo like 'Sobre o seu pedido de agendamento%'));
+select set_config('request.jwt.claim.sub', teste.uid('bruno@loja-b.com'), false);
+set role authenticated;
+select teste.ok('outra empresa não vê os pedidos', (select count(*) = 0 from public.solicitacoes_agendamento));
+select teste.falha('outra empresa não atende o pedido', format($$select public.recusar_solicitacao(%L, 'Sem agenda aqui')$$, :'sol2'), 'não encontrado');
+reset role;
+
+-- Métricas: atendente sem permissão não vê; gestor vê os números do período
+select set_config('request.jwt.claim.sub', teste.uid('sergio@loja-a.com'), false);
+set role authenticated;
+select teste.falha('atendente sem permissão não vê as métricas do assistente',
+  $$select public.metricas_assistente(current_date - 7, current_date)$$, 'Sem permissão');
+reset role;
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select public.metricas_assistente(current_date - 7, current_date + 1) as met \gset
+reset role;
+select teste.ok('métricas do assistente: conversas, resolvidas, transferências, pedidos e especialidades',
+  (:'met'::jsonb ->> 'conversas')::int >= 3 and (:'met'::jsonb ->> 'resolvidas')::int >= 1
+  and (:'met'::jsonb -> 'por_tipo' ->> 'solicitou')::int >= 1
+  and (:'met'::jsonb -> 'pedidos' ->> 'agendados')::int = 1 and (:'met'::jsonb -> 'pedidos' ->> 'recusados')::int = 1
+  and :'met'::jsonb -> 'especialidades' @> '[{"nome": "Neurologia"}]'
+  and :'met'::jsonb -> 'motivos' @> '[{"motivo": "Sem horários livres no período do assistente"}]', :'met');
+select teste.falha('métricas: período acima de 1 ano é recusado',
+  $$select public.metricas_assistente(current_date - 400, current_date)$$, '1 ano');
 update public.empresas set assistente_ativo = false where id = :'emp';
 insert into public.atendimentos (empresa_id, contato_id, canal_id, status) values (:'emp', :'c_carlos', :'canal', 'pendente') returning id as at_bot6 \gset
 select teste.paciente(:'at_bot6', 'oi');

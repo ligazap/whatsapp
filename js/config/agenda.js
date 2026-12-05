@@ -247,7 +247,7 @@ async function carregarAssistente() {
   const { data, error } = await supabase.from('empresas')
     .select('assistente_ativo, assistente_nome, assistente_saudacao, assistente_dias, assistente_antecedencia_h, assistente_cancelar_h, assistente_espera_min, assistente_departamento_id, '
       + 'assistente_lgpd, assistente_privacidade_url, assistente_exigir_cpf, assistente_emergencia, assistente_urgente_departamento_id, '
-      + 'botoes_interativos, lembrete_ativo, lembrete_hora, lembrete_modelo_id, lembrete_variaveis')
+      + 'assistente_modo, assistente_pedido_sem_horario, botoes_interativos, lembrete_ativo, lembrete_hora, lembrete_modelo_id, lembrete_variaveis')
     .eq('id', ctx.perfil().empresa_id).maybeSingle();
   if (error) return toast(error.message, 'erro');
   const e = data ?? {};
@@ -269,6 +269,8 @@ async function carregarAssistente() {
   $('ass-cpf').checked = Boolean(e.assistente_exigir_cpf);
   $('ass-emergencia').value = e.assistente_emergencia ?? '';
   $('ass-botoes').checked = e.botoes_interativos ?? true;
+  $('ass-modo').value = e.assistente_modo ?? 'agenda';
+  $('ass-pedido-sem-horario').checked = e.assistente_pedido_sem_horario ?? true;
   await carregarLembrete(e);
   const admin = ehAdmin();
   $('ass-so-admin').classList.toggle('hidden', admin);
@@ -292,6 +294,8 @@ async function salvarAssistente() {
     assistente_emergencia: $('ass-emergencia').value.trim() || null,
     assistente_urgente_departamento_id: $('ass-urgente').value || null,
     botoes_interativos: $('ass-botoes').checked,
+    assistente_modo: $('ass-modo').value === 'solicitacao' ? 'solicitacao' : 'agenda',
+    assistente_pedido_sem_horario: $('ass-pedido-sem-horario').checked,
   };
   if (!dados.assistente_nome || !dados.assistente_saudacao) return toast('Preencha o nome do assistente e a saudação.', 'aviso');
   if (dados.assistente_privacidade_url && !/^https:\/\/\S+$/.test(dados.assistente_privacidade_url)) {
@@ -300,7 +304,7 @@ async function salvarAssistente() {
   if (['assistente_dias', 'assistente_antecedencia_h', 'assistente_cancelar_h', 'assistente_espera_min'].some((k) => dados[k] === null)) {
     return toast('Confira os números: dias (1 a 180), horas (0 a 168) e minutos (5 a 1440).', 'aviso');
   }
-  if (dados.assistente_ativo && !d.grade.length) {
+  if (dados.assistente_ativo && dados.assistente_modo === 'agenda' && !d.grade.length) {
     if (!(await confirmar('Ligar sem agenda montada?\n\nNenhum profissional tem horários. O assistente vai passar todos os pedidos de agendamento para a equipe.', { ok: 'Ligar mesmo assim' }))) return;
   }
   const botao = $('btn-salvar-assistente');

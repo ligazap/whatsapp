@@ -45,6 +45,12 @@ Paciente (WhatsApp) ──► Meta ──► backend (/api/webhook) ──► me
 - **Lembrete na véspera** (`empresas.lembrete_*`): no horário escolhido, um modelo aprovado com os botões
   Confirmar / Remarcar / Cancelar vai para as consultas do dia seguinte (uma vez: `consultas.lembrete_enviado_em`).
   A resposta segue com o assistente (confirma, remarca ou pede confirmação do cancelamento) ou vai para a equipe.
+- **Modo solicitação** (`empresas.assistente_modo = 'solicitacao'`): quando a agenda real fica no sistema do hospital, o
+  assistente não oferece horários; registra um **pedido** em `solicitacoes_agendamento` (especialidade, convênio, profissional
+  preferido, dia e período, dados do paciente) e a equipe encaixa o horário pelo painel. No modo agenda, sem horário livre, o
+  pedido também é registrado (`motivo = 'sem_horario'`). A consulta marcada a partir do pedido sai na caixa de saída como
+  qualquer outra (`agendada`, origem `equipe`). A integração pode ler os pedidos pendentes com a `service_role`
+  (`status = 'pendente'`); o CPF do pedido é apagado quando ele é respondido.
 - Ao passar para a equipe, deixa um **resumo** em `atendimentos.assistente_resumo` (o painel mostra no topo do chat).
 - A equipe usa a aba **Agenda** do painel e configura tudo em **Configurações → Agenda e assistente**
   (há um simulador que não envia nada ao WhatsApp).
