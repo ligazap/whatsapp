@@ -40,6 +40,11 @@ Paciente (WhatsApp) ──► Meta ──► backend (/api/webhook) ──► me
   **base de conhecimento** (`assistente_conhecimento`) e o **preparo de exames** (`especialidades.orientacoes`).
 - Agenda **consultas e exames** (`especialidades.tipo`), para o próprio paciente ou **outra pessoa**
   (`consultas.para_outra_pessoa`), com **CPF** opcional (`empresas.assistente_exigir_cpf`).
+- As opções numeradas saem como **botões** (até 3) ou **lista** (até 10) do WhatsApp (`empresas.botoes_interativos`);
+  o paciente também pode digitar o número. O toque só vale na última mensagem com botões.
+- **Lembrete na véspera** (`empresas.lembrete_*`): no horário escolhido, um modelo aprovado com os botões
+  Confirmar / Remarcar / Cancelar vai para as consultas do dia seguinte (uma vez: `consultas.lembrete_enviado_em`).
+  A resposta segue com o assistente (confirma, remarca ou pede confirmação do cancelamento) ou vai para a equipe.
 - Ao passar para a equipe, deixa um **resumo** em `atendimentos.assistente_resumo` (o painel mostra no topo do chat).
 - A equipe usa a aba **Agenda** do painel e configura tudo em **Configurações → Agenda e assistente**
   (há um simulador que não envia nada ao WhatsApp).
@@ -187,5 +192,5 @@ Cuidados que valem para a versão com IA:
 
 ## 7. Próximos passos previstos
 
-- Lembrete automático 24 h antes da consulta (exige modelo aprovado na Meta, porque costuma cair fora da
-  janela de 24 h).
+- Modo solicitação (pedido de horário para a equipe confirmar) e métricas do assistente.
+- Conector de API sem código para consultar/gravar direto na agenda do hospital.

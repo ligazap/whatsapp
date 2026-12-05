@@ -108,8 +108,8 @@ avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy co
 
 ### Testes (rode antes de todo commit que mexa no código)
 ```bash
-tests/sql/run.sh                 # banco: 306 de segurança + 239 de integração (Postgres local do hook)
-cd backend && npm test           # webhook: 55 testes, com Supabase falso e Meta simulada
+tests/sql/run.sh                 # banco: 306 de segurança + 254 de integração (Postgres local do hook)
+cd backend && npm test           # webhook: 62 testes, com Supabase falso e Meta simulada
 ```
 O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem.
 **Mudou classes do Tailwind no HTML/JS?** Rode `npm run css` e versione `css/tailwind.css`: o CI confere
@@ -472,3 +472,14 @@ select jobname, schedule, active from cron.job;
   `privado.fn_cpf_valido`/`fn_mascarar_cpf`; mensagem do paciente regravada mascarada; `consultas.paciente_cpf` apagado por
   `trg_consultas_limpar_cpf` quando a consulta termina) e resumo para a equipe (`atendimentos.assistente_resumo`, faixa no topo do
   chat, selo URGENTE na lista). `fn_processar_assistente(atendimento, texto, mensagem_id)`.
+- ✅ Assistente, fase 2 (dez/2026): **botões e listas do WhatsApp** (`empresas.botoes_interativos`, padrão ligado). Mensagens
+  automáticas gravadas pelo banco com opções "*N* - texto" / "_0 - …_" ganham `mensagens.dados.interativo` no trigger antes de inserir
+  (`privado.fn_interativo` + `fn_dados_interativo`; só quando `current_user` não é authenticated/anon/service_role): até 3 opções curtas
+  = botões, até 10 = lista; `ref` = 8 primeiros caracteres do id da mensagem. O backend (`montarInterativo`) manda `type: interactive`
+  com ids `op:<ref>|<n>` e, se a Meta recusar, reenvia como texto. Toque chega em `dados.resposta_id` (`dadosEstruturados`) e
+  `privado.fn_resposta_interativa` vira o número só se for a última mensagem com botões. **Lembrete na véspera** (`empresas.lembrete_ativo`,
+  `lembrete_hora`, `lembrete_modelo_id`, `lembrete_variaveis`): `privado.fn_enviar_lembretes_consulta` em `fn_automacoes` envia modelo
+  com `dados.botoes_payload` (`lembrete:<acao>:<consulta>`, pelo texto do botão) e marca `consultas.lembrete_enviado_em`; a conversa
+  do lembrete nasce encerrada. Resposta: `privado.fn_processar_lembrete` (com o assistente, etapa "consulta"; sem ele, confirma ou passa
+  à equipe com resumo). `pedir_modelo(..., p_botoes)` cria modelos com respostas rápidas (`modelos_pedidos.botoes`). **PG 17:** coluna
+  nova em `consultas` exige incluir o nome na lista do bloco "Postgres 17" do schema.sql (derruba e recria as funções com o tipo da linha).

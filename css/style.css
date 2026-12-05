@@ -1589,3 +1589,18 @@ body.modo-transcricao #painel-lista, body.modo-transcricao #painel-chat, body.mo
 .resumo-assistente-texto { font-size: .82rem; white-space: pre-line; max-height: 7.5rem; overflow-y: auto; color: rgb(var(--cor-texto)); }
 .consulta-cpf { display: inline-flex; align-items: center; gap: .25rem; font-size: .72rem; padding: 0 .4rem; border-radius: 4px; background: rgb(var(--cor-elevado)); color: rgb(var(--cor-suave)); font-variant-numeric: tabular-nums; }
 .consulta-cpf:hover { color: rgb(var(--cor-texto)); }
+
+/* Simulador: botões e lista do WhatsApp */
+.sim-botoes { display: flex; flex-direction: column; gap: 1px; margin: .45rem -.6rem -.4rem; white-space: normal; border-top: 1px solid rgb(var(--cor-borda)); }
+.sim-opcao { display: flex; flex-direction: column; align-items: center; padding: .45rem .5rem; color: rgb(var(--cor-avatar)); font-size: .85rem; background: transparent; }
+.sim-opcao + .sim-opcao { border-top: 1px solid rgb(var(--cor-borda)); }
+.sim-opcao:hover { background: rgb(var(--cor-elevado)); }
+.sim-opcao b { font-weight: 600; }
+.sim-opcao small { color: rgb(var(--cor-suave)); font-size: .72rem; }
+.sim-lista { margin: .45rem -.6rem -.4rem; white-space: normal; border-top: 1px solid rgb(var(--cor-borda)); }
+.sim-lista > summary { list-style: none; cursor: pointer; display: flex; justify-content: center; align-items: center; gap: .35rem; padding: .45rem; color: rgb(var(--cor-avatar)); font-size: .85rem; font-weight: 600; }
+.sim-lista > summary::-webkit-details-marker { display: none; }
+.sim-lista > summary::marker { content: ""; }
+.sim-lista[open] > summary { border-bottom: 1px solid rgb(var(--cor-borda)); }
+.sim-lista .sim-opcao { align-items: flex-start; color: rgb(var(--cor-texto)); }
+.consulta-lembrete { font-size: .68rem; color: rgb(var(--cor-suave)); }

@@ -779,3 +779,86 @@ test('horários de entrega e leitura ficam gravados (sem sobrescrever) para "Dad
   assert.equal(m.entregue_em, entregueAntes);
   assert.equal(m.status_leitura, 'lida');
 });
+
+// ---------------------------------------------------------------- botões e listas (assistente) e lembrete
+const eventoInterativo = (interactive, id = 'wamid.TOQUE1') => evento({
+  contacts: [{ profile: { name: 'Maria Cliente' }, wa_id: '5585988887777' }],
+  messages: [{ from: '5585988887777', id, timestamp: agoraSeg(), type: 'interactive', interactive }],
+});
+
+test('toque em botão e em item de lista guarda a opção escolhida', async () => {
+  await postMeta(eventoInterativo({ type: 'button_reply', button_reply: { id: 'op:abcd1234|1', title: 'Concordo' } }));
+  await postMeta(eventoInterativo({ type: 'list_reply', list_reply: { id: 'op:abcd1234|2', title: 'qua, 10/12 às 08:30', description: 'Dr. X' } }, 'wamid.TOQUE2'));
+  const [b, l] = db.tabelas.mensagens;
+  assert.deepEqual([b.conteudo, b.tipo, b.dados], ['Concordo', 'interactive', { resposta_id: 'op:abcd1234|1', resposta_titulo: 'Concordo' }]);
+  assert.deepEqual([l.conteudo, l.dados.resposta_id], ['qua, 10/12 às 08:30', 'op:abcd1234|2']);
+});
+
+test('botão de modelo (lembrete) guarda o payload', async () => {
+  await postMeta(evento({
+    contacts: [{ profile: { name: 'Maria Cliente' }, wa_id: '5585988887777' }],
+    messages: [{ from: '5585988887777', id: 'wamid.BTN1', timestamp: agoraSeg(), type: 'button', button: { text: 'Confirmar', payload: 'lembrete:confirmar:c-1' } }],
+  }));
+  const [m] = db.tabelas.mensagens;
+  assert.deepEqual([m.conteudo, m.dados.resposta_id], ['Confirmar', 'lembrete:confirmar:c-1']);
+});
+
+test('mensagem automática com até 3 opções sai como botões', async () => {
+  const m = criarConversaComPendente({ conteudo: 'Você concorda?\n\n*1* - Concordo\n*2* - Não concordo' });
+  m.dados = { interativo: { tipo: 'botoes', corpo: 'Você concorda?', ref: 'abcd1234', opcoes: [{ n: 1, titulo: 'Concordo' }, { n: 2, titulo: 'Não concordo' }] } };
+  await avisoEnvio(m.id);
+  const { corpo } = chamadasMeta[0];
+  assert.equal(corpo.type, 'interactive');
+  assert.deepEqual(corpo.interactive, { type: 'button', body: { text: 'Você concorda?' },
+    action: { buttons: [{ type: 'reply', reply: { id: 'op:abcd1234|1', title: 'Concordo' } }, { type: 'reply', reply: { id: 'op:abcd1234|2', title: 'Não concordo' } }] } });
+  assert.equal(m.status_leitura, 'enviada');
+});
+
+test('mais opções saem como lista, com título e descrição nos limites da Meta', async () => {
+  const m = criarConversaComPendente({ conteudo: 'Escolha o horário' });
+  m.dados = { interativo: { tipo: 'lista', corpo: 'Escolha o *horário*:', ref: 'ffff0000', opcoes: [
+    { n: 1, titulo: 'qua, 10/12 às 08:00', descricao: 'Dr. Outro' }, { n: 2, titulo: 'x'.repeat(30) }, { n: 9, titulo: 'Ver mais horários' }, { n: 0, titulo: 'Voltar ao início' }] } };
+  await avisoEnvio(m.id);
+  const { interactive } = chamadasMeta[0].corpo;
+  assert.equal(interactive.type, 'list');
+  assert.equal(interactive.action.button, 'Ver opções');
+  const linhas = interactive.action.sections[0].rows;
+  assert.deepEqual(linhas[0], { id: 'op:ffff0000|1', title: 'qua, 10/12 às 08:00', description: 'Dr. Outro' });
+  assert.equal(linhas[1].title.length, 24);
+  assert.equal(linhas[3].id, 'op:ffff0000|0');
+});
+
+test('se a Meta recusar os botões, a mesma mensagem sai como texto numerado', async () => {
+  const m = criarConversaComPendente({ conteudo: 'Você concorda?\n\n*1* - Concordo\n*2* - Não concordo' });
+  m.dados = { interativo: { tipo: 'botoes', corpo: 'Você concorda?', ref: 'abcd1234', opcoes: [{ n: 1, titulo: 'Concordo' }, { n: 2, titulo: 'Não concordo' }] } };
+  let n = 0;
+  respostaMeta = () => (n++ === 0 ? { status: 400, corpo: { error: { code: 131009, message: 'Parameter value is not valid' } } }
+    : { status: 200, corpo: { messages: [{ id: 'wamid.TEXTO' }] } });
+  await avisoEnvio(m.id);
+  assert.equal(chamadasMeta.length, 2);
+  assert.equal(chamadasMeta[1].corpo.type, 'text');
+  assert.match(chamadasMeta[1].corpo.text.body, /\*1\* - Concordo/);
+  assert.deepEqual([m.status_leitura, m.wa_message_id], ['enviada', 'wamid.TEXTO']);
+});
+
+test('lembrete sai como modelo com um payload em cada botão', async () => {
+  const m = criarConversaComPendente({ conteudo: 'Olá, Ana! Lembrete…' });
+  db.tabelas.modelos_mensagem = [{ id: 'mod-l', empresa_id: EMPRESA, canal_id: CANAL, nome: 'lembrete_vespera', idioma: 'pt_BR', status: 'APPROVED' }];
+  Object.assign(m, { tipo: 'template', modelo_id: 'mod-l', modelo_parametros: ['Ana'],
+    dados: { lembrete_consulta: 'c-1', botoes_payload: ['lembrete:confirmar:c-1', 'lembrete:remarcar:c-1', null] } });
+  await avisoEnvio(m.id);
+  assert.deepEqual(chamadasMeta[0].corpo.template.components, [
+    { type: 'body', parameters: [{ type: 'text', text: 'Ana' }] },
+    { type: 'button', sub_type: 'quick_reply', index: '0', parameters: [{ type: 'payload', payload: 'lembrete:confirmar:c-1' }] },
+    { type: 'button', sub_type: 'quick_reply', index: '1', parameters: [{ type: 'payload', payload: 'lembrete:remarcar:c-1' }] },
+  ]);
+});
+
+test('modelo pedido com botões vai para a Meta com respostas rápidas', async () => {
+  db.tabelas.modelos_pedidos = [{ id: 'ped-b', empresa_id: EMPRESA, canal_id: CANAL, nome: 'lembrete_vespera', idioma: 'pt_BR', categoria: 'UTILITY',
+    corpo: 'Olá {{1}}, sua consulta é amanhã. Confirma?', exemplos: ['Maria'], botoes: ['Confirmar', 'Remarcar', 'Cancelar'], status: 'pendente' }];
+  await comSegredo({ tipo: 'criar_modelo', pedido_id: 'ped-b' });
+  const chamada = chamadasMeta.find((c) => c.url.includes('/WABA_A/message_templates'));
+  assert.deepEqual(chamada.corpo.components[1], { type: 'BUTTONS', buttons: [
+    { type: 'QUICK_REPLY', text: 'Confirmar' }, { type: 'QUICK_REPLY', text: 'Remarcar' }, { type: 'QUICK_REPLY', text: 'Cancelar' }] });
+});

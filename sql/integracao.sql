@@ -96,8 +96,11 @@ begin
 end $$;
 
 -- Novo modelo de mensagem (admin): valida aqui, o backend envia à Meta para aprovação
+drop function if exists public.pedir_modelo(uuid, text, text, text, text[], text);
+-- p_botoes = até 3 botões de resposta rápida (ex.: Confirmar, Remarcar, Cancelar), até 25 caracteres cada
 create or replace function public.pedir_modelo(p_canal_id uuid, p_nome text, p_categoria text, p_corpo text,
-                                               p_exemplos text[] default '{}', p_idioma text default 'pt_BR')
+                                               p_exemplos text[] default '{}', p_idioma text default 'pt_BR',
+                                               p_botoes text[] default '{}')
 returns uuid language plpgsql security definer set search_path = '' as $$
 declare
   v_eu    public.usuarios := privado.fn_exigir_usuario();
@@ -132,8 +135,14 @@ begin
   if coalesce(array_length(p_exemplos, 1), 0) <> v_qtd or exists (select 1 from unnest(coalesce(p_exemplos, '{}')) x where btrim(x) = '') then
     raise exception 'Preencha um exemplo para cada variável ({{1}}, {{2}}…).' using errcode = '22023';
   end if;
-  insert into public.modelos_pedidos (empresa_id, canal_id, nome, idioma, categoria, corpo, exemplos, criado_por)
-  values (v_eu.empresa_id, p_canal_id, v_nome, coalesce(p_idioma, 'pt_BR'), p_categoria, v_corpo, coalesce(p_exemplos, '{}'), v_eu.id)
+  if coalesce(array_length(p_botoes, 1), 0) > 3
+     or exists (select 1 from unnest(coalesce(p_botoes, '{}')) b where char_length(btrim(b)) not between 1 and 25)
+     or (select count(distinct lower(btrim(b))) from unnest(coalesce(p_botoes, '{}')) b) <> coalesce(array_length(p_botoes, 1), 0) then
+    raise exception 'Botões: até 3, cada um com 1 a 25 caracteres e sem repetir.' using errcode = '22023';
+  end if;
+  insert into public.modelos_pedidos (empresa_id, canal_id, nome, idioma, categoria, corpo, exemplos, botoes, criado_por)
+  values (v_eu.empresa_id, p_canal_id, v_nome, coalesce(p_idioma, 'pt_BR'), p_categoria, v_corpo, coalesce(p_exemplos, '{}'),
+          (select coalesce(array_agg(btrim(b)), '{}') from unnest(coalesce(p_botoes, '{}')) b), v_eu.id)
   returning id into v_id;
   perform privado.fn_avisar_backend(jsonb_build_object('tipo', 'criar_modelo', 'pedido_id', v_id));
   return v_id;
@@ -197,8 +206,8 @@ end $$;
 revoke all on function public.ler_perfil_whatsapp(uuid), public.salvar_perfil_whatsapp(uuid, jsonb, text) from public, anon;
 grant execute on function public.ler_perfil_whatsapp(uuid), public.salvar_perfil_whatsapp(uuid, jsonb, text) to authenticated;
 
-revoke all on function public.verificar_canal(uuid), public.pedir_modelo(uuid, text, text, text, text[], text) from public, anon;
-grant execute on function public.verificar_canal(uuid), public.pedir_modelo(uuid, text, text, text, text[], text) to authenticated;
+revoke all on function public.verificar_canal(uuid), public.pedir_modelo(uuid, text, text, text, text[], text, text[]) from public, anon;
+grant execute on function public.verificar_canal(uuid), public.pedir_modelo(uuid, text, text, text, text[], text, text[]) to authenticated;
 
 -- Sincronização automática dos modelos de todas as empresas, de hora em hora
 select cron.schedule(

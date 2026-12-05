@@ -87,7 +87,7 @@ function preencherFiltros() {
 async function carregarDia() {
   const de = inicioDoDia(dia), ate = inicioDoDia(somarDias(dia, 1));
   const { data, error } = await supabase.from('consultas')
-    .select('id, codigo, inicio, fim, status, paciente_nome, paciente_nascimento, paciente_cpf, para_outra_pessoa, observacao, origem, profissional_id, especialidade_id, convenio_id, contato_id, cancelamento_motivo')
+    .select('id, codigo, inicio, fim, status, paciente_nome, paciente_nascimento, paciente_cpf, para_outra_pessoa, lembrete_enviado_em, observacao, origem, profissional_id, especialidade_id, convenio_id, contato_id, cancelamento_motivo')
     .gte('inicio', de.toISOString()).lt('inicio', ate.toISOString()).order('inicio');
   if (error) return toast(error.message, 'erro');
   consultas = data ?? [];
@@ -158,6 +158,7 @@ function linhaConsulta(c) {
         ${c.paciente_nascimento ? `<small class="text-suave">${idade(c.paciente_nascimento)}</small>` : ''}
         <span class="consulta-status">${st.rotulo}</span>
         ${cad.esp.find((e) => e.id === c.especialidade_id)?.tipo === 'exame' ? '<span class="selo-exame">Exame</span>' : ''}
+        ${c.lembrete_enviado_em ? `<span class="consulta-lembrete" title="Lembrete da véspera enviado em ${escaparHtml(new Date(c.lembrete_enviado_em).toLocaleString('pt-BR'))}">${ic('sino')} lembrete enviado</span>` : ''}
         ${c.para_outra_pessoa ? '<span class="consulta-origem" title="Marcada por outra pessoa (responsável ou familiar) pelo mesmo WhatsApp">para outra pessoa</span>' : ''}
         ${c.paciente_cpf ? `<button type="button" class="consulta-cpf" data-acao-consulta="cpf" title="Copiar o CPF completo">CPF ${escaparHtml(mascararCpf(c.paciente_cpf))} ${ic('copiar')}</button>` : ''}
         ${c.origem === 'assistente' ? `<span class="consulta-origem" title="Marcada pelo paciente no WhatsApp, com o assistente virtual">${ic('robo')} WhatsApp</span>` : ''}

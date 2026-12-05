@@ -7,7 +7,7 @@
  * Os cadastros gravam na hora (como os feriados). As regras ficam no banco (fn_assistente_passo).
  */
 import { supabase } from '../supabase-client.js';
-import { escaparHtml, toast, confirmar, perguntar } from '../utils.js';
+import { escaparHtml, toast, confirmar, perguntar, ic } from '../utils.js';
 import { limpar } from './alteracoes.js';
 
 const $ = (id) => document.getElementById(id);
@@ -246,7 +246,8 @@ async function mudancaCadastros(ev) {
 async function carregarAssistente() {
   const { data, error } = await supabase.from('empresas')
     .select('assistente_ativo, assistente_nome, assistente_saudacao, assistente_dias, assistente_antecedencia_h, assistente_cancelar_h, assistente_espera_min, assistente_departamento_id, '
-      + 'assistente_lgpd, assistente_privacidade_url, assistente_exigir_cpf, assistente_emergencia, assistente_urgente_departamento_id')
+      + 'assistente_lgpd, assistente_privacidade_url, assistente_exigir_cpf, assistente_emergencia, assistente_urgente_departamento_id, '
+      + 'botoes_interativos, lembrete_ativo, lembrete_hora, lembrete_modelo_id, lembrete_variaveis')
     .eq('id', ctx.perfil().empresa_id).maybeSingle();
   if (error) return toast(error.message, 'erro');
   const e = data ?? {};
@@ -267,6 +268,8 @@ async function carregarAssistente() {
   $('ass-privacidade').value = e.assistente_privacidade_url ?? '';
   $('ass-cpf').checked = Boolean(e.assistente_exigir_cpf);
   $('ass-emergencia').value = e.assistente_emergencia ?? '';
+  $('ass-botoes').checked = e.botoes_interativos ?? true;
+  await carregarLembrete(e);
   const admin = ehAdmin();
   $('ass-so-admin').classList.toggle('hidden', admin);
   document.querySelectorAll('[data-painel-config="agenda"] [data-salvavel] input, [data-painel-config="agenda"] [data-salvavel] textarea, [data-painel-config="agenda"] [data-salvavel] select')
@@ -288,6 +291,7 @@ async function salvarAssistente() {
     assistente_exigir_cpf: $('ass-cpf').checked,
     assistente_emergencia: $('ass-emergencia').value.trim() || null,
     assistente_urgente_departamento_id: $('ass-urgente').value || null,
+    botoes_interativos: $('ass-botoes').checked,
   };
   if (!dados.assistente_nome || !dados.assistente_saudacao) return toast('Preencha o nome do assistente e a saudação.', 'aviso');
   if (dados.assistente_privacidade_url && !/^https:\/\/\S+$/.test(dados.assistente_privacidade_url)) {
@@ -308,24 +312,36 @@ async function salvarAssistente() {
   toast(dados.assistente_ativo ? 'Assistente ligado. Ele atende as conversas novas.' : 'Assistente salvo (desligado).', 'sucesso');
 }
 
-function balaoSim(texto, lado) {
+const formatarWhats = (texto) => escaparHtml(texto).replace(/\*([^*\n]+)\*/g, '<b>$1</b>').replace(/(^|\s)_([^_\n]+)_/g, '$1<i>$2</i>');
+
+function balaoSim(texto, lado, interativo = null) {
   const div = document.createElement('div');
   div.className = `sim-balao sim-${lado}`;
   // *negrito* e _itálico_ como no WhatsApp; o texto é escapado antes
-  div.innerHTML = escaparHtml(texto).replace(/\*([^*\n]+)\*/g, '<b>$1</b>').replace(/(^|\s)_([^_\n]+)_/g, '$1<i>$2</i>');
+  div.innerHTML = formatarWhats(interativo ? interativo.corpo : texto);
+  if (interativo) {
+    // Como o paciente vê: botões (até 3) ou "Ver opções" com a lista. Clicar responde com o número da opção.
+    const opcoes = interativo.opcoes.map((o) => `<button type="button" class="sim-opcao" data-sim-opcao="${Number(o.n)}">
+      <b>${escaparHtml(o.titulo)}</b>${o.descricao ? `<small>${escaparHtml(o.descricao)}</small>` : ''}</button>`).join('');
+    div.insertAdjacentHTML('beforeend', interativo.tipo === 'botoes'
+      ? `<div class="sim-botoes">${opcoes}</div>`
+      : `<details class="sim-lista"><summary>${ic('lista')} Ver opções</summary><div>${opcoes}</div></details>`);
+  }
   $('sim-mensagens').appendChild(div);
   $('sim-mensagens').scrollTop = $('sim-mensagens').scrollHeight;
 }
 
-async function enviarSim(ev) {
+async function enviarSim(ev, textoBotao = null, numero = null) {
   ev?.preventDefault();
-  const texto = $('sim-texto').value.trim();
+  const texto = textoBotao ?? $('sim-texto').value.trim();
   if (!texto) return;
-  $('sim-texto').value = '';
+  if (!textoBotao) $('sim-texto').value = '';
   balaoSim(texto, 'paciente');
-  const { data, error } = await supabase.rpc('simular_assistente', { p_estado: simEstado, p_texto: texto });
+  const { data, error } = await supabase.rpc('simular_assistente', { p_estado: simEstado, p_texto: numero ?? texto });
   if (error) return toast(error.message, 'erro');
-  (data.respostas ?? []).forEach((r) => balaoSim(r, 'robo'));
+  // Com botões, o WhatsApp mostra uma mensagem só (as respostas vão juntas, como no envio de verdade)
+  if (data.interativo) balaoSim('', 'robo', data.interativo);
+  else (data.respostas ?? []).forEach((r) => balaoSim(r, 'robo'));
   if (data.acao === 'continuar') simEstado = data.estado;
   else {
     simEstado = null;
@@ -340,6 +356,88 @@ function recomecarSim() {
 }
 
 // ---------------------------------------------------------------------------
+// Lembrete na véspera
+// ---------------------------------------------------------------------------
+const VARIAVEIS_LEMBRETE = [
+  ['nome', 'Primeiro nome do paciente'], ['paciente', 'Nome completo do paciente'], ['especialidade', 'Especialidade ou exame'],
+  ['profissional', 'Profissional'], ['data', 'Data (10/12)'], ['dia_semana', 'Dia da semana'], ['hora', 'Hora (14:30)'],
+  ['data_completa', 'Data e hora por extenso'], ['codigo', 'Código da consulta'], ['empresa', 'Nome da empresa'],
+];
+const MODELO_PRONTO = {
+  nome: 'lembrete_vespera',
+  corpo: 'Olá, {{1}}! Passando para lembrar do seu atendimento de {{2}} amanhã, {{3}}, às {{4}}, com {{5}}. Você confirma a presença?',
+  exemplos: ['Maria', 'Cardiologia', '10/12', '14:30', 'Dra. Ana Costa'],
+  variaveis: ['nome', 'especialidade', 'data', 'hora', 'profissional'],
+  botoes: ['Confirmar', 'Remarcar', 'Cancelar'],
+};
+let modelosLembrete = [];
+let variaveisLembrete = [];
+
+const botoesRapidos = (m) => (m?.componentes ?? []).filter((c) => c.type === 'BUTTONS')
+  .flatMap((c) => c.buttons ?? []).filter((b) => b.type === 'QUICK_REPLY').map((b) => b.text);
+
+async function carregarLembrete(e) {
+  const { data } = await supabase.from('modelos_mensagem')
+    .select('id, nome, idioma, status, suportado, qtd_parametros, corpo, componentes').eq('status', 'APPROVED').eq('suportado', true).order('nome');
+  modelosLembrete = data ?? [];
+  $('lem-ativo').checked = Boolean(e.lembrete_ativo);
+  $('lem-hora').value = String(e.lembrete_hora ?? '10:00').slice(0, 5);
+  variaveisLembrete = [...(e.lembrete_variaveis ?? MODELO_PRONTO.variaveis)];
+  $('lem-modelo').innerHTML = `<option value="">${modelosLembrete.length ? 'Escolha o modelo' : 'Nenhum modelo aprovado ainda'}</option>${modelosLembrete
+    .map((m) => `<option value="${m.id}">${escaparHtml(m.nome)} (${escaparHtml(m.idioma)})</option>`).join('')}`;
+  $('lem-modelo').value = modelosLembrete.some((m) => m.id === e.lembrete_modelo_id) ? e.lembrete_modelo_id : '';
+  renderizarVariaveisLembrete();
+  const admin = ehAdmin();
+  ['lem-ativo', 'lem-hora', 'lem-modelo', 'lem-criar-modelo', 'btn-salvar-lembrete'].forEach((id) => { $(id).disabled = !admin; });
+}
+
+function renderizarVariaveisLembrete() {
+  const m = modelosLembrete.find((x) => x.id === $('lem-modelo').value);
+  if (!m) {
+    $('lem-variaveis').innerHTML = '';
+    $('lem-botoes-info').textContent = 'Use o botão abaixo para pedir à Meta um modelo pronto com os três botões.';
+    return;
+  }
+  $('lem-variaveis').innerHTML = `<p class="text-sm text-suave whitespace-pre-line">${escaparHtml(m.corpo ?? '')}</p>${Array.from({ length: m.qtd_parametros }, (_, i) => `
+    <div class="flex items-center gap-2 text-sm"><b class="w-10 shrink-0">{{${i + 1}}}</b>
+      <select class="campo campo-sm" data-lem-var="${i}" aria-label="Valor de {{${i + 1}}}">${VARIAVEIS_LEMBRETE
+        .map(([k, rotulo]) => `<option value="${k}" ${k === (variaveisLembrete[i] ?? 'nome') ? 'selected' : ''}>${rotulo}</option>`).join('')}</select></div>`).join('')}`;
+  const botoes = botoesRapidos(m);
+  const reconhecidos = botoes.filter((t) => /confirm|sim|vou|remarc|reagend|cancel|desmarc/i.test(t.normalize('NFD').replace(/[\u0300-\u036f]/g, '')));
+  $('lem-botoes-info').textContent = botoes.length
+    ? `Botões do modelo: ${botoes.join(' · ')}.${reconhecidos.length < botoes.length ? ' Botões sem "confirmar", "remarcar" ou "cancelar" no texto chegam como mensagem comum.' : ''}`
+    : 'Este modelo não tem botões de resposta rápida: o paciente precisará responder por texto.';
+}
+
+async function salvarLembrete() {
+  const m = modelosLembrete.find((x) => x.id === $('lem-modelo').value);
+  if ($('lem-ativo').checked && !m) return toast('Escolha um modelo aprovado para ligar o lembrete.', 'aviso');
+  if (!$('lem-hora').value) return toast('Escolha o horário de envio.', 'aviso');
+  const variaveis = m ? Array.from({ length: m.qtd_parametros }, (_, i) => document.querySelector(`[data-lem-var="${i}"]`)?.value ?? 'nome') : variaveisLembrete;
+  const { error } = await supabase.from('empresas').update({
+    lembrete_ativo: $('lem-ativo').checked, lembrete_hora: $('lem-hora').value, lembrete_modelo_id: m?.id ?? null, lembrete_variaveis: variaveis,
+  }).eq('id', ctx.perfil().empresa_id);
+  if (error) return toast(error.message, 'erro');
+  variaveisLembrete = variaveis;
+  limpar('agenda');
+  toast($('lem-ativo').checked ? `Lembrete ligado: sai todo dia às ${$('lem-hora').value} para as consultas do dia seguinte.` : 'Lembrete salvo (desligado).', 'sucesso');
+}
+
+async function criarModeloLembrete() {
+  const { data: canais } = await supabase.from('canais').select('id, nome, waba_id_meta').neq('status', 'inativo').order('nome');
+  const canal = (canais ?? []).find((c) => c.waba_id_meta);
+  if (!canal) return toast('Cadastre um canal com o ID da conta do WhatsApp (WABA) em Configurações → Canais.', 'aviso');
+  if (!(await confirmar(`Pedir o modelo "${MODELO_PRONTO.nome}" à Meta?\n\nCanal ${canal.nome}. Texto: "${MODELO_PRONTO.corpo}" com os botões Confirmar, Remarcar e Cancelar. A Meta costuma analisar em minutos ou poucas horas.`, { ok: 'Pedir à Meta' }))) return;
+  const { error } = await supabase.rpc('pedir_modelo', {
+    p_canal_id: canal.id, p_nome: MODELO_PRONTO.nome, p_categoria: 'UTILITY', p_corpo: MODELO_PRONTO.corpo,
+    p_exemplos: MODELO_PRONTO.exemplos, p_idioma: 'pt_BR', p_botoes: MODELO_PRONTO.botoes,
+  });
+  if (error) return toast(error.message, 'erro');
+  variaveisLembrete = [...MODELO_PRONTO.variaveis];
+  toast('Modelo enviado para análise da Meta. Quando for aprovado, escolha-o aqui e ligue o lembrete.', 'sucesso', 6000);
+}
+
+// ---------------------------------------------------------------------------
 export async function carregar(opcoesCtx) {
   ctx = opcoesCtx;
   if (!pronto) {
@@ -350,6 +448,13 @@ export async function carregar(opcoesCtx) {
     $('btn-salvar-assistente').addEventListener('click', salvarAssistente);
     $('form-sim').addEventListener('submit', enviarSim);
     $('sim-recomecar').addEventListener('click', recomecarSim);
+    $('sim-mensagens').addEventListener('click', (ev) => {
+      const b = ev.target.closest('[data-sim-opcao]');
+      if (b) enviarSim(null, b.querySelector('b').textContent, b.dataset.simOpcao);
+    });
+    $('lem-modelo').addEventListener('change', renderizarVariaveisLembrete);
+    $('btn-salvar-lembrete').addEventListener('click', salvarLembrete);
+    $('lem-criar-modelo').addEventListener('click', criarModeloLembrete);
     $('form-especialidade').addEventListener('submit', async (ev) => {
       ev.preventDefault();
       const tipo = $('esp-tipo').value;

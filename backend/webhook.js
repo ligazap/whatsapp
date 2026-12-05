@@ -596,8 +596,19 @@ async function obterOuCriarAtendimento(empresaId, contatoId, canalId) {
   return data.id;
 }
 
-/** Localização e contatos compartilhados: guarda os campos para o painel montar o cartão. */
+/**
+ * Localização e contatos compartilhados: guarda os campos para o painel montar o cartão.
+ * Toque em botão/lista (interactive) ou em botão de modelo (button): guarda o id/payload para o banco
+ * entender a opção escolhida (resposta_id). O texto do botão fica em "conteudo".
+ */
 export function dadosEstruturados(msg) {
+  if (msg.type === 'interactive') {
+    const r = msg.interactive?.button_reply ?? msg.interactive?.list_reply;
+    return r?.id ? { resposta_id: String(r.id).slice(0, 200), resposta_titulo: r.title ?? null } : null;
+  }
+  if (msg.type === 'button' && msg.button?.payload) {
+    return { resposta_id: String(msg.button.payload).slice(0, 200), resposta_titulo: msg.button.text ?? null };
+  }
   if (msg.type === 'location' && msg.location) {
     const { latitude, longitude, name, address } = msg.location;
     return { latitude, longitude, nome: name ?? null, endereco: address ?? null };
@@ -757,6 +768,53 @@ async function aplicarStatusOrfaos(waMessageId) {
 // ===========================================================================
 // Saída: Supabase → Meta
 // ===========================================================================
+/**
+ * Monta a mensagem interativa da Cloud API a partir de dados.interativo (gravado pelo banco):
+ * { tipo: 'botoes' | 'lista', corpo, ref, opcoes: [{ n, titulo, descricao? }] }. O id de cada opção é
+ * "op:<ref>|<n>": o banco só aceita o toque se for na última mensagem com botões do atendimento.
+ */
+export function montarInterativo(inter, assinatura = '') {
+  if (!inter || !Array.isArray(inter.opcoes) || !inter.opcoes.length || !inter.ref) return null;
+  const corpo = `${assinatura}${inter.corpo ?? ''}`.trim().slice(0, 1024) || 'Escolha uma opção:';
+  const id = (o) => `op:${inter.ref}|${o.n}`;
+  const corte = (t, max) => (String(t ?? '').length > max ? `${String(t).slice(0, max - 1)}…` : String(t ?? ''));
+  if (inter.tipo === 'botoes' && inter.opcoes.length <= 3) {
+    return {
+      type: 'interactive',
+      interactive: {
+        type: 'button',
+        body: { text: corpo },
+        action: { buttons: inter.opcoes.map((o) => ({ type: 'reply', reply: { id: id(o), title: corte(o.titulo, 20) } })) },
+      },
+    };
+  }
+  if (inter.opcoes.length > 10) return null;
+  return {
+    type: 'interactive',
+    interactive: {
+      type: 'list',
+      body: { text: corpo },
+      footer: { text: 'Toque em "Ver opções" ou digite o número' },
+      action: {
+        button: 'Ver opções',
+        sections: [{
+          title: 'Opções',
+          rows: inter.opcoes.map((o) => ({
+            id: id(o), title: corte(o.titulo, 24), ...(o.descricao ? { description: corte(o.descricao, 72) } : {}),
+          })),
+        }],
+      },
+    },
+  };
+}
+
+/** Botões de resposta rápida de um modelo (lembrete): cada um leva o payload gravado pelo banco. */
+function botoesModelo(dados) {
+  const payloads = Array.isArray(dados?.botoes_payload) ? dados.botoes_payload : [];
+  return payloads.map((p, i) => (p ? { type: 'button', sub_type: 'quick_reply', index: String(i), parameters: [{ type: 'payload', payload: String(p) }] } : null))
+    .filter(Boolean);
+}
+
 async function enviarMensagemSaida(registro) {
   if (!registro?.id || registro.remetente_tipo !== 'atendente') {
     return { ok: true, ignorado: 'não é mensagem de atendente' };
@@ -772,7 +830,7 @@ async function enviarMensagemSaida(registro) {
     .eq('status_leitura', 'pendente')
     .eq('remetente_tipo', 'atendente')
     .is('wa_message_id', null)
-    .select('id, atendimento_id, conteudo, tipo, modelo_id, modelo_parametros, resposta_a, midia_caminho, midia_mime, midia_nome, remetente_nome, remetente_usuario_id')
+    .select('id, atendimento_id, conteudo, tipo, modelo_id, modelo_parametros, resposta_a, midia_caminho, midia_mime, midia_nome, remetente_nome, remetente_usuario_id, dados')
     .maybeSingle();
   if (erroReserva) throw erroReserva;
   if (!msg) return { ok: true, ignorado: 'já processada' };
@@ -814,6 +872,10 @@ async function enviarMensagemSaida(registro) {
       const { data: citada } = await db().from('mensagens').select('wa_message_id').eq('id', msg.resposta_a).maybeSingle();
       if (citada?.wa_message_id) conteudoMeta.context = { message_id: citada.wa_message_id };
     }
+    // Opções numeradas das mensagens automáticas: botões (até 3) ou lista (até 10). O texto numerado é a reserva.
+    const textoSimples = conteudoMeta;
+    const interativo = !msg.midia_caminho && msg.tipo !== 'template' ? montarInterativo(msg.dados?.interativo, assinatura) : null;
+    if (interativo) conteudoMeta = { ...(conteudoMeta.context ? { context: conteudoMeta.context } : {}), ...interativo };
     if (msg.tipo === 'template') {
       const { data: modelo, error: erroModelo } = await db()
         .from('modelos_mensagem').select('nome, idioma').eq('id', msg.modelo_id).maybeSingle();
@@ -826,14 +888,17 @@ async function enviarMensagemSaida(registro) {
         template: {
           name: modelo.nome,
           language: { code: modelo.idioma },
-          ...(params.length
-            ? { components: [{ type: 'body', parameters: params.map((t) => ({ type: 'text', text: String(t) })) }] }
+          ...(params.length || botoesModelo(msg.dados).length
+            ? { components: [
+              ...(params.length ? [{ type: 'body', parameters: params.map((t) => ({ type: 'text', text: String(t) })) }] : []),
+              ...botoesModelo(msg.dados),
+            ] }
             : {}),
         },
       };
     }
 
-    const resposta = await fetch(
+    const postar = (conteudo) => fetch(
       `https://graph.facebook.com/${GRAPH_API_VERSION}/${encodeURIComponent(at.canal.phone_number_id_meta)}/messages`,
       {
         method: 'POST',
@@ -842,13 +907,20 @@ async function enviarMensagemSaida(registro) {
           messaging_product: 'whatsapp',
           recipient_type: 'individual',
           to: `${at.contato.ddi}${at.contato.numero_telefone}`,
-          ...conteudoMeta,
+          ...conteudo,
         }),
         signal: AbortSignal.timeout(15000),
       },
     );
 
-    const json = await resposta.json().catch(() => ({}));
+    let resposta = await postar(conteudoMeta);
+    let json = await resposta.json().catch(() => ({}));
+    // A Meta recusou os botões/lista (formato, limite): manda o mesmo conteúdo como texto numerado
+    if (!resposta.ok && interativo) {
+      console.warn('[saida] mensagem interativa recusada, enviando como texto:', json.error?.message);
+      resposta = await postar(textoSimples);
+      json = await resposta.json().catch(() => ({}));
+    }
     if (!resposta.ok) {
       const e = json.error ?? {};
       return falhar(traduzirErroMeta(e.code ?? resposta.status, e.message));
@@ -1120,7 +1192,7 @@ export async function enviarAlertasPausa() {
 /** Envia à Meta um modelo pedido pelo painel (modelos_pedidos) e depois sincroniza a lista. */
 export async function criarModeloNaMeta(pedidoId) {
   const { data: pedido, error } = await db().from('modelos_pedidos')
-    .select('id, empresa_id, canal_id, nome, idioma, categoria, corpo, exemplos, status').eq('id', pedidoId).maybeSingle();
+    .select('id, empresa_id, canal_id, nome, idioma, categoria, corpo, exemplos, botoes, status').eq('id', pedidoId).maybeSingle();
   if (error) throw error;
   if (!pedido || pedido.status !== 'pendente') return { ok: false, erro: 'pedido não encontrado ou já enviado' };
   const { data: canal } = await db().from('canais').select('id, waba_id_meta').eq('id', pedido.canal_id).maybeSingle();
@@ -1135,7 +1207,11 @@ export async function criarModeloNaMeta(pedidoId) {
   const resposta = await fetch(`https://graph.facebook.com/${GRAPH_API_VERSION}/${encodeURIComponent(canal.waba_id_meta)}/message_templates`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name: pedido.nome, language: pedido.idioma, category: pedido.categoria, components: [corpo] }),
+    body: JSON.stringify({
+      name: pedido.nome, language: pedido.idioma, category: pedido.categoria,
+      components: [corpo, ...(pedido.botoes?.length
+        ? [{ type: 'BUTTONS', buttons: pedido.botoes.slice(0, 3).map((text) => ({ type: 'QUICK_REPLY', text })) }] : [])],
+    }),
     signal: AbortSignal.timeout(20000),
   });
   const json = await resposta.json().catch(() => ({}));

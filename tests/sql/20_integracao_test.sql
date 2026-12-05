@@ -1082,6 +1082,93 @@ select teste.ok('integração recebe o CPF e "outra pessoa"',
 update public.consultas set status = 'cancelada' where id = :'cons_usg';
 select teste.ok('CPF é apagado quando a consulta termina', (select paciente_cpf is null from public.consultas where id = :'cons_usg'));
 update public.empresas set assistente_exigir_cpf = false where id = :'emp';
+-- Assistente, fase 2: botões e listas do WhatsApp
+select teste.ok('até 3 opções curtas viram botões (parênteses saem do título)',
+  (select x ->> 'tipo' = 'botoes' and x -> 'opcoes' -> 1 ->> 'titulo' = 'Para outra pessoa' and x ->> 'corpo' = 'O atendimento é para você?'
+     from privado.fn_interativo(E'O atendimento é para você?\n\n*1* - Sim, para mim\n*2* - Para outra pessoa (filho, mãe, pai…)') x));
+select teste.ok('horários viram lista com descrição e "0 - Voltar" entra como opção',
+  (select x ->> 'tipo' = 'lista' and jsonb_array_length(x -> 'opcoes') = 4 and x -> 'opcoes' -> 0 ->> 'titulo' = 'qua, 10/12 às 08:00'
+          and x -> 'opcoes' -> 0 ->> 'descricao' = 'Dr. Outro' and (x -> 'opcoes' -> 3 ->> 'n')::int = 0
+     from privado.fn_interativo(E'Escolha o *horário*:\n\n*1* - qua, 10/12 às 08:00 · Dr. Outro\n*2* - qua, 10/12 às 08:30 · Dr. Outro\n*9* - Ver mais horários\n\n_0 - Voltar ao início_') x));
+select teste.ok('texto sem opções ou com mais de 10 opções fica como texto',
+  privado.fn_interativo('Olá! Tudo bem?') is null
+  and privado.fn_interativo((select string_agg('*' || g || '* - Opção ' || g, E'\n') from generate_series(1, 11) g)) is null);
+
+insert into public.atendimentos (empresa_id, contato_id, canal_id, status) values (:'emp', :'c_rui', :'canal', 'pendente') returning id as at_b1 \gset
+select teste.paciente(:'at_b1', 'oi');
+select dados -> 'interativo' ->> 'ref' as ref_b1 from public.mensagens
+ where atendimento_id = :'at_b1' and remetente_tipo = 'atendente' order by enviado_em desc limit 1 \gset
+select teste.ok('menu do assistente sai com lista interativa', :'ref_b1' <> ''
+  and (select dados -> 'interativo' ->> 'tipo' = 'lista' from public.mensagens where atendimento_id = :'at_b1' and remetente_tipo = 'atendente' order by enviado_em desc limit 1));
+insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, conteudo, tipo, status_leitura, dados)
+values (:'at_b1', 'cliente', 'Paciente', 'Agendar consulta', 'interactive', 'entregue', jsonb_build_object('resposta_id', 'op:' || :'ref_b1' || '|1'));
+select teste.ok('toque no item da lista vale como o número da opção',
+  (select estado ->> 'etapa' = 'especialidade' from public.assistente_sessoes where atendimento_id = :'at_b1'));
+insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, conteudo, tipo, status_leitura, dados)
+values (:'at_b1', 'cliente', 'Paciente', 'xyz', 'interactive', 'entregue', jsonb_build_object('resposta_id', 'op:' || :'ref_b1' || '|1'));
+select teste.ok('toque num botão de mensagem antiga vale só como o texto do botão',
+  (select estado ->> 'etapa' = 'especialidade' and (estado ->> 'tent')::int = 1 from public.assistente_sessoes where atendimento_id = :'at_b1'));
+update public.atendimentos set status = 'encerrado' where id = :'at_b1';
+update public.empresas set botoes_interativos = false where id = :'emp';
+insert into public.atendimentos (empresa_id, contato_id, canal_id, status) values (:'emp', :'c_rui', :'canal', 'pendente') returning id as at_b2 \gset
+select teste.paciente(:'at_b2', 'oi');
+select teste.ok('com os botões desligados, sai só o texto numerado',
+  not exists (select 1 from public.mensagens where atendimento_id = :'at_b2' and dados ? 'interativo'));
+update public.atendimentos set status = 'encerrado' where id = :'at_b2';
+update public.empresas set botoes_interativos = true where id = :'emp';
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select public.simular_assistente(null, 'oi') as sb \gset
+select teste.ok('simulador devolve como os botões aparecem', (:'sb'::jsonb -> 'interativo' ->> 'tipo') in ('lista', 'botoes'));
+reset role;
+
+-- Lembrete na véspera
+insert into public.modelos_mensagem (empresa_id, canal_id, meta_id, nome, idioma, categoria, status, corpo, qtd_parametros, suportado, componentes)
+values (:'emp', :'canal', 'm-lembrete', 'lembrete_vespera', 'pt_BR', 'UTILITY', 'APPROVED',
+        'Olá, {{1}}! Lembrete do seu atendimento de {{2}} amanhã, {{3}}, às {{4}}, com {{5}}. Você confirma?', 5, true,
+        '[{"type":"BODY"},{"type":"BUTTONS","buttons":[{"type":"QUICK_REPLY","text":"Confirmar"},{"type":"QUICK_REPLY","text":"Remarcar"},{"type":"QUICK_REPLY","text":"Cancelar"}]}]')
+returning id as mod_lem \gset
+update public.empresas set lembrete_ativo = true, lembrete_hora = '00:00', lembrete_modelo_id = :'mod_lem' where id = :'emp';
+select (privado.fn_agenda_marcar(:'emp', :'c_rui', :'prof_usg',
+          (((now() at time zone 'America/Fortaleza')::date + 1) + time '14:00') at time zone 'America/Fortaleza',
+          :'conv_part', 'Rui Teste', '1980-01-01', 'equipe', null, null, null, null)).id as cons_lem \gset
+select teste.ok('consulta marcada há pouco não recebe lembrete', privado.fn_enviar_lembretes_consulta() = 0);
+update public.consultas set criado_em = now() - interval '1 day' where id = :'cons_lem';
+select privado.fn_enviar_lembretes_consulta() as n_lem \gset
+select id as msg_lem, atendimento_id as at_lem from public.mensagens where dados ->> 'lembrete_consulta' = :'cons_lem' \gset
+select teste.ok('lembrete sai pelo modelo, com as variáveis e um botão para cada ação', :n_lem = 1
+  and (select tipo = 'template' and modelo_id = :'mod_lem' and conteudo like 'Olá, Rui! Lembrete do seu atendimento de Ultrassonografia amanhã, %, às 14:00, com Dr. Imagem.%'
+         and dados -> 'botoes_payload' = jsonb_build_array('lembrete:confirmar:' || :'cons_lem', 'lembrete:remarcar:' || :'cons_lem', 'lembrete:cancelar:' || :'cons_lem')
+         from public.mensagens where id = :'msg_lem')
+  and (select status = 'encerrado' from public.atendimentos where id = :'at_lem')
+  and (select lembrete_enviado_em is not null from public.consultas where id = :'cons_lem'));
+select teste.ok('lembrete não sai duas vezes', privado.fn_enviar_lembretes_consulta() = 0);
+insert into public.atendimentos (empresa_id, contato_id, canal_id, status) values (:'emp', :'c_rui', :'canal', 'pendente') returning id as at_l4 \gset
+insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, conteudo, tipo, status_leitura, dados)
+values (:'at_l4', 'cliente', 'Paciente', 'Confirmar', 'button', 'entregue', jsonb_build_object('resposta_id', 'lembrete:confirmar:' || :'cons_lem'));
+select teste.ok('"Confirmar" no lembrete confirma a consulta e encerra a conversa',
+  (select status = 'confirmada' from public.consultas where id = :'cons_lem')
+  and (select status = 'encerrado' and assistente_status = 'concluido' from public.atendimentos where id = :'at_l4')
+  and exists (select 1 from public.mensagens where atendimento_id = :'at_l4' and conteudo like '✅ Presença confirmada%'));
+insert into public.atendimentos (empresa_id, contato_id, canal_id, status) values (:'emp', :'c_rui', :'canal', 'pendente') returning id as at_l5 \gset
+insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, conteudo, tipo, status_leitura, dados)
+values (:'at_l5', 'cliente', 'Paciente', 'Cancelar', 'button', 'entregue', jsonb_build_object('resposta_id', 'lembrete:cancelar:' || :'cons_lem'));
+select teste.ok('"Cancelar" pede confirmação antes de cancelar',
+  (select estado ->> 'etapa' = 'cancelar' from public.assistente_sessoes where atendimento_id = :'at_l5')
+  and (select status = 'confirmada' from public.consultas where id = :'cons_lem'));
+update public.atendimentos set status = 'encerrado' where id = :'at_l5';
+update public.empresas set assistente_ativo = false where id = :'emp';
+insert into public.atendimentos (empresa_id, contato_id, canal_id, status) values (:'emp', :'c_rui', :'canal', 'pendente') returning id as at_l6 \gset
+insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, conteudo, tipo, status_leitura, dados)
+values (:'at_l6', 'cliente', 'Paciente', 'Remarcar', 'button', 'entregue', jsonb_build_object('resposta_id', 'lembrete:remarcar:' || :'cons_lem'));
+select teste.ok('sem o assistente, "Remarcar" vai para a equipe com o resumo do pedido',
+  (select status = 'pendente' and assistente_resumo like 'Lembrete da véspera: o paciente quer remarcar%' and menu_status = 'desistiu'
+     from public.atendimentos where id = :'at_l6')
+  and exists (select 1 from public.mensagens where atendimento_id = :'at_l6' and conteudo like 'Recebemos o seu pedido para remarcar%'));
+update public.atendimentos set status = 'encerrado' where id = :'at_l6';
+update public.empresas set assistente_ativo = true, lembrete_ativo = false where id = :'emp';
+select teste.falha('modelo com mais de 3 botões é recusado',
+  format($$select public.pedir_modelo(%L, 'lembrete_botoes', 'UTILITY', 'Olá, tudo bem?', '{}', 'pt_BR', array['A','B','C','D'])$$, :'canal'), 'Botões');
 update public.empresas set assistente_ativo = false where id = :'emp';
 insert into public.atendimentos (empresa_id, contato_id, canal_id, status) values (:'emp', :'c_carlos', :'canal', 'pendente') returning id as at_bot6 \gset
 select teste.paciente(:'at_bot6', 'oi');

@@ -1689,6 +1689,8 @@
                 <div><label class="rotulo" for="ass-cancelar">Cancelar ou remarcar até (horas antes)</label><input id="ass-cancelar" type="number" min="0" max="168" class="campo campo-sm" /></div>
                 <div><label class="rotulo" for="ass-espera">Encerrar sem resposta após (min)</label><input id="ass-espera" type="number" min="5" max="1440" class="campo campo-sm" /></div>
               </div>
+              <label class="flex items-start gap-2 text-sm cursor-pointer"><input id="ass-botoes" type="checkbox" class="w-4 h-4 mt-0.5" />
+                <span>Mostrar as opções como <b>botões e listas do WhatsApp</b> <small class="block text-suave">Vale para o assistente e o menu de boas-vindas. Até 3 opções viram botões; até 10, uma lista. O paciente também pode digitar o número.</small></span></label>
               <h6 class="config-subtitulo">Privacidade (LGPD) e segurança</h6>
               <label class="flex items-start gap-2 text-sm cursor-pointer"><input id="ass-lgpd" type="checkbox" class="w-4 h-4 mt-0.5" />
                 <span>Pedir o <b>aceite da LGPD</b> antes de usar os dados do paciente <small class="block text-suave">Recomendado para hospitais e clínicas. O aceite é pedido uma vez por contato e fica registrado em Privacidade.</small></span></label>
@@ -1705,6 +1707,26 @@
             </div>
             <p id="ass-so-admin" class="dica hidden">Só administradores alteram estas opções.</p>
             <div class="config-salvar"><button type="button" id="btn-salvar-assistente" class="btn btn-primario btn-sm">Salvar assistente</button></div>
+          </section>
+          <section class="config-bloco" data-salvavel>
+            <div class="config-bloco-topo flex items-start justify-between gap-3">
+              <div><h5>Lembrete na véspera</h5><p>Um dia antes, no horário escolhido, o paciente recebe um lembrete com os botões <b>Confirmar</b>, <b>Remarcar</b> e <b>Cancelar</b>. A resposta segue com o assistente (ou vai para a equipe, se ele estiver desligado).</p></div>
+              <label class="flex items-center gap-2 text-sm font-semibold whitespace-nowrap cursor-pointer"><input id="lem-ativo" type="checkbox" class="w-4 h-4" /> Ligado</label>
+            </div>
+            <div class="space-y-2">
+              <div class="grid grid-cols-[7rem_1fr] gap-2">
+                <div><label class="rotulo" for="lem-hora">Enviar às</label><input id="lem-hora" type="time" class="campo campo-sm" /></div>
+                <div><label class="rotulo" for="lem-modelo">Modelo aprovado pela Meta</label><select id="lem-modelo" class="campo campo-sm"></select></div>
+              </div>
+              <div id="lem-variaveis" class="space-y-1"></div>
+              <p id="lem-botoes-info" class="dica"></p>
+              <div class="flex flex-wrap items-center gap-2">
+                <button type="button" id="lem-criar-modelo" class="btn btn-secundario btn-sm">Criar o modelo de lembrete pronto</button>
+                <span class="dica">Vai para análise da Meta (categoria Utilidade). Aprovado, aparece na lista acima.</span>
+              </div>
+              <p class="dica">Fora da janela de 24 h a Meta só aceita modelo aprovado, e cada lembrete é uma conversa de utilidade cobrada pela Meta. Não vai para quem pediu para não receber mensagens (SAIR) nem para consultas marcadas há menos de 2 horas.</p>
+            </div>
+            <div class="config-salvar"><button type="button" id="btn-salvar-lembrete" class="btn btn-primario btn-sm">Salvar lembrete</button></div>
           </section>
           <section class="config-bloco">
             <div class="config-bloco-topo flex items-start justify-between gap-2"><div><h5>Testar o assistente</h5><p>Converse como se fosse o paciente. Nada é enviado ao WhatsApp nem gravado na agenda.</p></div>

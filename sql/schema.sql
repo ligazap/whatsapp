@@ -1056,14 +1056,18 @@ alter table public.atendimentos add column if not exists assistente_resumo text
 alter table public.especialidades add column if not exists tipo text not null default 'consulta' check (tipo in ('consulta', 'exame'));
 alter table public.especialidades add column if not exists sinonimos text check (sinonimos is null or char_length(sinonimos) <= 300);
 -- CPF do paciente (só dígitos). Apagado quando a consulta termina (realizada, faltou ou cancelada).
--- Postgres 17: funções com o tipo da linha de consultas como parâmetro impedem o alter. Saem aqui e são recriadas
--- mais abaixo. Ao acrescentar colunas em consultas no futuro, apague também as versões atuais antes do alter.
-drop function if exists privado.fn_agenda_marcar(uuid, uuid, uuid, timestamptz, uuid, text, date, text, uuid, uuid, text, public.consultas);
-do $$ begin
-  if not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'consultas' and column_name = 'paciente_cpf') then
-    drop function if exists privado.fn_agenda_evento(public.consultas, text, jsonb);
+-- Postgres 17: funções com o tipo da linha de consultas como parâmetro impedem o alter. Quando falta alguma coluna,
+-- elas saem aqui e são recriadas mais abaixo (fn_agenda_marcar, fn_agenda_evento). Coluna nova em consultas: inclua abaixo.
+do $$ declare f regprocedure; begin
+  if (select count(*) from information_schema.columns where table_schema = 'public' and table_name = 'consultas'
+        and column_name in ('paciente_cpf', 'para_outra_pessoa', 'lembrete_enviado_em')) < 3 then
+    for f in select p.oid::regprocedure from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+             where n.nspname = 'privado' and 'public.consultas'::regtype = any (p.proargtypes::oid[]) loop
+      execute format('drop function %s', f);
+    end loop;
   end if;
 end $$;
+drop function if exists privado.fn_agenda_marcar(uuid, uuid, uuid, timestamptz, uuid, text, date, text, uuid, uuid, text, public.consultas);
 alter table public.consultas add column if not exists paciente_cpf text check (paciente_cpf is null or paciente_cpf ~ '^\d{11}$');
 alter table public.consultas add column if not exists para_outra_pessoa boolean not null default false;
 
@@ -1079,6 +1083,31 @@ create table if not exists public.assistente_conhecimento (
   unique (empresa_id, titulo)
 );
 create index if not exists assistente_conhecimento_empresa_idx on public.assistente_conhecimento (empresa_id);
+
+-- -----------------------------------------------------------------------------
+-- Assistente, fase 2 (dez/2026): botões e listas do WhatsApp e lembrete na véspera
+-- -----------------------------------------------------------------------------
+-- Mensagens automáticas com opções numeradas ("*1* - …") saem como botões (até 3) ou lista (até 10).
+alter table public.empresas add column if not exists botoes_interativos boolean not null default true;
+-- Lembrete na véspera por modelo aprovado (fora da janela de 24 h só modelo é aceito pela Meta)
+alter table public.empresas add column if not exists lembrete_ativo boolean not null default false;
+alter table public.empresas add column if not exists lembrete_hora time not null default '10:00';
+alter table public.empresas add column if not exists lembrete_modelo_id uuid references public.modelos_mensagem (id) on delete set null;
+create index if not exists empresas_lembrete_modelo_idx on public.empresas (lembrete_modelo_id);
+-- Ordem das variáveis do modelo: {{1}} = 1º item, {{2}} = 2º… (nome, paciente, especialidade, profissional, data,
+-- dia_semana, hora, data_completa, codigo, empresa)
+alter table public.empresas add column if not exists lembrete_variaveis text[] not null
+  default '{nome,especialidade,data,hora,profissional}';
+do $$ begin
+  alter table public.empresas add constraint empresas_lembrete_variaveis_check check (
+    cardinality(lembrete_variaveis) <= 10 and lembrete_variaveis <@ array['nome', 'paciente', 'especialidade', 'profissional',
+      'data', 'dia_semana', 'hora', 'data_completa', 'codigo', 'empresa']);
+exception when duplicate_object then null; end $$;
+alter table public.consultas add column if not exists lembrete_enviado_em timestamptz;
+create index if not exists consultas_lembrete_idx on public.consultas (empresa_id, inicio)
+  where lembrete_enviado_em is null and status in ('agendada', 'confirmada');
+-- Botões de resposta rápida dos modelos criados pelo painel (até 3)
+alter table public.modelos_pedidos add column if not exists botoes text[] not null default '{}';
 
 
 -- Pacotes prontos aplicados: o que cada pacote criou (ids) e os textos que ele substituiu, para poder remover depois.
@@ -1541,6 +1570,10 @@ begin
     new.wa_message_id        := null;
     new.erro_detalhe         := null;
     new.enviado_em           := now();
+  elsif current_user not in ('anon', 'service_role') and new.remetente_tipo = 'atendente' and new.dados is null
+        and new.midia_caminho is null and coalesce(new.tipo, 'text') = 'text' then
+    -- Mensagem automática do banco (assistente, menu, avisos): opções numeradas viram botões/lista no WhatsApp
+    new.dados := privado.fn_dados_interativo(new.empresa_id, new.id, new.conteudo);
   end if;
   return new;
 end $$;
@@ -1881,6 +1914,7 @@ returns void language plpgsql security definer set search_path = '' as $$
 begin
   perform privado.fn_encerrar_inativos();
   perform privado.fn_expirar_assistente();
+  perform privado.fn_enviar_lembretes_consulta();
   perform privado.fn_distribuir(null);
 end $$;
 
@@ -2518,6 +2552,7 @@ end $$;
 -- 4.5 Ao inserir mensagem: atualiza prévia, horário e contador de não lidas do ticket
 create or replace function privado.fn_mensagem_apos_inserir()
 returns trigger language plpgsql security definer set search_path = '' as $$
+declare v_txt text;
 begin
   if new.remetente_tipo in ('cliente', 'atendente') then
     update public.atendimentos set
@@ -2538,12 +2573,20 @@ begin
   if new.remetente_tipo = 'cliente' and privado.fn_processar_optout(new.atendimento_id, new.conteudo) then
     return new;
   end if;
+  -- Toque num botão/lista: vira o número da opção (só na última mensagem com botões)
+  if new.remetente_tipo = 'cliente' then
+    v_txt := privado.fn_resposta_interativa(new.atendimento_id, new.dados, new.conteudo);
+  end if;
+  -- Botão do lembrete da véspera (Confirmar / Remarcar / Cancelar)
+  if new.remetente_tipo = 'cliente' and privado.fn_processar_lembrete(new.atendimento_id, new.dados, new.id) then
+    return new;
+  end if;
   -- Assistente virtual de agendamento: enquanto conversa com ele, a conversa fica fora da fila da equipe
-  if new.remetente_tipo = 'cliente' and privado.fn_processar_assistente(new.atendimento_id, new.conteudo, new.id) then
+  if new.remetente_tipo = 'cliente' and privado.fn_processar_assistente(new.atendimento_id, v_txt, new.id) then
     return new;
   end if;
   -- Menu de boas-vindas: enquanto o paciente escolhe, nada de aviso de fila nem distribuição
-  if new.remetente_tipo = 'cliente' and privado.fn_processar_menu(new.atendimento_id, new.conteudo) then
+  if new.remetente_tipo = 'cliente' and privado.fn_processar_menu(new.atendimento_id, v_txt) then
     return new;
   end if;
   -- Fora do expediente: avisa o cliente (no máximo uma vez a cada 12 h por ticket)
@@ -4283,7 +4326,6 @@ begin
 end $$;
 
 -- Marca a consulta num horário livre. p_anterior = remarcação (o evento sai como "remarcada").
-drop function if exists privado.fn_agenda_marcar(uuid, uuid, uuid, timestamptz, uuid, text, date, text, uuid, uuid, text, public.consultas);
 create or replace function privado.fn_agenda_marcar(p_empresa_id uuid, p_contato_id uuid, p_profissional_id uuid,
   p_inicio timestamptz, p_convenio_id uuid, p_nome text, p_nascimento date, p_origem text,
   p_atendimento_id uuid default null, p_usuario_id uuid default null, p_observacao text default null,
@@ -5420,10 +5462,229 @@ begin
   return v_n;
 end $$;
 
+-- ---------------------------------------------------------------------------
+-- Botões e listas do WhatsApp (mensagens interativas)
+-- ---------------------------------------------------------------------------
+-- Lê as opções numeradas de um texto automático ("*1* - Cardiologia", "_0 - Voltar ao início_") e devolve
+-- { corpo, tipo: botoes | lista, opcoes: [{ n, titulo, descricao }] } ou null quando não cabe nos limites da Meta
+-- (botão: até 3, título até 20; lista: até 10 linhas, título até 24, descrição até 72; corpo até 1024).
+-- O texto completo continua em mensagens.conteudo: é o que o painel mostra e o que sai se a Meta recusar.
+create or replace function privado.fn_interativo(p_texto text)
+returns jsonb language plpgsql immutable set search_path = '' as $$
+declare
+  v_linha text; v_m text[]; v_corpo text[] := '{}'; v_ops jsonb := '[]'; v_txt text; v_tit text; v_desc text;
+  v_botoes boolean := true; v_n int := 0; v_curto text; v_corpo_txt text;
+begin
+  if p_texto is null then return null; end if;
+  foreach v_linha in array regexp_split_to_array(p_texto, E'\n') loop
+    v_m := coalesce(regexp_match(btrim(v_linha), '^\*(\d{1,2})\* - (.+)$'), regexp_match(btrim(v_linha), '^_(\d{1,2}) - (.+)_$'));
+    if v_m is null then v_corpo := v_corpo || v_linha; continue; end if;
+    v_n := v_n + 1;
+    v_txt := btrim(replace(replace(v_m[2], '*', ''), '_', ''));
+    v_curto := btrim(regexp_replace(v_txt, '\s*\([^)]*\)\s*$', ''));          -- "Para outra pessoa (filho…)" → "Para outra pessoa"
+    if char_length(v_curto) > 20 or v_curto = '' then v_botoes := false; end if;
+    if position(' · ' in v_txt) > 0 and position(' · ' in v_txt) <= 25 then   -- "qua, 10/12 às 08:00 · Dr. X"
+      v_tit := split_part(v_txt, ' · ', 1); v_desc := substr(v_txt, position(' · ' in v_txt) + 3);
+    elsif char_length(v_txt) <= 24 then v_tit := v_txt; v_desc := null;
+    else v_tit := left(v_txt, 23) || '…'; v_desc := v_txt;
+    end if;
+    v_ops := v_ops || jsonb_build_array(jsonb_strip_nulls(jsonb_build_object('n', v_m[1]::int, 'titulo', v_tit, 'curto', v_curto,
+                                                                              'descricao', left(v_desc, 72))));
+  end loop;
+  if v_n = 0 or v_n > 10 then return null; end if;
+  v_corpo_txt := btrim(regexp_replace(array_to_string(v_corpo, E'\n'), '\n{3,}', E'\n\n', 'g'), E' \n\t');
+  if v_corpo_txt = '' then v_corpo_txt := 'Escolha uma opção:'; end if;
+  if char_length(v_corpo_txt) > 1024 then return null; end if;
+  if v_botoes and v_n <= 3 then
+    return jsonb_build_object('tipo', 'botoes', 'corpo', v_corpo_txt,
+      'opcoes', (select jsonb_agg(jsonb_build_object('n', o -> 'n', 'titulo', o ->> 'curto')) from jsonb_array_elements(v_ops) o));
+  end if;
+  return jsonb_build_object('tipo', 'lista', 'corpo', v_corpo_txt,
+    'opcoes', (select jsonb_agg(o - 'curto') from jsonb_array_elements(v_ops) o));
+end $$;
+
+-- Chamado pelo trigger antes de gravar mensagens automáticas (assistente, menu, avisos): anexa os botões em dados.
+-- ref = início do id da mensagem; o toque do paciente só vale se for nesta mensagem (a última com botões).
+create or replace function privado.fn_dados_interativo(p_empresa_id uuid, p_mensagem_id uuid, p_texto text)
+returns jsonb language plpgsql stable security definer set search_path = '' as $$
+declare v jsonb;
+begin
+  if not coalesce((select botoes_interativos from public.empresas where id = p_empresa_id), false) then return null; end if;
+  v := privado.fn_interativo(p_texto);
+  if v is null then return null; end if;
+  return jsonb_build_object('interativo', v || jsonb_build_object('ref', left(p_mensagem_id::text, 8)));
+end $$;
+
+-- Toque num botão ou item de lista: devolve o número da opção se a resposta for da última mensagem com botões
+-- do atendimento; senão, o texto do botão (vale como se o paciente tivesse digitado).
+create or replace function privado.fn_resposta_interativa(p_atendimento_id uuid, p_dados jsonb, p_texto text)
+returns text language plpgsql stable security definer set search_path = '' as $$
+declare v_m text[]; v_ref text;
+begin
+  v_m := regexp_match(coalesce(p_dados ->> 'resposta_id', ''), '^op:([0-9a-f]{8})\|(\d{1,2})$');
+  if v_m is null then return p_texto; end if;
+  select m.dados -> 'interativo' ->> 'ref' into v_ref from public.mensagens m
+   where m.atendimento_id = p_atendimento_id and m.remetente_tipo = 'atendente' and m.dados ? 'interativo'
+   order by m.enviado_em desc limit 1;
+  return case when v_ref = v_m[1] then v_m[2] else p_texto end;
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- Lembrete na véspera (modelo aprovado com botões Confirmar / Remarcar / Cancelar)
+-- ---------------------------------------------------------------------------
+-- Resposta a um botão do lembrete (payload "lembrete:<acao>:<consulta>"). true = tratado (não segue para menu/fila).
+create or replace function privado.fn_processar_lembrete(p_atendimento_id uuid, p_dados jsonb, p_mensagem_id uuid)
+returns boolean language plpgsql security definer set search_path = '' as $$
+declare
+  v_m   text[];
+  v_at  public.atendimentos;
+  v_emp public.empresas;
+  v_c   public.consultas;
+  v_num int;
+  v_dt  text;
+  v_rot text;
+begin
+  v_m := regexp_match(coalesce(p_dados ->> 'resposta_id', ''), '^lembrete:(confirmar|remarcar|cancelar):([0-9a-f-]{36})$');
+  if v_m is null then return false; end if;
+  select * into v_at from public.atendimentos where id = p_atendimento_id for update;
+  select * into v_c from public.consultas where id = v_m[2]::uuid and empresa_id = v_at.empresa_id
+     and contato_id is not distinct from v_at.contato_id;
+  if not found then return false; end if;
+  select * into v_emp from public.empresas where id = v_at.empresa_id;
+  v_num := case v_m[1] when 'confirmar' then 1 when 'remarcar' then 2 else 3 end;
+  v_dt := privado.fn_data_br(v_c.inicio, coalesce(v_emp.fuso, 'America/Fortaleza'));
+
+  -- Com o assistente: ele segue a conversa na etapa da consulta (mesmas regras de prazo e confirmação)
+  if v_emp.assistente_ativo and v_at.status = 'pendente' and v_at.usuario_id is null
+     and (v_at.assistente_status = 'conversando'
+          or (v_at.assistente_status is null and v_at.departamento_id is null and v_at.menu_status is null)) then
+    insert into public.assistente_sessoes (atendimento_id, empresa_id, estado)
+    values (p_atendimento_id, v_at.empresa_id, jsonb_build_object('etapa', 'consulta', 'consulta', v_c.id, 'lgpd', true))
+    on conflict (atendimento_id) do update set estado = excluded.estado, atualizado_em = now();
+    if privado.fn_processar_assistente(p_atendimento_id, v_num::text, p_mensagem_id) then return true; end if;
+    return false;
+  end if;
+
+  -- Sem o assistente: confirma na hora; remarcar e cancelar vão para a equipe com um resumo
+  if v_num = 1 and v_c.status in ('agendada', 'confirmada') and v_c.inicio > now() then
+    if v_c.status = 'agendada' then
+      update public.consultas set status = 'confirmada', status_em = now() where id = v_c.id returning * into v_c;
+      perform privado.fn_agenda_evento(v_c, 'status');
+    end if;
+    perform privado.fn_enviar_automatica(p_atendimento_id, '✅ Presença confirmada para ' || v_dt || '. Até lá!', null::public.usuarios);
+    perform privado.fn_registrar_sistema(p_atendimento_id, 'Paciente confirmou pelo lembrete a consulta ' || v_c.codigo);
+    -- Conversa aberta só por este toque: encerra, para não ocupar a fila
+    if v_at.status = 'pendente' and v_at.usuario_id is null
+       and (select count(*) from public.mensagens where atendimento_id = p_atendimento_id and remetente_tipo = 'cliente') = 1 then
+      update public.atendimentos set status = 'encerrado' where id = p_atendimento_id;
+    end if;
+    return true;
+  end if;
+  v_rot := case v_num when 1 then 'confirmar' when 2 then 'remarcar' else 'cancelar' end;
+  perform privado.fn_registrar_sistema(p_atendimento_id, 'Paciente pediu pelo lembrete para ' || v_rot || ' a consulta ' || v_c.codigo);
+  update public.atendimentos set
+         assistente_resumo = left('Lembrete da véspera: o paciente quer ' || v_rot || ' a consulta ' || v_c.codigo || ' (' || v_dt || ', ' ||
+           coalesce((select nome from public.profissionais where id = v_c.profissional_id), '') || ', ' || v_c.paciente_nome || ').', 2000),
+         departamento_id = coalesce(departamento_id, v_emp.assistente_departamento_id),
+         menu_status = coalesce(menu_status, 'desistiu')
+   where id = p_atendimento_id;
+  perform privado.fn_enviar_automatica(p_atendimento_id,
+    'Recebemos o seu pedido para ' || v_rot || ' a consulta de ' || v_dt || '. Nossa equipe vai falar com você em instantes.', null::public.usuarios);
+  return false;    -- segue para a fila da equipe
+end $$;
+
+-- Valor de uma variável do lembrete (lembrete_variaveis)
+create or replace function privado.fn_lembrete_valor(p_chave text, p_c public.consultas, p_fuso text, p_empresa text)
+returns text language sql stable security definer set search_path = '' as $$
+  select coalesce(nullif(btrim(case p_chave
+    when 'nome' then split_part(btrim(p_c.paciente_nome), ' ', 1)
+    when 'paciente' then p_c.paciente_nome
+    when 'especialidade' then (select nome from public.especialidades where id = p_c.especialidade_id)
+    when 'profissional' then (select nome from public.profissionais where id = p_c.profissional_id)
+    when 'data' then to_char(p_c.inicio at time zone p_fuso, 'DD/MM')
+    when 'dia_semana' then (array['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'])
+                            [extract(dow from p_c.inicio at time zone p_fuso)::int + 1]
+    when 'hora' then to_char(p_c.inicio at time zone p_fuso, 'HH24:MI')
+    when 'data_completa' then privado.fn_data_br(p_c.inicio, p_fuso)
+    when 'codigo' then p_c.codigo
+    when 'empresa' then p_empresa
+  end), ''), '-')
+$$;
+
+-- pg_cron (em fn_automacoes): na hora escolhida, envia o lembrete das consultas de amanhã (uma vez por consulta).
+-- Pula quem pediu para não receber mensagens (opt-out), contatos anonimizados e consultas marcadas há menos de 2 h.
+create or replace function privado.fn_enviar_lembretes_consulta()
+returns int language plpgsql security definer set search_path = '' as $$
+declare
+  e      public.empresas;
+  v_mod  public.modelos_mensagem;
+  v_fuso text;
+  v_agora timestamp;
+  c      public.consultas;
+  v_at   uuid;
+  v_par  text[];
+  v_txt  text;
+  v_pay  jsonb;
+  v_n    int := 0;
+  i      int;
+begin
+  for e in select * from public.empresas where lembrete_ativo and lembrete_modelo_id is not null and ativa loop
+    select * into v_mod from public.modelos_mensagem
+     where id = e.lembrete_modelo_id and empresa_id = e.id and status = 'APPROVED' and suportado;
+    if not found then continue; end if;
+    v_fuso := coalesce(e.fuso, 'America/Fortaleza');
+    v_agora := now() at time zone v_fuso;
+    if v_agora::time < e.lembrete_hora then continue; end if;
+    -- Botões de resposta rápida do modelo → ação pelo texto do botão
+    select coalesce(jsonb_agg(case
+             when privado.fn_assistente_norm(b ->> 'text') ~ 'confirm|sim|vou' then 'confirmar'
+             when privado.fn_assistente_norm(b ->> 'text') ~ 'remarc|reagend|outro horario|mudar' then 'remarcar'
+             when privado.fn_assistente_norm(b ->> 'text') ~ 'cancel|desmarc|nao vou' then 'cancelar' end order by o), '[]')
+      into v_pay
+      from jsonb_array_elements(v_mod.componentes) comp, jsonb_array_elements(coalesce(comp -> 'buttons', '[]')) with ordinality x(b, o)
+     where comp ->> 'type' = 'BUTTONS' and b ->> 'type' = 'QUICK_REPLY';
+
+    for c in
+      select q.* from public.consultas q join public.contatos k on k.id = q.contato_id
+       where q.empresa_id = e.id and q.status in ('agendada', 'confirmada') and q.lembrete_enviado_em is null
+         and (q.inicio at time zone v_fuso)::date = v_agora::date + 1 and q.criado_em < now() - interval '2 hours'
+         and k.opt_out_em is null and k.anonimizado_em is null
+       order by q.inicio limit 200
+       for update of q skip locked
+    loop
+      select a.id into v_at from public.atendimentos a
+       where a.contato_id = c.contato_id and a.canal_id = v_mod.canal_id and a.status <> 'encerrado'
+       order by a.criado_em desc limit 1;
+      if v_at is null then   -- conversa só para o lembrete, já encerrada: a resposta do paciente abre uma nova
+        insert into public.atendimentos (empresa_id, contato_id, canal_id, status, encerrado_em)
+        values (e.id, c.contato_id, v_mod.canal_id, 'encerrado', now()) returning id into v_at;
+      end if;
+      v_par := '{}';
+      for i in 1 .. v_mod.qtd_parametros loop
+        v_par := v_par || privado.fn_lembrete_valor(coalesce(e.lembrete_variaveis[i], 'nome'), c, v_fuso, e.nome);
+      end loop;
+      v_txt := coalesce(v_mod.corpo, v_mod.nome);
+      for i in 1 .. coalesce(array_length(v_par, 1), 0) loop
+        v_txt := replace(v_txt, '{{' || i || '}}', v_par[i]);
+      end loop;
+      insert into public.mensagens (atendimento_id, remetente_tipo, remetente_nome, conteudo, tipo, status_leitura,
+                                    modelo_id, modelo_parametros, dados)
+      values (v_at, 'atendente', 'Lembrete automático', left(v_txt, 4096), 'template', 'pendente', v_mod.id, to_jsonb(v_par),
+              jsonb_build_object('lembrete_consulta', c.id,
+                'botoes_payload', (select coalesce(jsonb_agg(case when p #>> '{}' is null then null
+                                                                  else 'lembrete:' || (p #>> '{}') || ':' || c.id end order by o), '[]')
+                                     from jsonb_array_elements(v_pay) with ordinality y(p, o))));
+      update public.consultas set lembrete_enviado_em = now() where id = c.id;
+      v_n := v_n + 1;
+    end loop;
+  end loop;
+  return v_n;
+end $$;
+
 -- Testar o assistente pelo painel (gestores): mesma conversa, sem WhatsApp e sem gravar nada
 create or replace function public.simular_assistente(p_estado jsonb, p_texto text)
 returns jsonb language plpgsql security definer set search_path = '' as $$
-declare v_eu public.usuarios := privado.fn_exigir_usuario();
+declare v_eu public.usuarios := privado.fn_exigir_usuario(); v_r jsonb;
 begin
   if v_eu.funcao not in ('admin', 'supervisor') then
     raise exception 'Apenas administradores e supervisores testam o assistente.' using errcode = '42501';
@@ -5431,7 +5692,10 @@ begin
   if char_length(coalesce(p_texto, '')) > 1000 then
     raise exception 'Mensagem longa demais.' using errcode = '22023';
   end if;
-  return privado.fn_assistente_passo(v_eu.empresa_id, null, p_estado, p_texto, true);
+  -- "interativo" = como os botões/lista apareceriam no WhatsApp (o painel desenha e o clique manda o número)
+  v_r := privado.fn_assistente_passo(v_eu.empresa_id, null, p_estado, p_texto, true);
+  return v_r || jsonb_strip_nulls(jsonb_build_object('interativo', (select privado.fn_dados_interativo(v_eu.empresa_id, gen_random_uuid(),
+    array_to_string(array(select jsonb_array_elements_text(v_r -> 'respostas')), E'\n\n'))) -> 'interativo'));
 end $$;
 
 -- -----------------------------------------------------------------------------
@@ -5465,7 +5729,8 @@ grant update (nome, saudacao_automatica, fila_mensagem, fila_intervalo_min,
               assistente_ativo, assistente_nome, assistente_saudacao, assistente_dias, assistente_antecedencia_h,
               assistente_cancelar_h, assistente_espera_min, assistente_departamento_id,
               assistente_lgpd, assistente_privacidade_url, assistente_exigir_cpf, assistente_emergencia,
-              assistente_urgente_departamento_id) on public.empresas to authenticated;
+              assistente_urgente_departamento_id,
+              botoes_interativos, lembrete_ativo, lembrete_hora, lembrete_modelo_id, lembrete_variaveis) on public.empresas to authenticated;
 grant select                        on public.menu_opcoes to authenticated;
 grant select, delete                on public.feriados to authenticated;
 grant insert (data, nome, anual), update (data, nome, anual) on public.feriados to authenticated;
