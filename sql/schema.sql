@@ -1056,6 +1056,14 @@ alter table public.atendimentos add column if not exists assistente_resumo text
 alter table public.especialidades add column if not exists tipo text not null default 'consulta' check (tipo in ('consulta', 'exame'));
 alter table public.especialidades add column if not exists sinonimos text check (sinonimos is null or char_length(sinonimos) <= 300);
 -- CPF do paciente (só dígitos). Apagado quando a consulta termina (realizada, faltou ou cancelada).
+-- Postgres 17: funções com o tipo da linha de consultas como parâmetro impedem o alter. Saem aqui e são recriadas
+-- mais abaixo. Ao acrescentar colunas em consultas no futuro, apague também as versões atuais antes do alter.
+drop function if exists privado.fn_agenda_marcar(uuid, uuid, uuid, timestamptz, uuid, text, date, text, uuid, uuid, text, public.consultas);
+do $$ begin
+  if not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'consultas' and column_name = 'paciente_cpf') then
+    drop function if exists privado.fn_agenda_evento(public.consultas, text, jsonb);
+  end if;
+end $$;
 alter table public.consultas add column if not exists paciente_cpf text check (paciente_cpf is null or paciente_cpf ~ '^\d{11}$');
 alter table public.consultas add column if not exists para_outra_pessoa boolean not null default false;
 
