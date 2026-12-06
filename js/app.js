@@ -18,6 +18,8 @@ import { notificar, ativas as notificacoesAtivas, alternar as alternarNotificaco
 import {
   inicializarPausas, htmlMenuPausas, avisarInicio, avisarFim, atualizarMonitor, carregarPausasConfig, dentroDaJanela,
 } from './pausas.js';
+import { inicializarAgentePausa, abrirAgentePausa, agenteAtivo, temAgente } from './agente-pausa.js';
+import { definirAgentePausa } from './alertas.js';
 import { inicializarAnotacoes, carregarAnotacoes } from './anotacoes.js';
 import { inicializarAgendamentos, abrirAgendar, abrirAgendadas } from './agendamentos.js';
 import { inicializarCadastros, carregarCadastros, carregarConvites } from './config-cadastros.js';
@@ -1947,6 +1949,9 @@ function vincularEventos() {
   push.registrar(); // o service worker também mostra os avisos de pausa com a aba minimizada
   push.renovar();
   const permissoesAlerta = {
+    agenteAtivo,
+    temAgente,
+    configurarAgente: abrirAgentePausa,
     pushSuportado: push.suportado(),
     pushAtivo: () => push.ativo(),
     ativar: async () => {
@@ -1956,6 +1961,9 @@ function vincularEventos() {
     },
   };
   inicializarAtencao(permissoesAlerta);
+  // Alerta de pausa no computador (.exe): com ele ativo, o painel não toca nem abre notificação de pausa
+  definirAgentePausa(agenteAtivo);
+  inicializarAgentePausa({ perfil: () => estado.perfil, aoMudar: () => verificarPermissoes(permissoesAlerta) });
   $('opcao-instalar').addEventListener('click', async () => {
     fecharMenus();
     if (await push.instalar()) toast('LigaZap instalado: ele aparece no menu Iniciar e na área de trabalho.', 'sucesso', 5000);

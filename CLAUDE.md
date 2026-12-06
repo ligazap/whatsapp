@@ -16,7 +16,7 @@ também ficam em português.
 
 | Camada | Onde | Detalhes |
 |---|---|---|
-| Front-end | GitHub Pages: https://ligazap.github.io/whatsapp/ | HTML + Tailwind (gerado em `css/tailwind.css` por `npm run css`, config em `tailwind.config.cjs`) + ES Modules em `js/`. Publicado pelo workflow `.github/workflows/ci-pages.yml` (só `index.html`, `dashboard.html`, `fornecedor.html`, `supervisao.html`, `sw.js`, `manifest.webmanifest`, `css/`, `js/`, `img/`, `som/`, `.nojekyll`; ícone em `img/ligazap.svg`) |
+| Front-end | GitHub Pages: https://ligazap.github.io/whatsapp/ | HTML + Tailwind (gerado em `css/tailwind.css` por `npm run css`, config em `tailwind.config.cjs`) + ES Modules em `js/`. Publicado pelo workflow `.github/workflows/ci-pages.yml` (só `index.html`, `dashboard.html`, `fornecedor.html`, `supervisao.html`, `sw.js`, `manifest.webmanifest`, `css/`, `js/`, `img/`, `som/`, `.nojekyll`, mais `agente/` com o .exe compilado pelo CI; ícone em `img/ligazap.svg`) |
 | Banco / Auth / Realtime | Supabase, projeto **"Liga WhatsApp"**, ref **`lcrypjoyqcjriplgoawh`** (sa-east-1) | `sql/schema.sql` + `sql/integracao.sql` |
 | Backend do webhook | Vercel, projeto **`whatsapp`**: https://whatsapp-ligazap.vercel.app/api/webhook | `backend/` (Root Directory = `backend`). Deploy automático a cada push na `main` |
 | WhatsApp | Meta Cloud API, app **Ligazap** (nome no painel da Meta; id `1646875792967465`) | Produção: WABA `1626804632516847`, número **+55 84 93300-5713** (phone_number_id `1543979222121419`) |
@@ -108,8 +108,8 @@ avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy co
 
 ### Testes (rode antes de todo commit que mexa no código)
 ```bash
-tests/sql/run.sh                 # banco: 306 de segurança + 329 de integração (Postgres local do hook)
-cd backend && npm test           # webhook + conector: 75 testes, com Supabase falso e Meta simulada
+tests/sql/run.sh                 # banco: 306 de segurança + 352 de integração (Postgres local do hook)
+cd backend && npm test           # webhook + conector: 78 testes, com Supabase falso e Meta simulada
 ```
 O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem.
 **Mudou classes do Tailwind no HTML/JS?** Rode `npm run css` e versione `css/tailwind.css`: o CI confere
@@ -520,10 +520,22 @@ select jobname, schedule, active from cron.job;
   (`pausa-inicio`, `pausa-escala`, `pausa-fim`, `pausa-estouro`, `lembrete`), então uma substitui a outra. **Push:**
   candidatos num só lugar, `privado.fn_alertas_pausa_candidatos()` (+ pausa iniciada e pausa postergada), usado por
   `reservar_alertas_pausa` e `fn_ha_alertas_pausa`. "Postergar 5 min" grava em `pausas_adiamentos` (RPC
-  `postergar_pausa`; cada um lê os seus). **Navegador fechado:** `scripts/alerta-pausa.ps1` (Windows PowerShell 5.1, login
-  normal, só o refresh token cifrado por DPAPI) consulta a RPC `meus_alertas_pausa()` a cada 30 s e mostra janela por cima de
-  tudo quando `painel_aberto` é falso. Supervisão: pausa conta como pausa mesmo offline, com `painel_fechado`/`alerta_externo`;
+  `postergar_pausa`; cada um lê os seus). Supervisão: pausa conta como pausa mesmo offline, com `painel_fechado`/`alerta_externo`;
   o monitor de pausas do gestor marca "LigaZap fechado".
+- ✅ **Alerta de pausa no computador** (dez/2026, substitui o utilitário PowerShell): `agente-pausa-ligazap/` = `LigaZap-Alerta-Pausa.exe`
+  (C# 5 para o `csc.exe` do .NET Framework 4 do Windows; `build.cmd` no Windows, `build.sh`/`testes/rodar.sh` com Mono; regras de
+  aviso em `RegrasPausa`, testadas). Bandeja + janela TopMost com som (WAV embutido) e FlashWindowEx; consulta a cada 20 s
+  `GET /api/agente-pausa` (backend `processarAgentePausa`: confere `lzp_`+64 hex, sha256, RPC `agente_pausa_estado(hash, versao)` só
+  `service_role`; 401 = revogado/vencido/usuário ou empresa inativa). Conta o tempo localmente corrigido pelo `agora` do servidor
+  (funciona sem rede), espera crescente 20 s→2 min, config cifrada por DPAPI em `%APPDATA%\LigaZap\alerta-pausa.dat`, cópia em
+  `%LOCALAPPDATA%\LigaZap\` e HKCU Run. Tabela `agentes_pausa` (só hash; painel lê as colunas sem `token_hash`, a própria pessoa ou
+  gestor), RPCs `gerar_agente_pausa(nome)` (token aparece uma vez, até 5 por pessoa, 1 ano), `revogar_agente_pausa(id)` e
+  `definir_alerta_pausa(aviso 1–30, repetir 1–15)` em `empresas.alerta_pausa_aviso_min`/`_repetir_min`. `privado.fn_agente_online`
+  (sinal < 2 min) suprime o Web Push da pausa e alimenta `painel_supervisao.alerta_desktop`. Painel: `js/agente-pausa.js` (menu do
+  atendente → "Alerta de pausa no computador": baixar, gerar `ligazap-alerta.json`, lista e remover; `agenteAtivo()`), faixa em
+  `js/atencao.js` (no Windows, sem o .exe ativo) e `definirAgentePausa` em `js/alertas.js` (com o .exe ativo, avisos de pausa sem
+  som nem notificação). CI: job `agente` (windows-latest) compila e testa; `publicar` põe `agente/LigaZap-Alerta-Pausa.exe` e
+  `agente/versao.json` (SHA-256) no site. Ao mudar o .exe, suba `Versao` em `src/AlertaPausa.cs`.
 - ✅ Configurações reorganizadas (dez/2026, só front): a janela saiu do `app.js` para `js/config/painel.js` (abrir, trocar de
   seção, carregar sob demanda com `aria-busy`, permissões do menu e títulos de grupo escondidos quando vazios). Menu em 7 grupos:
   Empresa · Atendimento · Equipe e pessoas · Mensagens e automações · WhatsApp · Agenda · Segurança. `js/config/comum.js` = padrão

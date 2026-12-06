@@ -83,9 +83,10 @@ function renderizarEquipe() {
       const seg = a.pausa_desde ? (agora() - new Date(a.pausa_desde).getTime()) / 1000 : null;
       const estourou = a.pausa_limite_min && seg != null && seg / 60 > a.pausa_limite_min;
       estado = `<span class="sup-estado ${estourou ? 'critico' : 'pausa'}">${estourou ? ic('alerta') : ic('pausa')}${escaparHtml(a.pausa_motivo ?? 'Pausa')} · ${duracao(seg)}${a.pausa_limite_min ? ` de ${a.pausa_limite_min} min` : ''}</span>`;
-      // Em pausa com o LigaZap fechado: o aviso pode não chegar até a pessoa
-      if (a.painel_fechado) {
-        estado += `<small class="sup-fechado ${estourou ? 'critico' : ''}">LigaZap fechado${a.alerta_externo ? '' : ' · sem alerta fora do navegador'}</small>`;
+      // Quem avisa a pessoa do fim da pausa: o alerta do computador (.exe) ou só o navegador
+      if (a.alerta_desktop) estado += `<small class="sup-fechado sup-desktop">${ic('computador')}Alerta no computador ativo</small>`;
+      else if (a.painel_fechado) {
+        estado += `<small class="sup-fechado ${estourou ? 'critico' : ''}">LigaZap fechado${a.alerta_externo ? '' : ' · sem alerta no computador'}</small>`;
       }
     }
     return `

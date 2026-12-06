@@ -1345,5 +1345,44 @@ export default async function handler(req, res) {
   res.end(texto ? resultado.body : JSON.stringify(resultado.body));
 }
 
+// ===========================================================================
+// Alerta de pausa no computador (LigaZap-Alerta-Pausa.exe)
+// ===========================================================================
+// O executável manda "Authorization: Bearer lzp_<64 hex>" (token gerado no painel, RPC gerar_agente_pausa).
+// Aqui o token vira SHA-256 e a RPC agente_pausa_estado (só service_role) devolve o estado da pausa da pessoa.
+// O token nunca é gravado nem registrado; o banco só conhece o hash.
+const FORMATO_TOKEN_AGENTE = /^lzp_[0-9a-f]{64}$/;
+
+export async function processarAgentePausa({ method, headers = {} }) {
+  if (method !== 'GET' && method !== 'POST') return { status: 405, body: { erro: 'metodo', mensagem: 'Use GET.' } };
+  const auth = String(headers.authorization ?? headers.Authorization ?? '');
+  const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+  if (!FORMATO_TOKEN_AGENTE.test(token)) {
+    return { status: 401, body: { erro: 'token_invalido', mensagem: 'Configuração inválida. Gere uma nova no LigaZap: menu do atendente → Alerta de pausa no computador.' } };
+  }
+  const hash = crypto.createHash('sha256').update(token, 'utf8').digest('hex');
+  const versao = String(headers['x-ligazap-agente'] ?? '').replace(/[^0-9A-Za-z.\-]/g, '').slice(0, 20) || null;
+  try {
+    const { data, error } = await db().rpc('agente_pausa_estado', { p_token_hash: hash, p_versao: versao });
+    if (error) throw new Error(error.message);
+    if (!data) {
+      return { status: 401, body: { erro: 'token_revogado', mensagem: 'Este computador foi desligado no LigaZap, a configuração venceu ou o seu acesso foi desativado. Gere uma nova configuração no LigaZap.' } };
+    }
+    return { status: 200, body: data };
+  } catch (e) {
+    console.warn('[agente-pausa] falhou:', e.message);
+    return { status: 503, body: { erro: 'indisponivel', mensagem: 'LigaZap indisponível no momento. Tentando de novo.' } };
+  }
+}
+
+/** Rota da Vercel /api/agente-pausa (backend/api/agente-pausa.js). */
+export async function handlerAgentePausa(req, res) {
+  const r = await processarAgentePausa({ method: req.method, headers: req.headers });
+  res.statusCode = r.status;
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store');
+  res.end(JSON.stringify(r.body));
+}
+
 // Desliga o parser automático (precisamos do corpo bruto para validar a assinatura)
 export const config = { api: { bodyParser: false } };

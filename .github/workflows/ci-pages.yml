@@ -55,8 +55,26 @@ jobs:
           npm ci --no-audit --no-fund
           npm test
 
+  # LigaZap-Alerta-Pausa.exe: compila com o csc.exe do .NET Framework 4 (o mesmo do build.cmd que qualquer
+  # Windows tem), roda os testes das regras de aviso e entrega o .exe para o site (pasta agente/).
+  agente:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compila e testa o alerta de pausa
+        shell: cmd
+        run: agente-pausa-ligazap\build.cmd
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agente-pausa
+          path: agente-pausa-ligazap/dist/LigaZap-Alerta-Pausa.exe
+          if-no-files-found: error
+          retention-days: 7
+
   publicar:
-    needs: testes
+    needs: [testes, agente]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
@@ -72,6 +90,19 @@ jobs:
         run: |
           mkdir _site
           cp -r index.html dashboard.html fornecedor.html supervisao.html sw.js manifest.webmanifest .nojekyll css js img som _site/
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: agente-pausa
+          path: _site/agente
+
+      - name: Versão e SHA-256 do alerta de pausa (mostrados no painel)
+        run: |
+          exe=_site/agente/LigaZap-Alerta-Pausa.exe
+          versao=$(grep -oP 'Versao = "\K[0-9.]+' agente-pausa-ligazap/src/AlertaPausa.cs)
+          printf '{"versao":"%s","sha256":"%s","bytes":%s,"commit":"%s"}\n' "$versao" "$(sha256sum "$exe" | cut -d' ' -f1)" \
+            "$(stat -c%s "$exe")" "${GITHUB_SHA::7}" > _site/agente/versao.json
+          cat _site/agente/versao.json
 
       - uses: actions/upload-pages-artifact@v3
         with:

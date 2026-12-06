@@ -652,14 +652,84 @@ select teste.ok('pausa iniciada: avisa uma vez só', :ni1 = 1 and :ni2 = 0);
 select teste.ok('aviso já enviado não faz o pg_cron chamar o backend de novo', not privado.fn_ha_alertas_pausa());
 select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
 set role authenticated;
-select teste.ok('a pessoa consulta os próprios avisos (alerta da área de trabalho)',
-  (select (j ->> 'em_pausa')::boolean and j -> 'alertas' @> '[{"tag": "pausa-inicio"}]' from public.meus_alertas_pausa() j));
-select teste.falha('o painel não lê os adiamentos dos outros nem grava direto', $$insert into public.pausas_adiamentos (escala_id, data, empresa_id, usuario_id, ate) values (gen_random_uuid(), current_date, gen_random_uuid(), gen_random_uuid(), now())$$, 'permission denied');
+select teste.falha('o painel não grava adiamentos direto', $$insert into public.pausas_adiamentos (escala_id, data, empresa_id, usuario_id, ate) values (gen_random_uuid(), current_date, gen_random_uuid(), gen_random_uuid(), now())$$, 'permission denied');
 reset role;
+
+-- Alerta de pausa no computador (LigaZap-Alerta-Pausa.exe): token gerado uma vez, banco guarda só o hash
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select (public.gerar_agente_pausa('Computador da recepção') ->> 'token') as tk_agente \gset
+select teste.ok('o token do computador tem o formato do LigaZap', :'tk_agente' ~ '^lzp_[0-9a-f]{64}$');
+select teste.ok('a pessoa vê o computador (nome e situação)', (select count(*) = 1 and bool_and(revogado_em is null) from public.agentes_pausa where nome = 'Computador da recepção'));
+select teste.falha('o painel nunca lê o hash do token', $$select token_hash from public.agentes_pausa$$, 'permission denied');
+select teste.falha('o painel não cria computador direto', $$insert into public.agentes_pausa (empresa_id, usuario_id, nome, token_hash) values (gen_random_uuid(), gen_random_uuid(), 'x', repeat('a', 64))$$, 'permission denied');
+select teste.falha('o painel não consulta o estado pelo token (só o backend)', $$select public.agente_pausa_estado(repeat('a', 64))$$, 'permission denied');
+reset role;
+select teste.ok('o banco guarda só o SHA-256 do token', (select count(*) = 1 from public.agentes_pausa
+  where token_hash = encode(sha256(convert_to(:'tk_agente', 'UTF8')), 'hex') and token_hash <> :'tk_agente'));
+set role service_role;
+select public.agente_pausa_estado(encode(sha256(convert_to(:'tk_agente', 'UTF8')), 'hex'), '1.0.0') as est_agente \gset
+reset role;
+select teste.ok('o executável recebe a pausa em andamento e os intervalos da empresa',
+  (:'est_agente'::jsonb ->> 'em_pausa')::boolean and (:'est_agente'::jsonb ->> 'pausa_motivo') = 'Lanche Push'
+  and (:'est_agente'::jsonb ->> 'aviso_antes_min')::int = 5 and (:'est_agente'::jsonb ->> 'repetir_min')::int = 2
+  and (:'est_agente'::jsonb ->> 'computador') = 'Computador da recepção');
+select teste.ok('a consulta marca o computador como respondendo (com a versão)',
+  (select ultimo_uso_em > now() - interval '5 seconds' and versao = '1.0.0' from public.agentes_pausa where nome = 'Computador da recepção'));
+set role service_role;
+select teste.ok('token desconhecido não devolve nada', public.agente_pausa_estado(repeat('b', 64)) is null);
+select teste.ok('hash com formato errado não devolve nada', public.agente_pausa_estado('lzp_123') is null);
+reset role;
+-- Com o executável respondendo, o push de pausa fica de reserva (não duplica o aviso)
+update public.usuarios set pausa_desde = now() - interval '40 seconds' where id = :'u_push';
+select teste.ok('com o alerta do computador ligado, o pg_cron não chama o push', not privado.fn_ha_alertas_pausa());
+set role service_role;
+select count(*) as n_ag from public.reservar_alertas_pausa() where usuario_id = :'u_push' \gset
+reset role;
+select teste.ok('com o alerta do computador ligado, nenhum push de pausa é reservado', :n_ag = 0);
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select teste.ok('supervisão vê o alerta do computador ligado',
+  (select bool_or((a ->> 'alerta_desktop')::boolean) from jsonb_array_elements(public.painel_supervisao() -> 'atendentes') a));
+reset role;
+-- Isolamento e revogação
+select id as ag_id from public.agentes_pausa where nome = 'Computador da recepção' \gset
 select set_config('request.jwt.claim.sub', teste.uid('bruno@loja-b.com'), false);
 set role authenticated;
-select teste.ok('outra empresa não vê os avisos de A', (select jsonb_array_length(j -> 'alertas') = 0 from public.meus_alertas_pausa() j));
+select teste.ok('outra empresa não vê os computadores de A', (select count(*) = 0 from public.agentes_pausa));
+select teste.falha('outra empresa não revoga computador de A', format($$select public.revogar_agente_pausa(%L)$$, :'ag_id'), 'não encontrado');
 reset role;
+update public.usuarios set funcao = 'atendente' where email = 'sergio@loja-a.com';
+select set_config('request.jwt.claim.sub', teste.uid('sergio@loja-a.com'), false);
+set role authenticated;
+select teste.ok('colega (não gestor) não vê o computador de outra pessoa', (select count(*) = 0 from public.agentes_pausa));
+select teste.falha('colega não revoga o computador de outra pessoa', format($$select public.revogar_agente_pausa(%L)$$, :'ag_id'), 'não encontrado');
+select teste.falha('atendente não muda os intervalos do alerta', $$select public.definir_alerta_pausa(3, 1)$$, 'Apenas administradores e supervisores');
+reset role;
+update public.usuarios set funcao = 'admin' where email = 'sergio@loja-a.com';
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select teste.falha('intervalo de repetição fora de 1 a 15 é recusado', $$select public.definir_alerta_pausa(5, 0)$$, 'de 1 a 15');
+select teste.passa('gestor muda os intervalos do alerta', $$select public.definir_alerta_pausa(3, 1)$$);
+select teste.passa('a pessoa desliga o computador', format($$select public.revogar_agente_pausa(%L)$$, :'ag_id'));
+reset role;
+set role service_role;
+select teste.ok('computador desligado não recebe mais o estado', public.agente_pausa_estado(encode(sha256(convert_to(:'tk_agente', 'UTF8')), 'hex')) is null);
+reset role;
+select teste.ok('desligado o computador, o push volta a valer', privado.fn_ha_alertas_pausa());
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select public.gerar_agente_pausa('1'), public.gerar_agente_pausa('2'), public.gerar_agente_pausa('3'), public.gerar_agente_pausa('4') \gset
+select (public.gerar_agente_pausa('5') ->> 'token') as tk5 \gset
+select teste.falha('no máximo 5 computadores ativos por pessoa', $$select public.gerar_agente_pausa('6')$$, 'já tem 5 computadores');
+reset role;
+update public.usuarios set ativo = false where id = :'u_push';
+set role service_role;
+select teste.ok('usuário desativado: o computador para de receber', public.agente_pausa_estado(encode(sha256(convert_to(:'tk5', 'UTF8')), 'hex')) is null);
+reset role;
+update public.usuarios set ativo = true where id = :'u_push';
+update public.agentes_pausa set revogado_em = now() where usuario_id = :'u_push';
+update public.empresas set alerta_pausa_aviso_min = 5, alerta_pausa_repetir_min = 2 where id = :'emp';
 
 -- Postergar a pausa da escala: fica no banco e o novo horário também avisa pelo push
 update public.usuarios set status_online = true, pausa_motivo = null, pausa_motivo_id = null, pausa_desde = null, pausa_limite_min = null where id = :'u_push';

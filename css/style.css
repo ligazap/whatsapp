@@ -1709,3 +1709,18 @@ textarea.int-json { resize: vertical; }
 .aviso-alertas-aviso { --aviso-cor: #d97706; }
 .monitor-fechado { display: flex; align-items: center; gap: .25rem; color: rgb(var(--cor-perigo)); font-size: .72rem; font-weight: 600; }
 @media (prefers-reduced-motion: reduce) { #btn-pausa.btn-atencao, #btn-pausa.pausa-alerta { animation: none; } }
+
+/* ===== Alerta de pausa no computador (js/agente-pausa.js) ===== */
+.agente-situacao { display: flex; gap: .6rem; align-items: flex-start; padding: .7rem .85rem; border-radius: 10px; font-size: .85rem;
+  border: 1px solid rgb(var(--cor-borda)); border-left: 5px solid var(--sit-cor); background: rgb(var(--cor-elevado)); }
+.agente-situacao > svg { color: var(--sit-cor); flex-shrink: 0; margin-top: .1rem; }
+.agente-situacao p { font-size: .8rem; color: rgb(var(--cor-suave)); margin-top: .15rem; }
+.agente-situacao.ok { --sit-cor: rgb(var(--cor-destaque)); }
+.agente-situacao.aviso { --sit-cor: rgb(var(--cor-aviso)); }
+.agente-situacao.perigo { --sit-cor: rgb(var(--cor-perigo)); }
+.agente-passos { list-style: decimal; padding-left: 1.25rem; display: grid; gap: .8rem; font-size: .875rem; }
+.agente-passos small { font-size: .75rem; }
+.agente-linha { display: flex; align-items: center; gap: .6rem; padding: .5rem .65rem; border-radius: 8px; background: rgb(var(--cor-elevado)); font-size: .85rem; }
+.agente-ponto { width: .6rem; height: .6rem; border-radius: 999px; background: rgb(var(--cor-suave) / .5); flex-shrink: 0; }
+.agente-ponto.on { background: rgb(var(--cor-destaque)); box-shadow: 0 0 0 3px rgb(var(--cor-destaque) / .2); }
+.sup-desktop { color: rgb(var(--cor-destaque)); }

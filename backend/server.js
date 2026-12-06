@@ -3,11 +3,12 @@
  * Servidor Fastify para Render, Railway, Fly.io ou VPS.
  * Expõe:  GET/POST /webhook   (Meta + Database Webhook do Supabase)
  *         GET      /health    (health check)
+ *         GET      /agente-pausa (LigaZap-Alerta-Pausa.exe)
  *
  * Local:  cp .env.example .env  &&  npm install  &&  npm run dev
  */
 import Fastify from 'fastify';
-import { processarRequisicao } from './webhook.js';
+import { processarRequisicao, processarAgentePausa } from './webhook.js';
 
 const app = Fastify({ logger: true, bodyLimit: 5 * 1024 * 1024 });
 
@@ -28,6 +29,11 @@ app.route({
     });
     return reply.code(resultado.status).send(resultado.body);
   },
+});
+
+app.get('/agente-pausa', async (req, reply) => {
+  const r = await processarAgentePausa({ method: 'GET', headers: req.headers });
+  return reply.code(r.status).header('Cache-Control', 'no-store').send(r.body);
 });
 
 const porta = Number(process.env.PORT) || 3000;

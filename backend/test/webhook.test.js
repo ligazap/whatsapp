@@ -862,3 +862,43 @@ test('modelo pedido com botões vai para a Meta com respostas rápidas', async (
   assert.deepEqual(chamada.corpo.components[1], { type: 'BUTTONS', buttons: [
     { type: 'QUICK_REPLY', text: 'Confirmar' }, { type: 'QUICK_REPLY', text: 'Remarcar' }, { type: 'QUICK_REPLY', text: 'Cancelar' }] });
 });
+
+// ---------------------------------------------------------------- alerta de pausa no computador
+test('agente de pausa: token com formato errado é recusado sem consultar o banco', async () => {
+  const { processarAgentePausa } = await import('../webhook.js');
+  let chamou = false;
+  db.rpcRespostas = { agente_pausa_estado: () => { chamou = true; return {}; } };
+  for (const auth of [undefined, 'Bearer ', 'Bearer abc', `Basic lzp_${'a'.repeat(64)}`, `Bearer lzp_${'A'.repeat(64)}`]) {
+    const r = await processarAgentePausa({ method: 'GET', headers: auth ? { authorization: auth } : {} });
+    assert.equal(r.status, 401);
+    assert.equal(r.body.erro, 'token_invalido');
+  }
+  assert.equal(chamou, false);
+});
+
+test('agente de pausa: o banco recebe só o SHA-256 do token e a versão do executável', async () => {
+  const { processarAgentePausa } = await import('../webhook.js');
+  const token = `lzp_${'0123456789abcdef'.repeat(4)}`;
+  let recebido;
+  db.rpcRespostas = { agente_pausa_estado: (args) => { recebido = args; return { em_pausa: true, pausa_motivo: 'Almoço', pausa_limite_min: 60 }; } };
+  const r = await processarAgentePausa({ method: 'GET', headers: { authorization: `Bearer ${token}`, 'x-ligazap-agente': '1.0.0' } });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.pausa_motivo, 'Almoço');
+  assert.equal(recebido.p_token_hash, crypto.createHash('sha256').update(token).digest('hex'));
+  assert.ok(!JSON.stringify(recebido).includes(token), 'o token em texto nunca vai ao banco');
+  assert.equal(recebido.p_versao, '1.0.0');
+});
+
+test('agente de pausa: token revogado = 401; falha do banco = 503; método errado = 405', async () => {
+  const { processarAgentePausa } = await import('../webhook.js');
+  const headers = { authorization: `Bearer lzp_${'f'.repeat(64)}` };
+  db.rpcRespostas = { agente_pausa_estado: null };
+  let r = await processarAgentePausa({ method: 'GET', headers });
+  assert.equal(r.status, 401);
+  assert.equal(r.body.erro, 'token_revogado');
+  db.rpcRespostas = {};
+  r = await processarAgentePausa({ method: 'GET', headers });
+  assert.equal(r.status, 503);
+  r = await processarAgentePausa({ method: 'DELETE', headers });
+  assert.equal(r.status, 405);
+});

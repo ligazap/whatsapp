@@ -4,7 +4,9 @@
  *   • Configurações → Pausas (admin e supervisor): criar, editar, ativar/desativar e excluir, com
  *     duração limite e janela de horário em que a pausa pode ser usada;
  *   • menu de pausa: mostra o limite e bloqueia pausas fora da janela (o banco também confere);
- *   • alertas: ao iniciar, quando faltam 5 minutos e quando o limite estoura (repete a cada 5 min);
+ *   • alertas: ao iniciar, quando faltam N minutos e quando o limite estoura (repete a cada M min; N e M da
+ *     empresa, os mesmos do LigaZap-Alerta-Pausa.exe). Com o alerta do computador ativo, ele toca e abre a
+ *     janela; o painel só mostra o aviso na tela, sem som (alertas.js);
  *   • gestores: "Em pausa" na lista, com quem passou do tempo, histórico do dia e alerta quando alguém excede;
  *   • ESCALA por atendente (cada um com o seu horário): alerta no meio da tela na hora da pausa de cada um,
  *     e a linha do tempo do dia mostra quando duas pessoas da mesma equipe ficariam em pausa juntas.
@@ -14,10 +16,9 @@ import { supabase } from './supabase-client.js';
 import { escaparHtml, toast, abrirModal, icone, ic, formatarHora, confirmar, conteudoAvatar } from './utils.js';
 import { mostrarAlerta, fecharAlerta, mostrarAlertaCentral } from './alertas.js';
 import { limparDestaquePausa } from './atencao.js';
+import { intervalosAlerta, carregar as recarregarAgente } from './agente-pausa.js';
 
 const $ = (id) => document.getElementById(id);
-const AVISO_ANTES_MIN = 5;
-const REPETIR_EXCEDIDO_MIN = 5;
 let ctx = null;
 let pausasCfg = [];
 let escala = [];          // pausas_escala da empresa (com nome do usuário e da pausa)
@@ -50,6 +51,7 @@ export function inicializarPausas(opcoes) {
   $('lista-pausas-config').addEventListener('change', mudarPausa);
   $('lista-pausas-config').addEventListener('click', excluirPausa);
   $('chip-pausas').addEventListener('click', abrirMonitor);
+  $('form-alerta-pausa').addEventListener('submit', salvarAlertaPausa);
   setInterval(tique, 1000);
 }
 
@@ -144,12 +146,14 @@ function tique() {
 
 function verificarMarcos(p, decorrido, limite) {
   const chave = (marco) => `${p.id}|${p.pausa_desde}|${marco}`;
-  if (limite >= 10 * 60000 && limite - decorrido <= AVISO_ANTES_MIN * 60000 && decorrido < limite && !avisados.has(chave('quase'))) {
+  const { aviso: AVISO_ANTES_MIN, repetir: REPETIR_EXCEDIDO_MIN } = intervalosAlerta();
+  // Avisa antes só se a pausa for maior que a antecedência (a mesma regra do .exe)
+  if (limite > AVISO_ANTES_MIN * 60000 && limite - decorrido <= AVISO_ANTES_MIN * 60000 && decorrido < limite && !avisados.has(chave('quase'))) {
     avisados.add(chave('quase'));
-    mostrarAlerta({ som: 'pausa', id: 'pausa-quase', tipo: 'aviso', titulo: `Faltam ${AVISO_ANTES_MIN} minutos da pausa`, texto: `${p.pausa_motivo}: o limite é de ${p.pausa_limite_min} min.`, tagDesktop: 'pausa-fim' });
+    mostrarAlerta({ som: 'pausa', id: 'pausa-quase', tipo: 'aviso', titulo: AVISO_ANTES_MIN > 1 ? `Faltam ${AVISO_ANTES_MIN} minutos da pausa` : 'Falta 1 minuto da pausa', texto: `${p.pausa_motivo}: o limite é de ${p.pausa_limite_min} min.`, tagDesktop: 'pausa-fim' });
   }
   if (decorrido >= limite) {
-    // Primeiro aviso no limite; depois repete a cada 5 minutos enquanto continuar em pausa
+    // Primeiro aviso no limite; depois repete a cada M minutos enquanto continuar em pausa
     const rodada = Math.floor(minutos(decorrido - limite) / REPETIR_EXCEDIDO_MIN);
     if (!avisados.has(chave(`excedeu-${rodada}`))) {
       avisados.add(chave(`excedeu-${rodada}`));
@@ -248,6 +252,20 @@ function renderizarMonitor() {
 }
 
 // ---------------------------------------------------------------- Configurações → Pausas
+/** Intervalos do aviso de fim da pausa (empresa): os mesmos no painel e no LigaZap-Alerta-Pausa.exe. */
+async function salvarAlertaPausa(ev) {
+  ev.preventDefault();
+  const b = ev.submitter;
+  if (b) b.disabled = true;
+  const { error } = await supabase.rpc('definir_alerta_pausa', {
+    p_aviso_min: Number($('alerta-pausa-aviso').value), p_repetir_min: Number($('alerta-pausa-repetir').value),
+  });
+  if (b) b.disabled = false;
+  if (error) return toast(error.message, 'erro', 6000);
+  await recarregarAgente();
+  toast('Aviso de fim da pausa salvo. Os alertas dos computadores passam a usar em até 1 minuto.', 'sucesso', 4000);
+}
+
 export async function carregarPausasConfig() {
   const { data, error } = await supabase.from('motivos')
     .select('id, nome, ordem, ativo, duracao_max_min, horario_inicio, horario_fim')
@@ -266,6 +284,10 @@ export async function carregarPausasConfig() {
         <label class="chave-pausa"><input type="checkbox" data-campo-pausa="ativo" ${m.ativo ? 'checked' : ''} ${gestor ? '' : 'disabled'} /><span></span></label>
         ${gestor ? `<button type="button" class="nota-acao text-red-500" data-excluir-pausa="${m.id}" title="Excluir">${icone('fechar', 'w-4 h-4')}</button>` : '<span></span>'}
       </div>`).join('')}` : `<p class="text-sm text-suave">Nenhuma pausa cadastrada. Sem pausas, o botão ${ic('pausa', 'ic-so')} faz uma pausa simples, sem motivo.</p>`;
+  const iv = intervalosAlerta();
+  $('alerta-pausa-aviso').value = iv.aviso;
+  $('alerta-pausa-repetir').value = iv.repetir;
+  for (const el of $('form-alerta-pausa').elements) el.disabled = !gestor;
   await carregarEscala();
   $('escala-dia').value = String(diaIso());
   renderizarEscalaConfig();

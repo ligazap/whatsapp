@@ -1,0 +1,99 @@
+// Testes do LigaZap-Alerta-Pausa.exe sem tela (regras de aviso, leitura da configuração e do estado).
+// Rodar: ./testes/rodar.sh (Mono) — também roda no Windows: compile com -main:LigaZap.Testes e execute no console.
+using System;
+using System.Globalization;
+
+namespace LigaZap
+{
+    static class Testes
+    {
+        static int ok, falhas;
+        static void Conferir(string nome, bool cond)
+        {
+            if (cond) { ok++; Console.WriteLine("  ok  " + nome); }
+            else { falhas++; Console.WriteLine("FALHA " + nome); }
+        }
+
+        static Estado Pausa(DateTime desde, int? limite, int aviso, int repetir)
+        {
+            Estado e = new Estado();
+            e.EmPausa = true; e.Motivo = "Almoço"; e.Desde = desde; e.LimiteMin = limite;
+            e.AvisoAntesMin = aviso; e.RepetirMin = repetir;
+            return e;
+        }
+
+        static int Main()
+        {
+            string token = "lzp_" + new string('a', 64);
+            string erro;
+
+            Console.WriteLine("Configuração do operador");
+            Config c = Config.DeJson("{\"tipo\":\"ligazap-alerta-pausa\",\"api\":\"https://x.vercel.app/api/agente-pausa\",\"token\":\"" + token + "\",\"operador\":\"Ana\",\"computador\":\"Recepção\"}", out erro);
+            Conferir("lê a configuração gerada pelo LigaZap", c != null && c.Operador == "Ana" && c.Computador == "Recepção" && erro == null);
+            Conferir("recusa arquivo que não é do LigaZap", Config.DeJson("{\"tipo\":\"outro\"}", out erro) == null && erro != null);
+            Conferir("recusa JSON quebrado", Config.DeJson("{", out erro) == null && erro != null);
+            Conferir("recusa token fora do formato", Config.DeJson("{\"tipo\":\"ligazap-alerta-pausa\",\"api\":\"https://x\",\"token\":\"lzp_123\"}", out erro) == null);
+            Conferir("recusa endereço sem https (o token nunca vai sem criptografia)",
+                Config.DeJson("{\"tipo\":\"ligazap-alerta-pausa\",\"api\":\"http://x\",\"token\":\"" + token + "\"}", out erro) == null);
+
+            Console.WriteLine("Estado vindo do LigaZap");
+            DateTime recebido = new DateTime(2026, 12, 6, 12, 0, 0, DateTimeKind.Utc);
+            Estado s = Estado.DeJson("{\"agora\":\"2026-12-06T12:00:30+00:00\",\"em_pausa\":true,\"pausa_motivo\":\"Lanche\"," +
+                "\"pausa_desde\":\"2026-12-06T11:50:00.123456+00:00\",\"pausa_limite_min\":15,\"aviso_antes_min\":3,\"repetir_min\":1," +
+                "\"alertas\":[{\"chave\":\"escala:1\",\"titulo\":\"Hora da sua pausa: Café\",\"corpo\":\"x\",\"tag\":\"pausa-escala\"}]}", recebido);
+            Conferir("lê pausa, motivo e limite", s.EmPausa && s.Motivo == "Lanche" && s.LimiteMin == 15);
+            Conferir("lê o início da pausa em UTC", s.Desde.HasValue && s.Desde.Value.Hour == 11 && s.Desde.Value.Minute == 50 && s.Desde.Value.Kind == DateTimeKind.Utc);
+            Conferir("corrige o relógio do computador pelo do servidor (+30 s)", Math.Abs(s.Diferenca.TotalSeconds - 30) < 0.01);
+            Conferir("lê os intervalos da empresa", s.AvisoAntesMin == 3 && s.RepetirMin == 1);
+            Conferir("lê os avisos de horário", s.Alertas.Count == 1 && s.Alertas[0].Tag == "pausa-escala");
+            Estado fora = Estado.DeJson("{\"em_pausa\":false,\"pausa_desde\":null,\"pausa_limite_min\":null,\"alertas\":[]}", recebido);
+            Conferir("fora de pausa", !fora.EmPausa && !fora.Desde.HasValue && !fora.LimiteMin.HasValue);
+
+            Console.WriteLine("Regras dos avisos (pausa de 15 min, aviso 5 min antes, repetir a cada 2 min)");
+            DateTime t0 = new DateTime(2026, 12, 6, 12, 0, 0, DateTimeKind.Utc);
+            RegrasPausa r = new RegrasPausa();
+            Estado p = Pausa(t0, 15, 5, 2);
+            Func<double, AcaoAlerta> em = delegate (double min) { DateTime t = t0.AddMinutes(min); return r.Decidir(p, t, t, "").Acao; };
+            Conferir("início: balão", em(0.2) == AcaoAlerta.Inicio);
+            Conferir("no meio da pausa: nada", em(1) == AcaoAlerta.Nada && em(9.9) == AcaoAlerta.Nada);
+            Conferir("faltando 5 min: janela de aviso uma vez", em(10.05) == AcaoAlerta.AvisoFim && em(10.5) == AcaoAlerta.Nada && em(14.9) == AcaoAlerta.Nada);
+            Conferir("no limite: janela de estouro com som", em(15) == AcaoAlerta.Estouro);
+            Conferir("antes de 2 min: só atualiza o contador (sem som)", em(15.5) == AcaoAlerta.AtualizarEstouro && em(16.9) == AcaoAlerta.AtualizarEstouro);
+            Conferir("a cada 2 min: repete com som", em(17) == AcaoAlerta.Estouro && em(18) == AcaoAlerta.AtualizarEstouro && em(19) == AcaoAlerta.Estouro);
+            Decisao d = r.Decidir(p, t0.AddMinutes(22.5), t0.AddMinutes(22.5), "");
+            Conferir("texto mostra há quanto tempo passou", d.Titulo == "Pausa excedida há 7 min");
+            Conferir("voltou da pausa: fecha a janela", r.Decidir(null, t0.AddMinutes(23), t0.AddMinutes(23), "").Acao == AcaoAlerta.Encerrou);
+            Conferir("depois disso, nada", r.Decidir(null, t0.AddMinutes(24), t0.AddMinutes(24), "").Acao == AcaoAlerta.Nada);
+
+            Console.WriteLine("Casos especiais");
+            RegrasPausa r2 = new RegrasPausa();
+            Estado curta = Pausa(t0, 3, 5, 2);
+            Conferir("pausa curta (3 min) com aviso de 5: sem aviso antes, só o estouro",
+                r2.Decidir(curta, t0.AddMinutes(0.1), t0, "").Acao == AcaoAlerta.Inicio &&
+                r2.Decidir(curta, t0.AddMinutes(1), t0, "").Acao == AcaoAlerta.Nada &&
+                r2.Decidir(curta, t0.AddMinutes(3), t0, "").Acao == AcaoAlerta.Estouro);
+            RegrasPausa r3 = new RegrasPausa();
+            Estado velha = Pausa(t0.AddMinutes(-30), 15, 5, 2);
+            Conferir("alerta aberto no meio de uma pausa já estourada: estouro direto, sem balão de início",
+                r3.Decidir(velha, t0, t0, "").Acao == AcaoAlerta.Estouro);
+            RegrasPausa r4 = new RegrasPausa();
+            Estado livre = Pausa(t0, null, 5, 2);
+            Conferir("pausa sem limite: só o balão de início",
+                r4.Decidir(livre, t0, t0, "").Acao == AcaoAlerta.Inicio && r4.Decidir(livre, t0.AddHours(3), t0.AddHours(3), "").Acao == AcaoAlerta.Nada);
+            RegrasPausa r5 = new RegrasPausa();
+            Estado a1 = Pausa(t0, 15, 5, 2);
+            r5.Decidir(a1, t0.AddMinutes(16), t0.AddMinutes(16), "");
+            Estado a2 = Pausa(t0.AddMinutes(20), 10, 5, 2);
+            Conferir("nova pausa logo depois: começa do zero", r5.Decidir(a2, t0.AddMinutes(20.2), t0.AddMinutes(20.2), "").Acao == AcaoAlerta.Inicio);
+            RegrasPausa r6 = new RegrasPausa();
+            Estado semRede = Pausa(t0, 15, 5, 2);
+            r6.Decidir(semRede, t0, t0, "");
+            Conferir("sem internet: o estouro sai na hora pelo relógio deste computador e avisa da conexão",
+                r6.Decidir(semRede, t0.AddMinutes(15.1), t0.AddMinutes(15.1), " SEM CONEXAO").Texto.EndsWith(" SEM CONEXAO"));
+
+            Console.WriteLine();
+            Console.WriteLine(ok + " ok, " + falhas + " falha(s)");
+            return falhas == 0 ? 0 : 1;
+        }
+    }
+}

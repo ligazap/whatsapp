@@ -3,12 +3,18 @@
  * Alertas que ficam na tela até a pessoa fechar (diferente do toast, que some sozinho).
  * Usados nos lembretes das anotações e nos avisos de pausa. Cada alerta pode tocar som,
  * mostrar notificação na área de trabalho e ter um botão de ação.
+ * Com o alerta de pausa no computador ativo (LigaZap-Alerta-Pausa.exe), quem toca e abre a janela por cima
+ * de tudo é ele: aqui os avisos de pausa e lembretes ficam só na tela, sem som e sem notificação do sistema.
  */
 import { escaparHtml, tocarNotificacao, tocarAlertaPausa, icone as svgIcone, temIcone } from './utils.js';
 import { notificar } from './notificacoes.js';
 import { pedirAtencao } from './atencao.js';
 
 const acoes = new Map(); // id → função do botão
+let agenteCuida = () => false;
+
+/** O painel informa se o alerta de pausa no computador está ativo (ele assume som e janela). */
+export function definirAgentePausa(fn) { agenteCuida = fn; }
 
 function caixa() {
   let el = document.getElementById('alertas-fixos');
@@ -42,6 +48,7 @@ function caixa() {
  */
 export function mostrarAlerta({ id, titulo, texto = '', tipo = 'info', acao, som = true, desktop = true, corpoDesktop, tagDesktop }) {
   fecharAlerta(id);
+  if (som === 'pausa' && agenteCuida()) { som = false; desktop = false; }
   const icone = svgIcone({ info: 'info', aviso: 'alarme', perigo: 'alerta', sucesso: 'check_circulo' }[tipo] ?? 'info', 'w-6 h-6');
   if (acao) acoes.set(id, acao.fn);
   caixa().insertAdjacentHTML('beforeend', `
@@ -108,11 +115,12 @@ export function mostrarAlertaCentral({ titulo, texto = '', icone = 'alarme', tip
   });
   document.body.appendChild(el);
   el.querySelector('.btn-primario, .btn')?.focus();
+  pedirAtencao(titulo, { pausa });
+  if (agenteCuida()) return; // o alerta do computador já tocou e abriu a janela dele
   // O alerta central é o da pausa: toque próprio, repetido a cada 8 s até a pessoa responder
   tocarAlertaPausa();
   somCentral = setInterval(tocarAlertaPausa, 8000);
   notificar({ titulo, corpo: texto, tag: tagDesktop, forcar: true });
-  pedirAtencao(titulo, { pausa });
 }
 
 export function fecharAlertaCentral() {

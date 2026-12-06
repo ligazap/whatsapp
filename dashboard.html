@@ -70,6 +70,7 @@
       <div id="menu-perfil" class="menu-perfil hidden" role="menu">
         <p class="secao-titulo mb-1 flex items-center gap-2">Opções do atendente <span id="menu-funcao" class="menu-funcao"></span></p>
         <button type="button" class="menu-item" id="opcao-som"><span data-icone="sino" data-icone-classe="w-4 h-4"></span><span id="texto-som">Desativar sons de mensagens</span></button>
+        <button type="button" class="menu-item" id="opcao-agente-pausa"><span data-icone="computador" data-icone-classe="w-4 h-4"></span>Alerta de pausa no computador</button>
         <button type="button" class="menu-item" id="opcao-push"><span data-icone="sino" data-icone-classe="w-4 h-4"></span><span id="texto-push">Alertas de pausa com o LigaZap fechado</span></button>
         <button type="button" class="menu-item hidden" id="opcao-instalar"><span data-icone="mais" data-icone-classe="w-4 h-4"></span>Instalar o LigaZap no computador</button>
         <button type="button" class="menu-item" id="opcao-notificacoes"><span data-icone="sino" data-icone-classe="w-4 h-4"></span><span id="texto-notificacoes">Ativar notificações de mensagens</span></button>
@@ -885,6 +886,32 @@
     </div>
   </div>
 
+  <!-- ================= Alerta de pausa no computador (LigaZap-Alerta-Pausa.exe) ================= -->
+  <div id="modal-agente-pausa" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="titulo-agente-pausa">
+    <div class="modal-caixa max-w-xl">
+      <header class="modal-cabecalho">
+        <div><h3 id="titulo-agente-pausa" class="text-base font-semibold"><span data-icone="computador" data-icone-classe="ic ic-tom"></span>Alerta de pausa no computador</h3>
+          <p class="text-xs text-suave mt-0.5">Um programa pequeno para Windows que avisa do fim da pausa por cima de tudo, com som, mesmo com o navegador fechado.</p></div>
+        <button type="button" class="btn-icone -mr-2 -mt-1" data-fechar-modal title="Fechar"><span data-icone="fechar"></span></button>
+      </header>
+      <div class="modal-corpo space-y-4 max-h-[72vh] overflow-y-auto">
+        <div id="agente-situacao" class="agente-situacao"></div>
+        <ol class="agente-passos">
+          <li><b>Baixe o alerta</b> (uma vez por computador).
+            <div class="mt-1.5"><a class="btn btn-secundario btn-sm" href="agente/LigaZap-Alerta-Pausa.exe" download>Baixar LigaZap-Alerta-Pausa.exe</a></div>
+            <small id="agente-versao" class="block text-suave mt-1 break-all"></small>
+            <small class="block text-suave">O Windows pode mostrar "O Windows protegeu o computador": clique em <b>Mais informações → Executar assim mesmo</b>.</small></li>
+          <li><b>Gere a configuração deste computador.</b> Baixa o arquivo <code>ligazap-alerta.json</code>, que liga o alerta ao seu usuário.
+            <div class="mt-1.5"><button id="btn-gerar-agente" type="button" class="btn btn-primario btn-sm">Gerar e baixar a configuração</button></div>
+            <small class="block text-suave mt-1">O arquivo funciona como uma senha do alerta: não envie a ninguém. Ele só permite ver o estado da sua pausa, não abre conversas nem dados de pacientes.</small></li>
+          <li><b>Abra o LigaZap-Alerta-Pausa.exe.</b> Ele acha a configuração em Downloads, guarda cifrada para o seu usuário do Windows, apaga o arquivo e fica no relógio do Windows (ícone do LigaZap). Liga sozinho quando o Windows inicia.
+            <small class="block text-suave mt-1">Para conferir: botão direito no ícone → <b>Testar o alerta</b>.</small></li>
+        </ol>
+        <div><p class="rotulo">Seus computadores</p><div id="lista-agentes-pausa" class="space-y-1.5"></div></div>
+      </div>
+    </div>
+  </div>
+
   <!-- ================= Equipe em pausa (gestores) ================= -->
   <div id="modal-monitor-pausas" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="titulo-monitor">
     <div class="modal-caixa max-w-2xl">
@@ -1412,6 +1439,19 @@
               <p>As alterações são salvas ao sair de cada campo. <b>Limite</b> em minutos (vazio = sem limite). <b>Pode usar das… até…</b> limita o horário
                 (ex.: Almoço das 11:00 às 14:00; vazio = qualquer hora). Desmarque <b>Ativa</b> para esconder do menu sem perder o histórico.</p></div>
             <div id="lista-pausas-config" class="space-y-1.5"></div>
+          </section>
+          <section class="config-bloco">
+            <div class="config-bloco-topo"><h5>Aviso de fim da pausa</h5>
+              <p>Valem para o <b>alerta de pausa no computador</b> (LigaZap-Alerta-Pausa.exe, que avisa com o navegador fechado) e para o aviso no painel.
+                Cada atendente instala o alerta pelo menu do atendente → <b>Alerta de pausa no computador</b>.</p></div>
+            <form id="form-alerta-pausa" class="flex flex-wrap items-end gap-3">
+              <label class="text-sm">Avisar antes do fim (min)
+                <input id="alerta-pausa-aviso" class="campo campo-sm w-24 block mt-1" type="number" min="1" max="30" required /></label>
+              <label class="text-sm">Repetir depois do limite a cada (min)
+                <input id="alerta-pausa-repetir" class="campo campo-sm w-24 block mt-1" type="number" min="1" max="15" required /></label>
+              <button type="submit" class="btn btn-primario btn-sm">Salvar</button>
+            </form>
+            <p class="text-xs text-suave mt-2">O alerta abre uma janela por cima de tudo, com som, no aviso antes do fim e no limite; depois repete até a pessoa voltar da pausa.</p>
           </section>
           <section class="config-bloco">
             <div class="config-bloco-topo"><h5>Nova pausa</h5></div>

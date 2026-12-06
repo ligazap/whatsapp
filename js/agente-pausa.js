@@ -1,0 +1,166 @@
+/**
+ * agente-pausa.js
+ * Alerta de pausa no computador (LigaZap-Alerta-Pausa.exe). É ele quem avisa da pausa: roda na bandeja do
+ * Windows, fora do navegador, e por isso funciona com a aba minimizada, o navegador fechado ou as
+ * notificações do navegador bloqueadas.
+ *
+ * Aqui ficam:
+ *   • a janela "Alerta de pausa no computador" (menu do atendente): baixar o .exe, gerar a configuração
+ *     deste computador (arquivo ligazap-alerta.json com um token só do alerta), lista de computadores e remover;
+ *   • o estado "o alerta está ativo?" (último contato < 2,5 min), usado pelo painel para não tocar em dobro
+ *     e pela faixa de aviso quando ninguém está avisando a pessoa.
+ *
+ * Segurança: o token sai do banco UMA vez (gerar_agente_pausa) e vai direto para o arquivo baixado; nunca
+ * aparece na tela nem fica no navegador. O banco guarda só o hash (sha256). O token só lê o estado da pausa
+ * da própria pessoa pelo backend (/api/agente-pausa); não dá acesso a conversas nem a pacientes.
+ */
+import { supabase } from './supabase-client.js';
+import { escaparHtml, toast, abrirModal, icone, formatarDataHora, confirmar, perguntar } from './utils.js';
+
+const $ = (id) => document.getElementById(id);
+export const API_AGENTE = 'https://whatsapp-ligazap.vercel.app/api/agente-pausa';
+const ONLINE_MS = 150000;   // o .exe consulta a cada 20 s e o banco anota o contato a cada 45 s
+const ARQUIVO_EXE = 'agente/LigaZap-Alerta-Pausa.exe';
+
+let ctx = null;
+let agentes = [];
+let intervalos = { aviso: 5, repetir: 2 };
+let ultimoAtivo = null;
+
+const valido = (a) => !a.revogado_em && new Date(a.expira_em) > new Date();
+const online = (a) => valido(a) && a.ultimo_uso_em && Date.now() - new Date(a.ultimo_uso_em).getTime() < ONLINE_MS;
+
+/** Algum computador desta pessoa está com o alerta rodando agora? */
+export const agenteAtivo = () => agentes.some(online);
+/** A pessoa já gerou configuração (mesmo que o alerta esteja desligado agora)? */
+export const temAgente = () => agentes.some(valido);
+/** Minutos de antecedência do aviso e de repetição do estouro (da empresa; o .exe usa os mesmos). */
+export const intervalosAlerta = () => intervalos;
+
+/**
+ * @param {object} o
+ * @param {() => object} o.perfil
+ * @param {() => void} [o.aoMudar]  chamado quando o alerta liga/desliga (atualiza a faixa de aviso)
+ */
+export function inicializarAgentePausa(o) {
+  ctx = o;
+  $('opcao-agente-pausa')?.addEventListener('click', abrirAgentePausa);
+  $('lista-agentes-pausa')?.addEventListener('click', cliqueLista);
+  $('btn-gerar-agente')?.addEventListener('click', gerar);
+  carregar();
+  setInterval(carregar, 60000);
+}
+
+export async function carregar() {
+  const p = ctx?.perfil();
+  if (!p) return;
+  const [ag, em] = await Promise.all([
+    supabase.from('agentes_pausa').select('id, nome, criado_em, expira_em, ultimo_uso_em, versao, revogado_em')
+      .eq('usuario_id', p.id).order('criado_em', { ascending: false }),
+    supabase.from('empresas').select('alerta_pausa_aviso_min, alerta_pausa_repetir_min').maybeSingle(),
+  ]);
+  if (!ag.error) agentes = ag.data ?? [];
+  if (!em.error && em.data) intervalos = { aviso: em.data.alerta_pausa_aviso_min ?? 5, repetir: em.data.alerta_pausa_repetir_min ?? 2 };
+  const ativo = agenteAtivo();
+  if (ativo !== ultimoAtivo) { ultimoAtivo = ativo; ctx.aoMudar?.(); }
+  if (!$('modal-agente-pausa')?.classList.contains('hidden')) renderizar();
+}
+
+// ---------------------------------------------------------------- janela
+export async function abrirAgentePausa() {
+  document.getElementById('menu-perfil')?.classList.add('hidden');
+  renderizar();
+  abrirModal($('modal-agente-pausa'));
+  carregar();
+  // Versão publicada pelo CI (com o sha256 para quem quiser conferir o arquivo)
+  try {
+    const r = await fetch('agente/versao.json', { cache: 'no-store' });
+    if (r.ok) {
+      const v = await r.json();
+      $('agente-versao').textContent = `Versão ${String(v.versao ?? '').slice(0, 20)} · ${Math.round((v.bytes ?? 0) / 1024)} KB · SHA-256 ${String(v.sha256 ?? '').slice(0, 64)}`;
+    }
+  } catch { /* sem versao.json (ambiente local): segue sem */ }
+}
+
+function renderizar() {
+  const ativo = agenteAtivo();
+  const tem = temAgente();
+  const st = $('agente-situacao');
+  st.className = `agente-situacao ${ativo ? 'ok' : tem ? 'aviso' : 'perigo'}`;
+  st.innerHTML = `${icone(ativo ? 'check_circulo' : 'alerta', 'w-5 h-5')}<div class="min-w-0"><b class="block">${
+    ativo ? 'Alerta de pausa ativo neste usuário'
+      : tem ? 'Alerta de pausa configurado, mas desligado'
+        : 'Alerta de pausa ainda não configurado'}</b><p>${
+    ativo ? 'O LigaZap-Alerta-Pausa está rodando e avisa você do fim da pausa mesmo com o navegador fechado.'
+      : tem ? 'Nenhum computador seu deu sinal nos últimos minutos. Abra o "LigaZap-Alerta-Pausa" no menu Iniciar ou reinicie o computador (ele liga sozinho com o Windows).'
+        : 'Sem ele, o aviso de pausa depende do navegador aberto e das notificações liberadas. Siga os 3 passos abaixo (uma vez por computador).'}</p></div>`;
+  const lista = agentes.filter(valido);
+  $('lista-agentes-pausa').innerHTML = lista.length ? lista.map((a) => `
+    <div class="agente-linha">
+      <span class="agente-ponto ${online(a) ? 'on' : ''}" title="${online(a) ? 'Ativo agora' : 'Sem sinal'}"></span>
+      <div class="flex-1 min-w-0">
+        <b class="block truncate">${escaparHtml(a.nome)}</b>
+        <small class="text-suave">${online(a) ? 'Ativo agora' : a.ultimo_uso_em ? `Último sinal: ${escaparHtml(formatarDataHora(a.ultimo_uso_em))}` : 'Ainda não foi aberto'}${
+          a.versao ? ` · versão ${escaparHtml(a.versao)}` : ''} · vale até ${escaparHtml(new Date(a.expira_em).toLocaleDateString('pt-BR'))}</small>
+      </div>
+      <button type="button" class="btn btn-secundario btn-sm" data-revogar-agente="${escaparHtml(a.id)}">Remover</button>
+    </div>`).join('')
+    : '<p class="text-sm text-suave">Nenhum computador configurado.</p>';
+}
+
+/** Nome sugerido: sistema + navegador (a pessoa troca por "Recepção 2", por exemplo). */
+function nomeSugerido() {
+  const ua = navigator.userAgent;
+  const so = /Windows/.test(ua) ? 'Windows' : /Mac/.test(ua) ? 'Mac' : /Linux/.test(ua) ? 'Linux' : 'Computador';
+  return `${so} de ${String(ctx.perfil().codinome || ctx.perfil().nome || '').split(' ')[0]}`.trim().slice(0, 60);
+}
+
+async function gerar() {
+  const nome = await perguntar('Gerar a configuração deste computador\n\nDê um nome para reconhecer este computador na lista (ex.: "Recepção 2").', {
+    valor: nomeSugerido(), ok: 'Gerar e baixar', max: 60,
+  });
+  if (nome == null) return;
+  const b = $('btn-gerar-agente');
+  b.disabled = true;
+  try {
+    const { data, error } = await supabase.rpc('gerar_agente_pausa', { p_nome: nome.trim() || null });
+    if (error) return toast(error.message, 'erro', 6000);
+    const p = ctx.perfil();
+    const cfg = {
+      tipo: 'ligazap-alerta-pausa',
+      versao: 1,
+      api: API_AGENTE,
+      painel: new URL('dashboard.html', location.href).href,
+      token: data.token,
+      operador: p.codinome || p.nome || '',
+      empresa: p.empresa?.nome ?? '',
+      computador: data.nome,
+      gerado_em: new Date().toISOString(),
+    };
+    // O token vai direto para o arquivo: não aparece na tela e não fica guardado no navegador
+    const url = URL.createObjectURL(new Blob([JSON.stringify(cfg, null, 2)], { type: 'application/json' }));
+    const a = Object.assign(document.createElement('a'), { href: url, download: 'ligazap-alerta.json' });
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast('Configuração baixada. Agora abra o LigaZap-Alerta-Pausa.exe: ele encontra o arquivo em Downloads, guarda cifrado e apaga o original.', 'sucesso', 9000);
+    await carregar();
+  } finally {
+    b.disabled = false;
+  }
+}
+
+async function cliqueLista(ev) {
+  const b = ev.target.closest('[data-revogar-agente]');
+  if (!b) return;
+  const a = agentes.find((x) => x.id === b.dataset.revogarAgente);
+  if (!await confirmar(`Remover "${a?.nome ?? 'computador'}"?\n\nO alerta desse computador para de funcionar na hora (a configuração deixa de valer). Para usar de novo, gere outra configuração.`, { ok: 'Remover', perigo: true })) return;
+  b.disabled = true;
+  const { error } = await supabase.rpc('revogar_agente_pausa', { p_id: b.dataset.revogarAgente });
+  if (error) { b.disabled = false; return toast(error.message, 'erro', 6000); }
+  toast('Computador removido.', 'info', 3000);
+  carregar();
+}
+
+export { ARQUIVO_EXE };

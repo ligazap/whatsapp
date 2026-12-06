@@ -843,6 +843,32 @@ create table if not exists public.pausas_adiamentos (
 create index if not exists pausas_adiamentos_empresa_idx on public.pausas_adiamentos (empresa_id, data);
 create index if not exists pausas_adiamentos_usuario_idx on public.pausas_adiamentos (usuario_id);
 
+-- Alerta de pausa no computador (LigaZap-Alerta-Pausa.exe): cada computador autorizado pelo operador.
+-- O painel gera o token UMA vez (RPC gerar_agente_pausa) e o arquivo de configuração vai só para o operador;
+-- aqui fica apenas o SHA-256 dele. O executável consulta o backend, que procura o hash (RPC agente_pausa_estado,
+-- só service_role). Revogar = parar de responder na próxima consulta.
+create table if not exists public.agentes_pausa (
+  id             uuid primary key default gen_random_uuid(),
+  empresa_id     uuid not null references public.empresas (id) on delete cascade,
+  usuario_id     uuid not null,
+  nome           text not null check (char_length(nome) between 1 and 60),
+  token_hash     text not null unique check (token_hash ~ '^[0-9a-f]{64}$'),
+  criado_em      timestamptz not null default now(),
+  expira_em      timestamptz not null default now() + interval '365 days',
+  ultimo_uso_em  timestamptz,
+  versao         text check (versao is null or char_length(versao) <= 20),
+  revogado_em    timestamptz,
+  foreign key (usuario_id, empresa_id) references public.usuarios (id, empresa_id) on delete cascade
+);
+create index if not exists agentes_pausa_usuario_idx on public.agentes_pausa (usuario_id, empresa_id);
+create index if not exists agentes_pausa_empresa_idx on public.agentes_pausa (empresa_id);
+
+-- Intervalos do alerta de pausa no computador (gestor define em Configurações → Pausas)
+alter table public.empresas add column if not exists alerta_pausa_aviso_min int not null default 5
+  check (alerta_pausa_aviso_min between 1 and 30);
+alter table public.empresas add column if not exists alerta_pausa_repetir_min int not null default 2
+  check (alerta_pausa_repetir_min between 1 and 15);
+
 -- Lembretes (tarefas pessoais do atendente): cada pessoa vê só os seus. Alerta com som e notificação na hora marcada.
 create table if not exists public.lembretes (
   id           uuid primary key default gen_random_uuid(),
@@ -2187,7 +2213,8 @@ begin
           'pausa_motivo', u.pausa_motivo, 'pausa_desde', u.pausa_desde, 'pausa_limite_min', u.pausa_limite_min,
           -- Em pausa com o LigaZap fechado: o painel não consegue avisar a pessoa
           'painel_fechado', (p.visto_em is null or p.visto_em < now() - interval '3 minutes'),
-          'alerta_externo', exists (select 1 from public.push_inscricoes pi where pi.usuario_id = u.id),
+          'alerta_externo', exists (select 1 from public.push_inscricoes pi where pi.usuario_id = u.id) or privado.fn_agente_online(u.id),
+          'alerta_desktop', privado.fn_agente_online(u.id),
           'ativos', (select count(*) from public.atendimentos x where x.usuario_id = u.id and x.status = 'ativo'),
           'encerrados_hoje', (select count(*) from public.atendimentos x where x.usuario_id = u.id and x.status = 'encerrado' and x.encerrado_em >= v_ini))
         order by (case when not u.status_online and u.pausa_desde is not null then 1
@@ -2575,9 +2602,17 @@ returns void language sql security definer set search_path = '' as $$
   delete from public.push_inscricoes where endpoint = p_endpoint and usuario_id = privado.fn_usuario_atual_id();
 $$;
 
+-- Algum computador do operador com o alerta de pausa respondendo (consultou há menos de 2 min)?
+create or replace function privado.fn_agente_online(p_usuario_id uuid)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.agentes_pausa a
+                 where a.usuario_id = p_usuario_id and a.revogado_em is null and a.expira_em > now()
+                   and a.ultimo_uso_em > now() - interval '2 minutes');
+$$;
+
 -- Avisos de pausa e lembretes que valem AGORA (no fuso da empresa), para todos os usuários. Cada linha tem uma
 -- chave única: o mesmo aviso nunca sai duas vezes pelo mesmo canal. Usado pelo Web Push (reservar_alertas_pausa)
--- e pelo alerta da área de trabalho (meus_alertas_pausa). Nunca leva dado de paciente.
+-- e pelo alerta do computador (agente_pausa_estado). Não leva dado de paciente (lembrete = texto do próprio operador).
 --   • pausa iniciada (nos 2 primeiros minutos);
 --   • hora da pausa da escala (de 0 a 2 min depois do horário, se ainda não está nessa pausa);
 --   • pausa postergada: novo horário (de 0 a 2 min depois);
@@ -2659,8 +2694,8 @@ language sql stable set search_path = '' as $$
     and now() >= u.pausa_desde + make_interval(mins => u.pausa_limite_min);
 $$;
 
--- Web Push: quem tem inscrição e precisa de aviso agora, já marcando como enviado. Só o backend (service_role),
--- chamado pelo pg_cron a cada minuto.
+-- Web Push (reserva): quem tem inscrição, NÃO está com o alerta do computador respondendo e precisa de aviso
+-- agora, já marcando como enviado. Só o backend (service_role), chamado pelo pg_cron a cada minuto.
 create or replace function public.reservar_alertas_pausa()
 returns table (usuario_id uuid, titulo text, corpo text, tag text)
 language plpgsql security definer set search_path = '' as $$
@@ -2671,6 +2706,8 @@ begin
   with com_inscricao as (
     select c.* from privado.fn_alertas_pausa_candidatos() c
     where exists (select 1 from public.push_inscricoes pi where pi.usuario_id = c.usuario_id)
+      -- O alerta do computador (executável) é o aviso principal: o push fica só de reserva
+      and not privado.fn_agente_online(c.usuario_id)
   ),
   novos as (
     insert into public.push_enviados (usuario_id, chave)
@@ -2686,23 +2723,100 @@ create or replace function privado.fn_ha_alertas_pausa()
 returns boolean language sql stable security definer set search_path = '' as $$
   select exists (select 1 from privado.fn_alertas_pausa_candidatos() c
                  where exists (select 1 from public.push_inscricoes pi where pi.usuario_id = c.usuario_id)
+                   and not privado.fn_agente_online(c.usuario_id)
                    and not exists (select 1 from public.push_enviados pe where pe.usuario_id = c.usuario_id and pe.chave = c.chave));
 $$;
 
--- Alerta da área de trabalho (scripts/alerta-pausa.ps1) e verificação do próprio painel: os avisos da pessoa
--- logada agora, sem marcar nada (quem chama evita repetir pela chave). painel_aberto = o LigaZap mandou
--- presença há menos de 2,5 min (aba aberta, mesmo minimizada).
-create or replace function public.meus_alertas_pausa()
-returns jsonb language plpgsql stable security definer set search_path = '' as $$
+-- O utilitário em PowerShell (meus_alertas_pausa) foi substituído pelo LigaZap-Alerta-Pausa.exe
+drop function if exists public.meus_alertas_pausa();
+
+-- Gera o token de um computador. Devolve o token UMA vez (o banco guarda só o SHA-256). Até 5 ativos por pessoa.
+create or replace function public.gerar_agente_pausa(p_nome text default null)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_eu    public.usuarios := privado.fn_exigir_usuario();
+  v_token text;
+  v_a     public.agentes_pausa;
+begin
+  delete from public.agentes_pausa where usuario_id = v_eu.id
+    and (revogado_em < now() - interval '30 days' or expira_em < now() - interval '30 days');
+  if (select count(*) from public.agentes_pausa where usuario_id = v_eu.id and revogado_em is null and expira_em > now()) >= 5 then
+    raise exception 'Você já tem 5 computadores com o alerta de pausa. Remova um antes de gerar outro.' using errcode = '22023';
+  end if;
+  -- 2 UUIDs v4 = 244 bits aleatórios do gerador seguro do Postgres
+  v_token := 'lzp_' || replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '');
+  insert into public.agentes_pausa (empresa_id, usuario_id, nome, token_hash)
+  values (v_eu.empresa_id, v_eu.id, coalesce(nullif(btrim(left(p_nome, 60)), ''), 'Computador'),
+          encode(sha256(convert_to(v_token, 'UTF8')), 'hex'))
+  returning * into v_a;
+  return jsonb_build_object('id', v_a.id, 'nome', v_a.nome, 'token', v_token, 'expira_em', v_a.expira_em);
+end $$;
+
+-- Desliga um computador: o próprio operador ou um gestor da empresa
+create or replace function public.revogar_agente_pausa(p_id uuid)
+returns void language plpgsql security definer set search_path = '' as $$
 declare v_eu public.usuarios := privado.fn_exigir_usuario();
 begin
+  update public.agentes_pausa set revogado_em = now()
+  where id = p_id and empresa_id = v_eu.empresa_id and revogado_em is null
+    and (usuario_id = v_eu.id or privado.fn_is_gestor());
+  if not found then raise exception 'Computador não encontrado.' using errcode = '22023'; end if;
+end $$;
+
+-- Intervalos do alerta (gestor): avisar N min antes do fim e repetir o aviso de estouro a cada M min
+create or replace function public.definir_alerta_pausa(p_aviso_min integer, p_repetir_min integer)
+returns void language plpgsql security definer set search_path = '' as $$
+declare v_eu public.usuarios := privado.fn_exigir_usuario();
+begin
+  if not privado.fn_is_gestor() then
+    raise exception 'Apenas administradores e supervisores mudam o alerta de pausa.' using errcode = '42501';
+  end if;
+  if p_aviso_min is null or p_aviso_min not between 1 and 30 then
+    raise exception 'Avise de 1 a 30 minutos antes do fim.' using errcode = '22023';
+  end if;
+  if p_repetir_min is null or p_repetir_min not between 1 and 15 then
+    raise exception 'Repita o aviso de 1 a 15 minutos.' using errcode = '22023';
+  end if;
+  update public.empresas set alerta_pausa_aviso_min = p_aviso_min, alerta_pausa_repetir_min = p_repetir_min
+  where id = v_eu.empresa_id;
+end $$;
+
+-- Estado da pausa para o LigaZap-Alerta-Pausa.exe. Só o backend chama (service_role), com o SHA-256 do token.
+-- Token revogado, vencido, de usuário desativado ou de empresa suspensa = null (o backend responde 401).
+-- O executável calcula "faltam N min" e o estouro com o próprio relógio, corrigido por "agora".
+create or replace function public.agente_pausa_estado(p_token_hash text, p_versao text default null)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_a  public.agentes_pausa;
+  v_u  public.usuarios;
+  v_em public.empresas;
+begin
+  if coalesce(p_token_hash, '') !~ '^[0-9a-f]{64}$' then return null; end if;
+  select * into v_a from public.agentes_pausa
+  where token_hash = p_token_hash and revogado_em is null and expira_em > now();
+  if not found then return null; end if;
+  select * into v_u from public.usuarios where id = v_a.usuario_id and empresa_id = v_a.empresa_id and ativo;
+  if not found then return null; end if;
+  select * into v_em from public.empresas where id = v_a.empresa_id and ativa;
+  if not found then return null; end if;
+  -- Grava o "visto" no máximo a cada 45 s (o executável consulta a cada 20 s)
+  if v_a.ultimo_uso_em is null or v_a.ultimo_uso_em < now() - interval '45 seconds'
+     or v_a.versao is distinct from coalesce(left(p_versao, 20), v_a.versao) then
+    update public.agentes_pausa set ultimo_uso_em = now(), versao = coalesce(left(p_versao, 20), versao) where id = v_a.id;
+  end if;
   return jsonb_build_object(
     'agora', now(),
-    'painel_aberto', exists (select 1 from public.presencas p where p.usuario_id = v_eu.id and p.visto_em > now() - interval '150 seconds'),
-    'em_pausa', (not v_eu.status_online and v_eu.pausa_desde is not null),
-    'pausa_motivo', v_eu.pausa_motivo, 'pausa_desde', v_eu.pausa_desde, 'pausa_limite_min', v_eu.pausa_limite_min,
+    'computador', v_a.nome,
+    'operador', coalesce(nullif(btrim(v_u.codinome), ''), v_u.nome),
+    'empresa', v_em.nome,
+    'aviso_antes_min', v_em.alerta_pausa_aviso_min,
+    'repetir_min', v_em.alerta_pausa_repetir_min,
+    'em_pausa', (not v_u.status_online and v_u.pausa_desde is not null),
+    'pausa_motivo', v_u.pausa_motivo, 'pausa_desde', v_u.pausa_desde, 'pausa_limite_min', v_u.pausa_limite_min,
+    -- Avisos de horário (escala e postergada) e lembretes: o executável mostra cada chave uma vez
     'alertas', coalesce((select jsonb_agg(jsonb_build_object('chave', c.chave, 'titulo', c.titulo, 'corpo', c.corpo, 'tag', c.tag))
-                         from privado.fn_alertas_pausa_candidatos() c where c.usuario_id = v_eu.id), '[]'::jsonb));
+                         from privado.fn_alertas_pausa_candidatos() c
+                         where c.usuario_id = v_u.id and c.tag in ('pausa-escala', 'lembrete')), '[]'::jsonb));
 end $$;
 
 -- "Postergar 5 min" da escala: grava o novo horário de hoje (só a própria escala; de 1 a 30 min a partir de agora)
@@ -6562,6 +6676,8 @@ grant insert (titulo, detalhe, quando, urgencia, contato_id) on public.lembretes
 grant update (titulo, detalhe, quando, urgencia, contato_id, concluido_em, avisado_em) on public.lembretes to authenticated;
 grant select                        on public.pausas_dispensas to authenticated;
 grant select (escala_id, data, ate, vezes) on public.pausas_adiamentos to authenticated;
+-- agentes_pausa: nunca o token_hash
+grant select (id, nome, criado_em, expira_em, ultimo_uso_em, versao, revogado_em) on public.agentes_pausa to authenticated;
 grant select                        on public.agendamentos, public.agendamento_destinos to authenticated;
 
 grant select, delete                on public.convites to authenticated;
@@ -6642,7 +6758,8 @@ grant execute on function
   public.salvar_inscricao_push(text, text, text, text), public.remover_inscricao_push(text), public.exportar_configuracao(), public.importar_configuracao(jsonb),
   public.aplicar_pacote(text, text, jsonb), public.remover_pacote(text, jsonb), public.pacotes_aplicados(),
   public.dispensar_pausa(uuid, boolean), public.salvar_transcricao(uuid, text),
-  public.postergar_pausa(uuid, integer), public.meus_alertas_pausa(),
+  public.postergar_pausa(uuid, integer), public.gerar_agente_pausa(text), public.revogar_agente_pausa(uuid),
+  public.definir_alerta_pausa(integer, integer),
   public.fornecedor_eu(), public.fornecedor_empresas(), public.fornecedor_criar_empresa(text, text, uuid, int),
   public.fornecedor_atualizar_empresa(uuid, text, uuid, int, date, boolean), public.fornecedor_convite_admin(uuid, text),
   public.fornecedor_planos(), public.fornecedor_salvar_plano(uuid, text, numeric, numeric, boolean), public.minha_licenca(),
@@ -6672,6 +6789,8 @@ revoke all on function public.token_canal(uuid) from public, anon, authenticated
 grant execute on function public.token_canal(uuid) to service_role;
 revoke all on function public.reservar_alertas_pausa() from public, anon, authenticated;
 grant execute on function public.reservar_alertas_pausa() to service_role;
+revoke all on function public.agente_pausa_estado(text, text) from public, anon, authenticated;
+grant execute on function public.agente_pausa_estado(text, text) to service_role;
 -- Conector de API: só o backend lê o segredo e aplica o que veio do sistema do hospital
 revoke all on function public.segredo_integracao(uuid), public.integracao_aplicar_catalogo(uuid, text, jsonb),
   public.integracao_aplicar_ocupados(uuid, timestamptz, timestamptz, jsonb) from public, anon, authenticated;
@@ -6719,6 +6838,7 @@ alter table public.integracoes_api       enable row level security;  -- sem pol�
 alter table public.integracao_registros  enable row level security;  -- sem políticas: só pela RPC ler_integracao
 alter table public.pausas_dispensas      enable row level security;
 alter table public.pausas_adiamentos     enable row level security;
+alter table public.agentes_pausa         enable row level security;
 alter table public.agendamentos          enable row level security;
 alter table public.agendamento_destinos  enable row level security;
 alter table public.pausas_registro       enable row level security;
@@ -6759,7 +6879,7 @@ begin
                                'contato_vinculos','registros_lgpd','mensagens_favoritas','agendamentos',
                                'agendamento_destinos','pausas_registro','pausas_escala','presencas',
                                'feriados','config_registros','menu_opcoes','perfis_acesso','modelos_pedidos','push_inscricoes',
-                               'lembretes','pausas_dispensas','pausas_adiamentos','especialidades','convenios','profissionais',
+                               'lembretes','pausas_dispensas','pausas_adiamentos','agentes_pausa','especialidades','convenios','profissionais',
                                'profissional_convenios','agenda_grade','agenda_bloqueios','consultas',
                                'assistente_conhecimento','solicitacoes_agendamento')
   loop
@@ -7094,6 +7214,11 @@ create policy pausas_dispensas_select on public.pausas_dispensas for select to a
 -- ADIAMENTOS DE PAUSA: cada um vê os seus; gravação só pela RPC postergar_pausa
 create policy pausas_adiamentos_select on public.pausas_adiamentos for select to authenticated
   using (usuario_id = (select privado.fn_usuario_atual_id()));
+
+-- ALERTA DE PAUSA NO COMPUTADOR: cada um vê os seus (sem o hash do token); gestores veem os da empresa
+create policy agentes_pausa_select on public.agentes_pausa for select to authenticated
+  using (empresa_id = (select privado.fn_empresa_atual())
+         and (usuario_id = (select privado.fn_usuario_atual_id()) or (select privado.fn_is_gestor())));
 
 -- AGENDAMENTOS: quem agendou e os gestores veem; criar e cancelar só por RPC
 create policy agendamentos_select on public.agendamentos for select to authenticated

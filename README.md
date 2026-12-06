@@ -199,15 +199,19 @@ Pela regra da Meta, a empresa só pode mandar **texto livre** até 24 h depois d
 
 O LigaZap envia modelos com texto e variáveis no corpo ({{1}}, {{2}}…), cabeçalho de texto fixo, rodapé e botões fixos. Modelos com imagem, vídeo ou documento no cabeçalho, botões com variável ou variáveis nomeadas aparecem como não suportados.
 
-### 8. Avisos de pausa fora da tela (cada atendente, no próprio computador)
-- **Aba minimizada ou atrás de outra janela:** o próprio LigaZap avisa com notificação do sistema, título da aba piscando e
-  faixa "Enquanto você estava em outra janela". Precisa só da permissão de notificações. Se ela estiver bloqueada, uma faixa
-  vermelha fica no canto da tela explicando como liberar.
-- **LigaZap fechado, navegador aberto em segundo plano:** menu do atendente → **Alertas de pausa com o LigaZap fechado**
-  (Web Push). No Chrome/Edge do Windows, deixe ligado "Continuar executando aplicativos em segundo plano quando o navegador
-  estiver fechado".
-- **Navegador totalmente fechado:** instale o utilitário `scripts/alerta-pausa.ps1` (Windows). O passo a passo está em
-  [`scripts/LEIA-ME.md`](scripts/LEIA-ME.md).
+### 8. Alerta de pausa no computador (cada atendente, uma vez por computador Windows)
+O aviso do fim da pausa é do **LigaZap-Alerta-Pausa.exe** (pasta [`agente-pausa-ligazap/`](agente-pausa-ligazap/README.md)):
+um programa de cerca de 120 KB que fica perto do relógio do Windows e abre uma janela por cima de tudo, com som, sem
+depender do navegador. Funciona com a aba minimizada, com o navegador fechado e com as notificações bloqueadas.
+1. No painel: menu do atendente → **Alerta de pausa no computador** → **Baixar LigaZap-Alerta-Pausa.exe**.
+2. Na mesma janela: **Gerar e baixar a configuração** (arquivo `ligazap-alerta.json`, com um token só do alerta).
+3. Abra o .exe. Ele importa a configuração (cifrada pelo Windows), apaga o arquivo e passa a ligar com o Windows.
+   Se aparecer "O Windows protegeu o computador": **Mais informações → Executar assim mesmo**.
+
+Intervalos (avisar N min antes e repetir o estouro a cada M min): Configurações → Pausas → **Aviso de fim da pausa**.
+Enquanto o .exe está ativo, o painel mostra os avisos de pausa só na tela (sem som em dobro) e o Web Push da pausa não sai.
+Sem ele (Mac, Linux, celular), continuam os avisos do navegador: notificação, título piscando e menu do atendente →
+**Alertas de pausa com o LigaZap fechado** (Web Push, com o navegador aberto em segundo plano).
 
 ---
 
@@ -269,9 +273,8 @@ Os dois rodam automaticamente no GitHub Actions a cada push.
 
 - **Janela de 24h da Meta:** a mensagem inicial do "Criar atendimento" só é entregue se o cliente falou com você nas últimas 24h. Fora disso, a Meta exige **template aprovado**.
 - O Tailwind é gerado estaticamente: depois de mudar classes no HTML ou no JS, rode `npm run css` (ou `npm run css:observar` enquanto edita) e versione `css/tailwind.css`. O CI recusa o push se o arquivo estiver desatualizado.
-- **Avisos com o navegador fechado:** nenhum site abre janela nem toca som com o navegador fechado. O Web Push precisa do
-  navegador rodando em segundo plano; com ele fechado de vez, só o utilitário `scripts/alerta-pausa.ps1` avisa. O modo
-  "Não perturbe" (Assistente de foco) do Windows também esconde as notificações.
+- **Alerta de pausa no computador:** só para Windows. O .exe não é assinado digitalmente, então o SmartScreen avisa na
+  primeira vez. Ele precisa de acesso HTTPS a `whatsapp-ligazap.vercel.app`. Sem ele, o aviso depende do navegador aberto.
 - **Supabase Free** pausa o projeto após 7 dias sem uso e tem limite de 500 MB.
 
 ## 🧭 Roteiro
