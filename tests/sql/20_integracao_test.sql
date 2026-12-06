@@ -641,6 +641,63 @@ select count(*) as n5 from public.reservar_alertas_pausa() where usuario_id = :'
 reset role;
 select teste.ok('faltando 5 minutos para o fim da pausa: avisa', :n5 = 1);
 
+-- Pausa iniciada: aviso de início pelo push (uma vez) e na consulta da própria pessoa (alerta da área de trabalho)
+update public.usuarios set pausa_desde = now() - interval '30 seconds' where id = :'u_push';
+select teste.ok('pausa iniciada: há aviso pendente para o pg_cron', privado.fn_ha_alertas_pausa());
+set role service_role;
+select count(*) as ni1 from public.reservar_alertas_pausa() where usuario_id = :'u_push' and tag = 'pausa-inicio' and titulo = 'Pausa iniciada: Lanche Push' and corpo like 'Limite de 15 min (até as %' \gset
+select count(*) as ni2 from public.reservar_alertas_pausa() where usuario_id = :'u_push' and tag = 'pausa-inicio' \gset
+reset role;
+select teste.ok('pausa iniciada: avisa uma vez só', :ni1 = 1 and :ni2 = 0);
+select teste.ok('aviso já enviado não faz o pg_cron chamar o backend de novo', not privado.fn_ha_alertas_pausa());
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select teste.ok('a pessoa consulta os próprios avisos (alerta da área de trabalho)',
+  (select (j ->> 'em_pausa')::boolean and j -> 'alertas' @> '[{"tag": "pausa-inicio"}]' from public.meus_alertas_pausa() j));
+select teste.falha('o painel não lê os adiamentos dos outros nem grava direto', $$insert into public.pausas_adiamentos (escala_id, data, empresa_id, usuario_id, ate) values (gen_random_uuid(), current_date, gen_random_uuid(), gen_random_uuid(), now())$$, 'permission denied');
+reset role;
+select set_config('request.jwt.claim.sub', teste.uid('bruno@loja-b.com'), false);
+set role authenticated;
+select teste.ok('outra empresa não vê os avisos de A', (select jsonb_array_length(j -> 'alertas') = 0 from public.meus_alertas_pausa() j));
+reset role;
+
+-- Postergar a pausa da escala: fica no banco e o novo horário também avisa pelo push
+update public.usuarios set status_online = true, pausa_motivo = null, pausa_motivo_id = null, pausa_desde = null, pausa_limite_min = null where id = :'u_push';
+select id as esc_push from public.pausas_escala where usuario_id = :'u_push' and motivo_id = :'mot_push' \gset
+select set_config('request.jwt.claim.sub', teste.uid('sergio@loja-a.com'), false);
+set role authenticated;
+select teste.falha('ninguém posterga a pausa de outra pessoa', format($$select public.postergar_pausa(%L)$$, :'esc_push'), 'não encontrada');
+reset role;
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select teste.falha('postergar aceita de 1 a 30 minutos', format($$select public.postergar_pausa(%L, 90)$$, :'esc_push'), 'de 1 a 30');
+select teste.passa('atendente posterga a própria pausa', format($$select public.postergar_pausa(%L)$$, :'esc_push'));
+select teste.passa('e posterga de novo', format($$select public.postergar_pausa(%L)$$, :'esc_push'));
+select teste.ok('o adiamento fica gravado (cada um vê o seu)', (select vezes = 2 and ate > now() + interval '4 minutes' from public.pausas_adiamentos where escala_id = :'esc_push'));
+reset role;
+select set_config('request.jwt.claim.sub', teste.uid('sergio@loja-a.com'), false);
+set role authenticated;
+select teste.ok('outra pessoa não vê o adiamento', (select count(*) = 0 from public.pausas_adiamentos));
+reset role;
+update public.pausas_adiamentos set ate = now() - interval '20 seconds' where escala_id = :'esc_push';
+set role service_role;
+select count(*) as na1 from public.reservar_alertas_pausa() where usuario_id = :'u_push' and titulo = 'Hora da sua pausa (postergada): Lanche Push' and corpo like 'Você postergou a pausa 2 vezes%' \gset
+select count(*) as na2 from public.reservar_alertas_pausa() where usuario_id = :'u_push' and titulo like 'Hora da sua pausa (postergada)%' \gset
+reset role;
+select teste.ok('pausa postergada: avisa no novo horário, uma vez', :na1 = 1 and :na2 = 0);
+
+-- Supervisão: em pausa com o LigaZap fechado aparece como pausa (e não "fora"), com o aviso de painel fechado
+update public.usuarios set status_online = false, pausa_motivo = 'Lanche Push', pausa_motivo_id = :'mot_push',
+  pausa_desde = now() - interval '20 minutes', pausa_limite_min = 15 where id = :'u_push';
+delete from public.presencas where usuario_id = :'u_push';
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select teste.ok('supervisão mostra a pausa com o LigaZap fechado e o alerta externo',
+  (select bool_or(a ->> 'estado' = 'pausa' and (a ->> 'painel_fechado')::boolean and (a ->> 'alerta_externo')::boolean)
+   from jsonb_array_elements(public.painel_supervisao() -> 'atendentes') a));
+reset role;
+update public.usuarios set status_online = true, pausa_motivo = null, pausa_motivo_id = null, pausa_desde = null, pausa_limite_min = null where id = :'u_push';
+
 -- Pausa dispensada pelo gestor não gera aviso; atendente não dispensa
 update public.usuarios set status_online = true, pausa_motivo = null, pausa_motivo_id = null, pausa_desde = null, pausa_limite_min = null where id = :'u_push';
 set role service_role;

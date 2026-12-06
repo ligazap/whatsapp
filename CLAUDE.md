@@ -108,7 +108,7 @@ avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy co
 
 ### Testes (rode antes de todo commit que mexa no código)
 ```bash
-tests/sql/run.sh                 # banco: 306 de segurança + 315 de integração (Postgres local do hook)
+tests/sql/run.sh                 # banco: 306 de segurança + 329 de integração (Postgres local do hook)
 cd backend && npm test           # webhook + conector: 75 testes, com Supabase falso e Meta simulada
 ```
 O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem.
@@ -512,6 +512,18 @@ select jobname, schedule, active from cron.job;
   só chama o backend se `privado.fn_ha_integracao_pendente()`; `testar_integracao`/`sincronizar_integracao` no `integracao.sql`.
   Backend recusa http, IP interno (DNS resolvido antes), redirecionamento, > 1 MB; diário `integracao_registros` (30 dias) sem
   corpo nem dados do paciente. Contrato: `docs/INTEGRACAO-AGENDA.md` seção 4A.
+- ✅ Aviso de pausa fora da tela (dez/2026). **Aba minimizada:** `js/atencao.js` (título piscando "(!) …", faixa "Enquanto
+  você estava em outra janela" ao voltar, `#btn-pausa` pulsando com `btn-atencao`/`pausa-alerta`, faixa fixa `#aviso-alertas`
+  quando a permissão está bloqueada/não pedida ou o push está desligado; "Agora não" adia 8 h, mas bloqueado não some);
+  `notificar(..., forcar)` usa `registration.showNotification` com `requireInteraction` e ignora o "off" das notificações de
+  mensagens; o som da pausa toca mesmo com "Desativar sons de mensagens". Tags da notificação do painel = tags do push
+  (`pausa-inicio`, `pausa-escala`, `pausa-fim`, `pausa-estouro`, `lembrete`), então uma substitui a outra. **Push:**
+  candidatos num só lugar, `privado.fn_alertas_pausa_candidatos()` (+ pausa iniciada e pausa postergada), usado por
+  `reservar_alertas_pausa` e `fn_ha_alertas_pausa`. "Postergar 5 min" grava em `pausas_adiamentos` (RPC
+  `postergar_pausa`; cada um lê os seus). **Navegador fechado:** `scripts/alerta-pausa.ps1` (Windows PowerShell 5.1, login
+  normal, só o refresh token cifrado por DPAPI) consulta a RPC `meus_alertas_pausa()` a cada 30 s e mostra janela por cima de
+  tudo quando `painel_aberto` é falso. Supervisão: pausa conta como pausa mesmo offline, com `painel_fechado`/`alerta_externo`;
+  o monitor de pausas do gestor marca "LigaZap fechado".
 - ✅ Configurações reorganizadas (dez/2026, só front): a janela saiu do `app.js` para `js/config/painel.js` (abrir, trocar de
   seção, carregar sob demanda com `aria-busy`, permissões do menu e títulos de grupo escondidos quando vazios). Menu em 7 grupos:
   Empresa · Atendimento · Equipe e pessoas · Mensagens e automações · WhatsApp · Agenda · Segurança. `js/config/comum.js` = padrão

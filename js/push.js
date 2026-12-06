@@ -23,6 +23,11 @@ async function registro() {
   return (await navigator.serviceWorker.getRegistration()) ?? navigator.serviceWorker.register('sw.js');
 }
 
+/** Registra o service worker (sem pedir permissão): as notificações de pausa passam por ele. */
+export function registrar() {
+  if ('serviceWorker' in navigator) registro().catch(() => {});
+}
+
 /** Este navegador já recebe os alertas? */
 export async function ativo() {
   if (!suportado() || Notification.permission !== 'granted') return false;

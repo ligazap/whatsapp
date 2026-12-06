@@ -83,11 +83,15 @@ function renderizarEquipe() {
       const seg = a.pausa_desde ? (agora() - new Date(a.pausa_desde).getTime()) / 1000 : null;
       const estourou = a.pausa_limite_min && seg != null && seg / 60 > a.pausa_limite_min;
       estado = `<span class="sup-estado ${estourou ? 'critico' : 'pausa'}">${estourou ? ic('alerta') : ic('pausa')}${escaparHtml(a.pausa_motivo ?? 'Pausa')} · ${duracao(seg)}${a.pausa_limite_min ? ` de ${a.pausa_limite_min} min` : ''}</span>`;
+      // Em pausa com o LigaZap fechado: o aviso pode não chegar até a pessoa
+      if (a.painel_fechado) {
+        estado += `<small class="sup-fechado ${estourou ? 'critico' : ''}">LigaZap fechado${a.alerta_externo ? '' : ' · sem alerta fora do navegador'}</small>`;
+      }
     }
     return `
       <div class="sup-pessoa ${a.estado}">
         <b class="truncate">${escaparHtml(a.nome)}</b>
-        ${estado}
+        <span>${estado}</span>
         <span class="sup-suave text-sm tabular-nums text-right"><b class="text-white">${a.ativos}</b> em andamento · ${a.encerrados_hoje} hoje</span>
       </div>`;
   }).join('') : '<p class="sup-vazio">Nenhum usuário ativo.</p>';

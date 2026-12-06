@@ -363,7 +363,7 @@ let ultimoSomPausa = 0;
  */
 let audioPausa = null;
 export function tocarAlertaPausa() {
-  try { if (localStorage.getItem('ligazap.som') === 'off') return; } catch { /* sem armazenamento */ }
+  // Sempre toca: "Desativar sons de mensagens" no menu do atendente não cala o aviso de pausa nem os lembretes
   const agora = Date.now();
   if (agora - ultimoSomPausa < 4500) return;
   ultimoSomPausa = agora;

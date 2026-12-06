@@ -28,14 +28,31 @@ export async function alternar() {
   return { ok: true, ligadas: true };
 }
 
+/** Situação da permissão do navegador: 'granted' | 'denied' | 'default' | 'indisponivel'. */
+export const permissao = () => (suportado() ? Notification.permission : 'indisponivel');
+
 /**
  * Mostra uma notificação. `tag` agrupa (a mais nova substitui a anterior da mesma conversa).
- * `forcar` mostra mesmo com a aba visível (alertas de pausa e lembretes).
+ * `forcar` = alerta de pausa ou lembrete: sai mesmo com a aba visível e mesmo com as notificações de
+ * mensagens desligadas no menu (basta a permissão do navegador), e fica na tela até a pessoa clicar.
+ * Vai pelo service worker quando ele existe: assim a notificação fica na central do Windows, aceita
+ * "ficar na tela" (requireInteraction) e o clique abre ou foca o LigaZap mesmo se a aba foi fechada.
  */
 export function notificar({ titulo, corpo = '', tag, aoClicar, forcar = false }) {
-  if (!ativas() || (!forcar && !document.hidden)) return;
-  try {
-    const n = new Notification(titulo, { body: corpo.slice(0, 180), tag, icon: 'img/ligazap-192.png', badge: 'img/ligazap-32.png', renotify: Boolean(tag) });
-    n.onclick = () => { window.focus(); aoClicar?.(); n.close(); };
-  } catch { /* alguns navegadores só notificam via service worker */ }
+  if (!suportado() || Notification.permission !== 'granted') return;
+  if (!forcar && (!ativas() || !document.hidden)) return;
+  const opcoes = {
+    body: corpo.slice(0, 180), tag, icon: 'img/ligazap-192.png', badge: 'img/ligazap-32.png', renotify: Boolean(tag),
+    requireInteraction: forcar, silent: false, data: { url: 'dashboard.html' },
+  };
+  const direto = () => {
+    try {
+      const n = new Notification(titulo, opcoes);
+      n.onclick = () => { window.focus(); aoClicar?.(); n.close(); };
+    } catch { /* sem notificação neste navegador */ }
+  };
+  if (!forcar || !navigator.serviceWorker?.getRegistration) return direto();
+  navigator.serviceWorker.getRegistration()
+    .then((reg) => (reg ? reg.showNotification(titulo, opcoes) : direto()))
+    .catch(direto);
 }

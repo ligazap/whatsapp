@@ -6,6 +6,7 @@
  */
 import { escaparHtml, tocarNotificacao, tocarAlertaPausa, icone as svgIcone, temIcone } from './utils.js';
 import { notificar } from './notificacoes.js';
+import { pedirAtencao } from './atencao.js';
 
 const acoes = new Map(); // id → função do botão
 
@@ -37,8 +38,9 @@ function caixa() {
  * @param {{rotulo: string, fn: Function}} [a.acao]
  * @param {boolean} [a.som]
  * @param {boolean} [a.desktop]  também como notificação do navegador
+ * @param {string} [a.tagDesktop] tag da notificação do sistema (a mesma do Web Push substitui em vez de duplicar)
  */
-export function mostrarAlerta({ id, titulo, texto = '', tipo = 'info', acao, som = true, desktop = true, corpoDesktop }) {
+export function mostrarAlerta({ id, titulo, texto = '', tipo = 'info', acao, som = true, desktop = true, corpoDesktop, tagDesktop }) {
   fecharAlerta(id);
   const icone = svgIcone({ info: 'info', aviso: 'alarme', perigo: 'alerta', sucesso: 'check_circulo' }[tipo] ?? 'info', 'w-6 h-6');
   if (acao) acoes.set(id, acao.fn);
@@ -54,7 +56,10 @@ export function mostrarAlerta({ id, titulo, texto = '', tipo = 'info', acao, som
     </div>`);
   if (som === 'pausa') tocarAlertaPausa(); else if (som) tocarNotificacao();
   // Na área de trabalho, quem chama pode trocar o texto (ex.: não expor o conteúdo de uma anotação)
-  if (desktop) notificar({ titulo, corpo: corpoDesktop ?? texto, tag: id, aoClicar: acao?.fn, forcar: true });
+  // (clicar na notificação só traz o LigaZap para a frente: a ação fica no botão do alerta)
+  if (desktop) notificar({ titulo, corpo: corpoDesktop ?? texto, tag: tagDesktop ?? id, forcar: true });
+  // Aviso de pausa com a aba escondida: título piscando e faixa ao voltar
+  if (som === 'pausa') pedirAtencao(titulo, { pausa: /^pausa-(?!gestor)/.test(String(id)) });
 }
 
 export function fecharAlerta(id) {
@@ -74,8 +79,10 @@ let somCentral = null;
  * @param {string} [a.icone]
  * @param {'info'|'aviso'|'perigo'} [a.tipo]
  * @param {Array<{rotulo: string, fn?: Function, primario?: boolean}>} a.botoes
+ * @param {string} [a.tagDesktop]  tag da notificação do sistema (a mesma do Web Push)
+ * @param {boolean} [a.pausa]       destaca o botão de pausa (falso nos lembretes)
  */
-export function mostrarAlertaCentral({ titulo, texto = '', icone = 'alarme', tipo = 'aviso', botoes = [] }) {
+export function mostrarAlertaCentral({ titulo, texto = '', icone = 'alarme', tipo = 'aviso', botoes = [], tagDesktop = 'alerta-central', pausa = true }) {
   fecharAlertaCentral();
   const el = document.createElement('div');
   el.id = 'alerta-central';
@@ -104,7 +111,8 @@ export function mostrarAlertaCentral({ titulo, texto = '', icone = 'alarme', tip
   // O alerta central é o da pausa: toque próprio, repetido a cada 8 s até a pessoa responder
   tocarAlertaPausa();
   somCentral = setInterval(tocarAlertaPausa, 8000);
-  notificar({ titulo, corpo: texto, tag: 'alerta-central', forcar: true });
+  notificar({ titulo, corpo: texto, tag: tagDesktop, forcar: true });
+  pedirAtencao(titulo, { pausa });
 }
 
 export function fecharAlertaCentral() {

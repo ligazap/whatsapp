@@ -1060,6 +1060,8 @@ button[aria-busy="true"] { cursor: progress; opacity: .75; }
 .sup-estado.pausa { color: #f5b342; }
 .sup-estado.critico { color: #ff6b6b; }
 .sup-estado.offline { color: rgb(233 237 239 / .55); }
+.sup-fechado { display: block; font-size: .72rem; color: rgb(233 237 239 / .7); }
+.sup-fechado.critico { color: #ff6b6b; font-weight: 600; }
 .sup-vazio { padding: 1.2rem; text-align: center; color: rgb(233 237 239 / .6); }
 .sup-rodape { font-size: .72rem; color: rgb(233 237 239 / .4); text-align: center; }
 @media (max-width: 640px) { .sup-topo { flex-wrap: wrap; } .sup-pessoa { grid-template-columns: 1fr; gap: .2rem; } }
@@ -1681,3 +1683,29 @@ textarea.int-json { resize: vertical; }
 .int-situacao > div:last-child { border-bottom: 0; }
 .int-situacao dt { color: rgb(var(--cor-suave)); }
 .int-situacao dd { text-align: right; font-weight: 600; }
+
+/* ---------------------------------------------------------------- atenção ao aviso de pausa (js/atencao.js) */
+/* Botão de pausa pulsando: aviso recebido com a aba escondida, ou pausa passando do limite */
+@keyframes pulsar-atencao { 0%, 100% { box-shadow: 0 0 0 0 rgb(229 72 77 / .55); } 50% { box-shadow: 0 0 0 7px rgb(229 72 77 / 0); } }
+#btn-pausa.btn-atencao, #btn-pausa.pausa-alerta { color: #fff; background: rgb(var(--cor-perigo)); animation: pulsar-atencao 1.4s ease-in-out infinite; }
+#btn-pausa.btn-atencao:not(.pausa-alerta) { background: #d97706; }
+/* Faixa "Enquanto você estava em outra janela" (topo, no meio) */
+.faixa-atencao { position: fixed; top: .75rem; right: calc(380px + 1.5rem); z-index: 85; display: flex; gap: .75rem; align-items: center;
+  width: min(520px, calc(100vw - 380px - 2.5rem)); padding: .85rem 1rem; border-radius: 12px; background: rgb(var(--cor-painel));
+  border: 1px solid rgb(var(--cor-borda)); border-left: 5px solid #d97706; box-shadow: 0 16px 40px -10px rgb(0 0 0 / .45); animation: surgir .2s ease-out; }
+.faixa-atencao p { font-size: .82rem; color: rgb(var(--cor-suave)); overflow-wrap: anywhere; }
+.faixa-atencao-icone { color: #d97706; flex-shrink: 0; }
+@media (max-width: 900px) { .faixa-atencao { top: auto; bottom: .75rem; right: .75rem; width: calc(100vw - 1.5rem); } }
+/* Faixa fixa sobre permissões de aviso (canto inferior esquerdo) */
+.aviso-alertas { position: fixed; left: .75rem; bottom: .75rem; z-index: 70; display: flex; gap: .65rem; align-items: flex-start; flex-wrap: wrap;
+  width: min(420px, calc(100vw - 1.5rem)); padding: .75rem .85rem; border-radius: 12px; background: rgb(var(--cor-painel));
+  border: 1px solid rgb(var(--cor-borda)); border-left: 5px solid var(--aviso-cor); box-shadow: 0 12px 32px -8px rgb(0 0 0 / .35); font-size: .85rem; }
+.aviso-alertas > span { color: var(--aviso-cor); flex-shrink: 0; margin-top: .1rem; }
+.aviso-alertas > div:first-of-type { flex: 1 1 260px; }
+.aviso-alertas p { font-size: .8rem; color: rgb(var(--cor-suave)); margin-top: .15rem; }
+.aviso-alertas-botoes { display: flex; gap: .4rem; margin-left: auto; }
+.aviso-alertas-botoes .btn { font-size: .8rem; padding: .3rem .75rem; }
+.aviso-alertas-perigo { --aviso-cor: rgb(var(--cor-perigo)); }
+.aviso-alertas-aviso { --aviso-cor: #d97706; }
+.monitor-fechado { display: flex; align-items: center; gap: .25rem; color: rgb(var(--cor-perigo)); font-size: .72rem; font-weight: 600; }
+@media (prefers-reduced-motion: reduce) { #btn-pausa.btn-atencao, #btn-pausa.pausa-alerta { animation: none; } }

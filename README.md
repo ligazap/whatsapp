@@ -199,6 +199,16 @@ Pela regra da Meta, a empresa só pode mandar **texto livre** até 24 h depois d
 
 O LigaZap envia modelos com texto e variáveis no corpo ({{1}}, {{2}}…), cabeçalho de texto fixo, rodapé e botões fixos. Modelos com imagem, vídeo ou documento no cabeçalho, botões com variável ou variáveis nomeadas aparecem como não suportados.
 
+### 8. Avisos de pausa fora da tela (cada atendente, no próprio computador)
+- **Aba minimizada ou atrás de outra janela:** o próprio LigaZap avisa com notificação do sistema, título da aba piscando e
+  faixa "Enquanto você estava em outra janela". Precisa só da permissão de notificações. Se ela estiver bloqueada, uma faixa
+  vermelha fica no canto da tela explicando como liberar.
+- **LigaZap fechado, navegador aberto em segundo plano:** menu do atendente → **Alertas de pausa com o LigaZap fechado**
+  (Web Push). No Chrome/Edge do Windows, deixe ligado "Continuar executando aplicativos em segundo plano quando o navegador
+  estiver fechado".
+- **Navegador totalmente fechado:** instale o utilitário `scripts/alerta-pausa.ps1` (Windows). O passo a passo está em
+  [`scripts/LEIA-ME.md`](scripts/LEIA-ME.md).
+
 ---
 
 ## 💻 Rodar localmente
@@ -259,6 +269,9 @@ Os dois rodam automaticamente no GitHub Actions a cada push.
 
 - **Janela de 24h da Meta:** a mensagem inicial do "Criar atendimento" só é entregue se o cliente falou com você nas últimas 24h. Fora disso, a Meta exige **template aprovado**.
 - O Tailwind é gerado estaticamente: depois de mudar classes no HTML ou no JS, rode `npm run css` (ou `npm run css:observar` enquanto edita) e versione `css/tailwind.css`. O CI recusa o push se o arquivo estiver desatualizado.
+- **Avisos com o navegador fechado:** nenhum site abre janela nem toca som com o navegador fechado. O Web Push precisa do
+  navegador rodando em segundo plano; com ele fechado de vez, só o utilitário `scripts/alerta-pausa.ps1` avisa. O modo
+  "Não perturbe" (Assistente de foco) do Windows também esconde as notificações.
 - **Supabase Free** pausa o projeto após 7 dias sem uso e tem limite de 500 MB.
 
 ## 🧭 Roteiro

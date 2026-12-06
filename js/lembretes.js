@@ -265,6 +265,7 @@ async function verificarVencidos() {
       { rotulo: 'Adiar 5 min', fn: async () => { await adiar(vencido.id, '5'); fechar(); } },
       { rotulo: 'Ver lembretes', fn: () => { ctx.irParaLembretes(); fechar(); } },
     ],
+    tagDesktop: 'lembrete', pausa: false,
   });
 }
 

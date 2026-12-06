@@ -69,10 +69,10 @@
 
       <div id="menu-perfil" class="menu-perfil hidden" role="menu">
         <p class="secao-titulo mb-1 flex items-center gap-2">Opções do atendente <span id="menu-funcao" class="menu-funcao"></span></p>
-        <button type="button" class="menu-item" id="opcao-som"><span data-icone="sino" data-icone-classe="w-4 h-4"></span><span id="texto-som">Desativar alertas sonoros</span></button>
+        <button type="button" class="menu-item" id="opcao-som"><span data-icone="sino" data-icone-classe="w-4 h-4"></span><span id="texto-som">Desativar sons de mensagens</span></button>
         <button type="button" class="menu-item" id="opcao-push"><span data-icone="sino" data-icone-classe="w-4 h-4"></span><span id="texto-push">Alertas de pausa com o LigaZap fechado</span></button>
         <button type="button" class="menu-item hidden" id="opcao-instalar"><span data-icone="mais" data-icone-classe="w-4 h-4"></span>Instalar o LigaZap no computador</button>
-        <button type="button" class="menu-item" id="opcao-notificacoes"><span data-icone="sino" data-icone-classe="w-4 h-4"></span><span id="texto-notificacoes">Ativar notificações na área de trabalho</span></button>
+        <button type="button" class="menu-item" id="opcao-notificacoes"><span data-icone="sino" data-icone-classe="w-4 h-4"></span><span id="texto-notificacoes">Ativar notificações de mensagens</span></button>
         <button type="button" class="menu-item" id="opcao-perfil"><span data-icone="nota" data-icone-classe="w-4 h-4"></span>Editar perfil</button>
         <form id="form-perfil" class="hidden space-y-2 py-2 px-1">
           <div class="perfil-foto">
@@ -698,6 +698,8 @@
 
   <!-- ================= Menu de pausa ================= -->
   <div id="menu-pausa" class="menu-contexto hidden" role="menu"></div>
+  <!-- Faixa fixa: notificações bloqueadas ou alertas com o LigaZap fechado desligados (js/atencao.js) -->
+  <div id="aviso-alertas" class="hidden" role="status" aria-live="polite"></div>
 
   <!-- ================= Mensagens agendadas ================= -->
   <div id="modal-consulta" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="titulo-consulta">

@@ -35,6 +35,7 @@ import { alternarTema } from './tema.js';
 import { iniciarAlertaDemora } from './demora.js';
 import { chaveMarca } from './marcas.js';
 import * as push from './push.js';
+import { inicializarAtencao, verificarPermissoes } from './atencao.js';
 import { janelaAberta, carregarModelos, preencherSeletor, montarCampos, lerParametros, validarParametros } from './modelos.js';
 import {
   escaparHtml, iniciais, corAvatar, formatarTelefone, formatarHora,
@@ -1405,7 +1406,7 @@ async function alternarMenuPerfil() {
   $('form-perfil').classList.add('hidden');
   let somLigado = true;
   try { somLigado = localStorage.getItem('ligazap.som') !== 'off'; } catch { /* padrão: ligado */ }
-  $('texto-som').textContent = somLigado ? 'Desativar alertas sonoros' : 'Ativar alertas sonoros';
+  $('texto-som').textContent = somLigado ? 'Desativar sons de mensagens' : 'Ativar sons de mensagens';
   const { data, error } = await supabase.from('usuario_departamentos')
     .select('departamento_id, recebendo, departamento:departamentos ( nome )')
     .eq('usuario_id', estado.perfil.id);
@@ -1424,7 +1425,7 @@ async function atualizarTextoPush() {
 
 function atualizarTextoNotificacoes() {
   $('opcao-notificacoes').classList.toggle('hidden', !notificacoesSuportadas());
-  $('texto-notificacoes').textContent = notificacoesAtivas() ? 'Desativar notificações na área de trabalho' : 'Ativar notificações na área de trabalho';
+  $('texto-notificacoes').textContent = notificacoesAtivas() ? 'Desativar notificações de mensagens' : 'Ativar notificações de mensagens';
 }
 
 function alternarSom() {
@@ -1433,8 +1434,8 @@ function alternarSom() {
     ligado = localStorage.getItem('ligazap.som') === 'off';
     localStorage.setItem('ligazap.som', ligado ? 'on' : 'off');
   } catch { /* sem armazenamento */ }
-  $('texto-som').textContent = ligado ? 'Desativar alertas sonoros' : 'Ativar alertas sonoros';
-  toast(ligado ? 'Alertas sonoros ativados.' : 'Alertas sonoros desativados.', 'info', 2000);
+  $('texto-som').textContent = ligado ? 'Desativar sons de mensagens' : 'Ativar sons de mensagens';
+  toast(ligado ? 'Sons de mensagens ativados.' : 'Sons de mensagens desativados. O aviso de pausa e os lembretes continuam tocando.', 'info', ligado ? 2000 : 5000);
 }
 
 /** Foto do perfil: reduzida no navegador (160 px) e salva no próprio usuário. Todos da empresa a veem. */
@@ -1943,7 +1944,18 @@ function vincularEventos() {
   $('perfil-abrir-menu').addEventListener('click', alternarMenuPerfil);
   $('opcao-som').addEventListener('click', alternarSom);
   push.prepararInstalacao((pode) => $('opcao-instalar').classList.toggle('hidden', !pode));
+  push.registrar(); // o service worker também mostra os avisos de pausa com a aba minimizada
   push.renovar();
+  const permissoesAlerta = {
+    pushSuportado: push.suportado(),
+    pushAtivo: () => push.ativo(),
+    ativar: async () => {
+      const r = push.suportado() ? await push.ativar() : await alternarNotificacoes();
+      if (r.ok) { atualizarTextoPush(); atualizarTextoNotificacoes(); toast('Alertas de pausa ativados neste navegador.', 'sucesso', 4000); }
+      return r;
+    },
+  };
+  inicializarAtencao(permissoesAlerta);
   $('opcao-instalar').addEventListener('click', async () => {
     fecharMenus();
     if (await push.instalar()) toast('LigaZap instalado: ele aparece no menu Iniciar e na área de trabalho.', 'sucesso', 5000);
@@ -1951,21 +1963,24 @@ function vincularEventos() {
   $('opcao-push').addEventListener('click', async () => {
     if (!push.suportado()) return toast('Este navegador não recebe alertas com o site fechado. Use o Chrome ou o Edge no computador.', 'aviso', 7000);
     if (await push.ativo()) {
-      if (!await confirmar('Desligar os alertas de pausa com o LigaZap fechado?\n\nNeste computador, você só será avisado da pausa com o LigaZap aberto.', { ok: 'Desligar' })) return;
+      if (!await confirmar('Desligar os alertas de pausa com o LigaZap fechado?\n\nNeste computador, você só será avisado da pausa com o LigaZap aberto. Se fechar o LigaZap durante a pausa, ninguém avisa você quando o tempo acabar.', { ok: 'Desligar', perigo: true })) return;
       await push.desativar();
+      verificarPermissoes(permissoesAlerta);
       toast('Alertas com o LigaZap fechado desligados neste computador.', 'info', 3000);
     } else {
       const r = await push.ativar();
       if (!r.ok) return toast(r.motivo, 'aviso', 7000);
       toast('Pronto! Na hora da pausa, um aviso aparece no canto da tela mesmo com o LigaZap fechado (o navegador precisa estar aberto em segundo plano).', 'sucesso', 8000);
     }
+    verificarPermissoes(permissoesAlerta);
     atualizarTextoPush();
   });
   $('opcao-notificacoes').addEventListener('click', async () => {
     const r = await alternarNotificacoes();
     if (!r.ok) return toast(r.motivo, 'aviso', 7000);
     atualizarTextoNotificacoes();
-    toast(r.ligadas ? 'Notificações na área de trabalho ligadas.' : 'Notificações na área de trabalho desligadas.', 'info', 2500);
+    toast(r.ligadas ? 'Notificações de mensagens ligadas.' : 'Notificações de mensagens desligadas. Os avisos de pausa e os lembretes continuam aparecendo.', 'info', r.ligadas ? 2500 : 5000);
+    verificarPermissoes(permissoesAlerta);
   });
   atualizarTextoNotificacoes();
   atualizarTextoPush();
