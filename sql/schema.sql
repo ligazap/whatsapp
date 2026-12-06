@@ -1479,9 +1479,11 @@ $$;
 
 -- Funções (dez/2026): Operador (atendente) < Supervisor < Gestor < Administrador.
 --   • fn_is_gestor() = LIDERANÇA (supervisor, gestor e administrador): vê todos os atendimentos, transfere, encerra e
---     reabre os dos outros, acompanha e controla pausas, painel de supervisão, relatórios da empresa, contatos e grupos;
---   • fn_pode_configurar() = gestor e administrador: configuram a operação (respostas, motivos, variáveis, etiquetas,
---     equipes, pausas e escala, alertas, horários, feriados, mensagens automáticas, automações, agenda e assistente);
+--     reabre os dos outros, acompanha e controla pausas, painel de supervisão, relatórios da empresa, contatos e grupos,
+--     e configura o dia a dia (respostas rápidas, etiquetas, motivos e tipos de pausa, variáveis, equipes, escala,
+--     controles de pausas e de alertas);
+--   • fn_pode_configurar() = gestor e administrador: o restante da operação (horários, feriados, mensagens automáticas,
+--     automações, agenda e assistente);
 --   • fn_is_admin() = só o administrador: usuários e funções, canais, modelos, custos, privacidade, integração,
 --     dados da empresa, saída por inatividade, situação do sistema, histórico, pacotes e backup.
 create or replace function privado.fn_is_gestor()
@@ -1509,12 +1511,10 @@ returns setof uuid language sql stable security definer set search_path = '' as 
   where ud.usuario_id = privado.fn_usuario_atual_id() and ud.recebendo
 $$;
 
--- 4.4j Permissões: gestor e administrador têm todas; o supervisor, todas menos gerenciar as respostas rápidas
---      (configuração); o operador tem as do seu perfil de acesso (o perfil também pode dar extras ao supervisor)
+-- 4.4j Permissões: a liderança (supervisor, gestor e administrador) tem todas; o operador tem as do seu perfil de acesso
 create or replace function privado.fn_tem_permissao(p_permissao text)
 returns boolean language sql stable security definer set search_path = '' as $$
-  select privado.fn_pode_configurar()
-    or (privado.fn_is_gestor() and p_permissao <> 'gerenciar_respostas')
+  select privado.fn_is_gestor()
     or exists (
     select 1 from public.usuarios u join public.perfis_acesso pa on pa.id = u.perfil_acesso_id
     where u.id = privado.fn_usuario_atual_id() and p_permissao = any (pa.permissoes))
@@ -2826,8 +2826,8 @@ create or replace function public.definir_alerta_pausa(p_aviso_min integer, p_re
 returns void language plpgsql security definer set search_path = '' as $$
 declare v_eu public.usuarios := privado.fn_exigir_usuario();
 begin
-  if not privado.fn_pode_configurar() then
-    raise exception 'Apenas administradores e gestores mudam os avisos do alerta de pausa.' using errcode = '42501';
+  if not privado.fn_is_gestor() then
+    raise exception 'Apenas administradores, gestores e supervisores mudam os avisos do alerta de pausa.' using errcode = '42501';
   end if;
   if p_aviso_min is null or p_aviso_min not between 0 and 30 then
     raise exception 'O aviso antes do fim vai de 0 (desligado) a 30 minutos.' using errcode = '22023';
@@ -2851,8 +2851,8 @@ declare
   v_eu   public.usuarios := privado.fn_exigir_usuario();
   v_nome text;
 begin
-  if not privado.fn_pode_configurar() then
-    raise exception 'Apenas administradores e gestores ativam ou desativam as pausas e os alertas.' using errcode = '42501';
+  if not privado.fn_is_gestor() then
+    raise exception 'Apenas administradores, gestores e supervisores ativam ou desativam as pausas e os alertas.' using errcode = '42501';
   end if;
   update public.empresas set pausas_ativas = coalesce(p_pausas_ativas, pausas_ativas),
          alertas_pausa_ativos = coalesce(p_alertas_ativos, alertas_pausa_ativos)
@@ -7475,16 +7475,16 @@ create policy usuarios_delete on public.usuarios for delete to authenticated
          and (select privado.fn_is_admin())
          and id <> (select privado.fn_usuario_atual_id()));
 
--- DEPARTAMENTOS: leitura para a empresa; escrita por gestor e administrador
+-- DEPARTAMENTOS: leitura para a empresa; escrita pela liderança (supervisor, gestor e administrador)
 create policy departamentos_select on public.departamentos for select to authenticated
   using (empresa_id = (select privado.fn_empresa_atual()));
 create policy departamentos_insert on public.departamentos for insert to authenticated
-  with check (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_pode_configurar()));
+  with check (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_gestor()));
 create policy departamentos_update on public.departamentos for update to authenticated
-  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_pode_configurar()))
+  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_gestor()))
   with check (empresa_id = (select privado.fn_empresa_atual()));
 create policy departamentos_delete on public.departamentos for delete to authenticated
-  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_pode_configurar()));
+  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_gestor()));
 
 -- USUÁRIO × DEPARTAMENTO: leitura para a empresa; escrita por supervisor, gestor e administrador
 create policy usuario_dep_select on public.usuario_departamentos for select to authenticated
@@ -7552,7 +7552,7 @@ create policy convites_delete on public.convites for delete to authenticated
 create policy modelos_select on public.modelos_mensagem for select to authenticated
   using (empresa_id = (select privado.fn_empresa_atual()));
 
--- RESPOSTAS RÁPIDAS: toda a equipe usa; gestor e administrador mantêm (permissão gerenciar_respostas)
+-- RESPOSTAS RÁPIDAS: toda a equipe usa; a liderança mantém (permissão gerenciar_respostas, também por perfil)
 create policy respostas_select on public.respostas_rapidas for select to authenticated
   using (empresa_id = (select privado.fn_empresa_atual()));
 create policy respostas_insert on public.respostas_rapidas for insert to authenticated
@@ -7577,38 +7577,38 @@ create policy anotacoes_delete on public.anotacoes for delete to authenticated
   using (empresa_id = (select privado.fn_empresa_atual())
          and (usuario_id = (select privado.fn_usuario_atual_id()) or (select privado.fn_is_gestor())));
 
--- VARIÁVEIS (campos personalizados): a equipe vê; gestor e administrador mantêm
+-- VARIÁVEIS (campos personalizados): a equipe vê; a liderança mantém
 create policy campos_select on public.campos_personalizados for select to authenticated
   using (empresa_id = (select privado.fn_empresa_atual()));
 create policy campos_insert on public.campos_personalizados for insert to authenticated
-  with check (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_pode_configurar()));
+  with check (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_gestor()));
 create policy campos_update on public.campos_personalizados for update to authenticated
-  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_pode_configurar()))
+  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_gestor()))
   with check (empresa_id = (select privado.fn_empresa_atual()));
 create policy campos_delete on public.campos_personalizados for delete to authenticated
-  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_pode_configurar()));
+  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_gestor()));
 
--- MOTIVOS (tabulação e pausa): a equipe usa; gestor e administrador mantêm
+-- MOTIVOS (tabulação e pausa): a equipe usa; a liderança mantém
 create policy motivos_select on public.motivos for select to authenticated
   using (empresa_id = (select privado.fn_empresa_atual()));
 create policy motivos_insert on public.motivos for insert to authenticated
-  with check (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_pode_configurar()));
+  with check (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_gestor()));
 create policy motivos_update on public.motivos for update to authenticated
-  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_pode_configurar()))
+  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_gestor()))
   with check (empresa_id = (select privado.fn_empresa_atual()));
 create policy motivos_delete on public.motivos for delete to authenticated
-  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_pode_configurar()));
+  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_gestor()));
 
--- ETIQUETAS: a equipe vê e marca contatos; gestor e administrador criam e editam
+-- ETIQUETAS: a equipe vê e marca contatos; a liderança cria e edita
 create policy etiquetas_select on public.etiquetas for select to authenticated
   using (empresa_id = (select privado.fn_empresa_atual()));
 create policy etiquetas_insert on public.etiquetas for insert to authenticated
-  with check (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_pode_configurar()));
+  with check (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_gestor()));
 create policy etiquetas_update on public.etiquetas for update to authenticated
-  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_pode_configurar()))
+  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_gestor()))
   with check (empresa_id = (select privado.fn_empresa_atual()));
 create policy etiquetas_delete on public.etiquetas for delete to authenticated
-  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_pode_configurar()));
+  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_gestor()));
 create policy contato_etiquetas_select on public.contato_etiquetas for select to authenticated
   using (empresa_id = (select privado.fn_empresa_atual()));
 create policy contato_etiquetas_insert on public.contato_etiquetas for insert to authenticated

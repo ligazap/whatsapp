@@ -52,15 +52,15 @@ const TOPICOS = [
     'Se a empresa usa pausas, o botão de pausa fica ao lado do seu nome; escolha o motivo para ficar indisponível.',
     'O aviso da pausa chega pelo <b>alerta de pausa no computador</b> (Windows): Configurações → Minhas preferências → Alerta de pausa no computador → <b>Baixar o alerta configurado</b> e abra o arquivo. Ele avisa 10 minutos antes e no minuto exato da pausa, e se atualiza sozinho.',
     'Supervisor, gestor e administrador acompanham quem está em pausa (<b>Equipe em pausa</b>, na lista de conversas): estendem, encerram ou dispensam a pausa do dia.',
-    '<b>Supervisor</b>, gestor e administrador montam a <b>escala</b> (horário de pausa de cada operador) em Configurações → Controles de Pausas. Gestor e administrador cadastram os tipos de pausa e ajustam os avisos; o quadro <b>Como começar</b> mostra os passos.',
+    '<b>Supervisor</b>, gestor e administrador montam a <b>escala</b> (horário de pausa de cada operador), cadastram os tipos de pausa e ajustam os avisos em Configurações → Controles de Pausas e Controles de Alertas; o quadro <b>Como começar</b> mostra os passos.',
     'Cada alerta tem o seu som: <b>pausa</b> (sino), <b>lembrete</b> (marimba) e <b>aviso</b> urgente (bipes). Ouça em Minhas preferências.',
     'A escala vale também para plantão noturno (ex.: pausa às 23:30 que termina depois da meia-noite).',
   ] },
   { id: 'funcoes', icone: 'usuarios', titulo: 'Funções e acessos', passos: [
     'As funções vão do nível 1 ao 4: cada uma tem tudo o que a anterior tem e mais as permissões abaixo. A lista completa fica em Configurações → Usuários e convites.',
     '<b>Operador</b> (1): assume conversas da fila das suas equipes, responde, transfere, encerra e reabre os próprios atendimentos, inicia conversas com modelo aprovado, marca consultas e cria lembretes. Um perfil de permissão pode liberar extras.',
-    '<b>Supervisor</b> (2): vê todas as filas e conversas, transfere, encerra e reabre conversas de outros, vê relatórios e o painel de supervisão, cuida dos membros das equipes, da escala de pausas e de quem está em pausa.',
-    '<b>Gestor</b> (3): configura a operação: respostas rápidas, etiquetas, motivos, variáveis, equipes, horários, feriados, controles de pausas e de alertas, mensagens automáticas, automações, agenda e assistente.',
+    '<b>Supervisor</b> (2): vê todas as filas e conversas, transfere, encerra e reabre conversas de outros, vê relatórios e o painel de supervisão e mantém respostas rápidas, etiquetas, motivos, variáveis, equipes, escala de pausas e os controles de pausas e de alertas.',
+    '<b>Gestor</b> (3): configura o atendimento automático: horários, feriados, mensagens automáticas, automações, agenda e assistente.',
     '<b>Administrador</b> (4): responde pela conta: usuários, convites, funções e perfis de permissão, dados da empresa, canais e modelos do WhatsApp, custos da Meta, integração, privacidade (LGPD) e segurança.',
   ] },
   { id: 'configuracoes', icone: 'ajustes', titulo: 'Configurações', passos: [
@@ -79,6 +79,10 @@ const TOPICOS = [
 
 /** O que mudou, da mais nova para a mais antiga. `versao` precisa ser única e crescente. */
 export const NOVIDADES = [
+  { versao: '2026.12.06-9', data: '06/12/2026', titulo: 'Supervisor configura o dia a dia', itens: [
+    'O <b>supervisor</b> agora cria e edita <b>respostas rápidas</b>, <b>etiquetas</b>, <b>motivos</b>, <b>variáveis</b> e <b>equipes</b>, e ajusta os <b>Controles de Pausas</b> e de <b>Alertas</b>.',
+    'Horários, feriados, mensagens automáticas, automações e agenda continuam com o gestor e o administrador.',
+  ] },
   { versao: '2026.12.06-8', data: '06/12/2026', titulo: 'Volta para onde você estava', itens: [
     'Ao <b>atualizar a página</b>, o LigaZap reabre a mesma tela: a conversa, a aba da barra lateral, o filtro da lista e a seção das Configurações.',
     'O texto que você começou a digitar fica guardado como <b>rascunho</b> em cada conversa por até 24 horas (e é apagado ao sair do LigaZap).',

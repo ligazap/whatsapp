@@ -1252,21 +1252,38 @@ select teste.ok('convite de gestor cria a conta com a função gestor',
   (select funcao = 'gestor' from public.usuarios where email = 'gil@loja-a.com'));
 select id as u_bia_fn from public.usuarios where email = 'bia@loja-a.com' \gset
 
--- Supervisor: acompanha, mas não configura
+-- Supervisor: acompanha e configura o dia a dia (respostas, etiquetas, motivos, variáveis, equipes, pausas e alertas)
 select set_config('request.jwt.claim.sub', teste.uid('sergio@loja-a.com'), false);
 set role authenticated;
 select teste.ok('supervisor: vê o painel de supervisão e os relatórios da empresa',
   public.painel_supervisao() is not null and 'relatorios_empresa' = any (public.minhas_permissoes()));
-select teste.ok('supervisor: não tem a permissão de gerenciar respostas rápidas',
-  not ('gerenciar_respostas' = any (public.minhas_permissoes())));
-select teste.falha('supervisor: não cria resposta rápida',
-  $$insert into public.respostas_rapidas (atalho, conteudo) values ('sup-teste', 'Oi')$$, 'row-level security');
-select teste.falha('supervisor: não cria motivo nem pausa',
-  $$insert into public.motivos (tipo, nome) values ('pausa', 'Pausa do supervisor')$$, 'row-level security');
-select teste.falha('supervisor: não cria etiqueta',
-  $$insert into public.etiquetas (nome) values ('Etiqueta sup')$$, 'row-level security');
-select teste.falha('supervisor: não cria equipe',
-  $$insert into public.departamentos (nome) values ('Equipe do supervisor')$$, 'row-level security');
+select teste.ok('supervisor: tem a permissão de gerenciar respostas rápidas',
+  'gerenciar_respostas' = any (public.minhas_permissoes()));
+select teste.passa('supervisor: cria, edita e apaga resposta rápida',
+  $$insert into public.respostas_rapidas (atalho, conteudo) values ('sup-teste', 'Oi');
+    update public.respostas_rapidas set conteudo = 'Oi, tudo bem?' where atalho = 'sup-teste';
+    delete from public.respostas_rapidas where atalho = 'sup-teste'$$);
+select teste.passa('supervisor: cria e apaga motivo e tipo de pausa',
+  $$insert into public.motivos (tipo, nome) values ('pausa', 'Pausa do supervisor'), ('encerramento', 'Motivo do supervisor');
+    update public.motivos set ordem = 9 where nome = 'Pausa do supervisor';
+    delete from public.motivos where nome in ('Pausa do supervisor', 'Motivo do supervisor')$$);
+select teste.passa('supervisor: cria e apaga etiqueta e variável',
+  $$insert into public.etiquetas (nome) values ('Etiqueta sup');
+    delete from public.etiquetas where nome = 'Etiqueta sup';
+    insert into public.campos_personalizados (rotulo) values ('Variável sup');
+    delete from public.campos_personalizados where rotulo = 'Variável sup'$$);
+select teste.passa('supervisor: cria, renomeia e apaga equipe',
+  $$insert into public.departamentos (nome) values ('Equipe do supervisor');
+    update public.departamentos set nome = 'Equipe do supervisor 2' where nome = 'Equipe do supervisor';
+    delete from public.departamentos where nome = 'Equipe do supervisor 2'$$);
+insert into public.departamentos (nome) values ('Equipe sup 3');
+update public.departamentos set cor_identificacao = '#123456' where nome = 'Equipe sup 3';
+select teste.ok('supervisor: a alteração dele vale (a RLS não a ignora em silêncio)',
+  exists (select 1 from public.departamentos where nome = 'Equipe sup 3' and cor_identificacao = '#123456'));
+delete from public.departamentos where nome = 'Equipe sup 3';
+select teste.ok('supervisor: a exclusão dele vale', not exists (select 1 from public.departamentos where nome = 'Equipe sup 3'));
+select teste.falha('supervisor: não cria feriado',
+  $$insert into public.feriados (data, nome) values ('2027-01-01', 'Feriado do supervisor')$$, 'row-level security');
 select teste.passa('supervisor: monta a escala de pausas dos operadores',
   format($$insert into public.pausas_escala (usuario_id, motivo_id, horario, dias)
            select %L, id, '10:00', '{1}' from public.motivos where tipo = 'pausa' and ativo order by nome limit 1$$, :'u_bia_fn'));
@@ -1276,8 +1293,8 @@ select teste.ok('supervisor: muda o horário e a duração da escala',
 delete from public.pausas_escala where usuario_id = :'u_bia_fn' and horario = '10:30';
 select teste.ok('supervisor: remove a pausa da escala',
   not exists (select 1 from public.pausas_escala where usuario_id = :'u_bia_fn' and horario = '10:30'));
-select teste.falha('supervisor: não ativa nem desativa as pausas', $$select public.definir_controles_pausa(true, null)$$, 'Apenas administradores e gestores');
-select teste.falha('supervisor: não muda os avisos do alerta', $$select public.definir_alerta_pausa(5, 2, 10)$$, 'Apenas administradores e gestores');
+select teste.passa('supervisor: ativa as pausas e os alertas (controles de pausas)', $$select public.definir_controles_pausa(true, true)$$);
+select teste.passa('supervisor: muda os avisos do alerta (controles de alertas)', $$select public.definir_alerta_pausa(5, 2, 10)$$);
 select teste.falha('supervisor: não testa o assistente', $$select public.simular_assistente('{}', 'oi')$$, 'Apenas administradores e gestores');
 update public.empresas set saudacao_automatica = 'Alterada pelo supervisor' where true;
 select teste.ok('supervisor: não altera os textos da empresa (a RLS ignora a alteração)',
@@ -1328,7 +1345,7 @@ update public.pausas_escala set horario = '11:00' where usuario_id = :'u_bia_fn'
 select teste.ok('operador: não muda a escala de pausas (a RLS ignora a alteração)',
   not exists (select 1 from public.pausas_escala where usuario_id = :'u_bia_fn' and horario = '11:00'));
 select teste.falha('operador: não vê o painel de supervisão', $$select public.painel_supervisao()$$, 'Apenas administradores');
-select teste.falha('operador: não ativa nem desativa as pausas', $$select public.definir_controles_pausa(false, null)$$, 'Apenas administradores e gestores');
+select teste.falha('operador: não ativa nem desativa as pausas', $$select public.definir_controles_pausa(false, null)$$, 'Apenas administradores, gestores e supervisores');
 reset role;
 update public.usuarios set ativo = :'bia_ativa' where id = :'u_bia_fn';
 

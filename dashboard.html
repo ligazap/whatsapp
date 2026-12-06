@@ -1212,19 +1212,19 @@
             <span class="min-w-0"><b>Feriados</b><small>Dias sem atendimento</small></span>
           </button>
           <p class="config-grupo">Atendimento</p>
-          <button type="button" class="config-item" data-config="respostas" data-so-config>
+          <button type="button" class="config-item" data-config="respostas">
             <span class="config-item-icone" data-icone="nota" data-icone-classe="w-5 h-5"></span>
             <span class="min-w-0"><b>Respostas rápidas</b><small>Textos prontos com "/"</small></span>
           </button>
-          <button type="button" class="config-item" data-config="etiquetas" data-so-config>
+          <button type="button" class="config-item" data-config="etiquetas">
             <span class="config-item-icone" data-icone="etiqueta" data-icone-classe="w-5 h-5"></span>
             <span class="min-w-0"><b>Etiquetas</b><small>Marcadores de contatos</small></span>
           </button>
-          <button type="button" class="config-item" data-config="motivos" data-so-config>
+          <button type="button" class="config-item" data-config="motivos">
             <span class="config-item-icone" data-icone="check" data-icone-classe="w-5 h-5"></span>
             <span class="min-w-0"><b>Motivos de encerramento</b><small>Tabulação ao finalizar</small></span>
           </button>
-          <button type="button" class="config-item" data-config="variaveis" data-so-config>
+          <button type="button" class="config-item" data-config="variaveis">
             <span class="config-item-icone" data-icone="copiar" data-icone-classe="w-5 h-5"></span>
             <span class="min-w-0"><b>Variáveis</b><small>Campos de cada atendimento</small></span>
           </button>
@@ -1359,7 +1359,7 @@
         <div data-painel-config="respostas" class="config-painel">
           <header class="config-topo">
             <div><h4>Respostas rápidas</h4><p>Mensagens prontas para agilizar o atendimento. O atendente digita <b>/</b> no campo de mensagem (ex.: <code>/ola</code>) ou clica em "Mensagens predefinidas", no painel à direita do chat.</p></div>
-            <span class="config-quem" title="Quem pode alterar esta seção">Criam: administrador e gestor · Usam: todos</span>
+            <span class="config-quem" title="Quem pode alterar esta seção">Criam: supervisor, gestor e administrador · Usam: todos</span>
           </header>
           <div class="config-grade">
           <section class="config-bloco">
@@ -1406,7 +1406,7 @@
         <div data-painel-config="etiquetas" class="config-painel hidden">
           <header class="config-topo">
             <div><h4>Etiquetas</h4><p>Marcadores coloridos para identificar contatos (ex.: VIP, Convênio, Retorno). Aparecem na lista de conversas, na ficha e no filtro de Contatos.</p></div>
-            <span class="config-quem" title="Quem pode alterar esta seção">Criam: administrador e gestor · Marcam: todos</span>
+            <span class="config-quem" title="Quem pode alterar esta seção">Criam: supervisor, gestor e administrador · Marcam: todos</span>
           </header>
           <div class="config-grade">
           <section class="config-bloco">
@@ -1427,7 +1427,7 @@
         <div data-painel-config="motivos" class="config-painel hidden">
           <header class="config-topo">
             <div><h4>Motivos de encerramento</h4><p>Lista que o atendente escolhe ao finalizar um atendimento (tabulação). Alimenta os Relatórios. Com pelo menos um motivo ativo, finalizar passa a exigir a escolha.</p></div>
-            <span class="config-quem" title="Quem pode alterar esta seção">Alteram: administrador e gestor</span>
+            <span class="config-quem" title="Quem pode alterar esta seção">Alteram: supervisor, gestor e administrador</span>
           </header>
           <div class="config-grade">
           <section class="config-bloco config-largo">
@@ -1435,7 +1435,7 @@
             <div id="lista-motivos-encerramento" class="space-y-1"></div>
           </section>
           <section class="config-bloco">
-            <div class="config-bloco-topo"><h5>Novo motivo</h5><p>Os motivos de <b>pausa</b> ficam em Equipe e pessoas → Pausas, com limite de tempo, horário e alertas.</p></div>
+            <div class="config-bloco-topo"><h5>Novo motivo</h5><p>Os motivos de <b>pausa</b> ficam em Equipe e pessoas → Controles de Pausas, com limite de tempo, horário e alertas.</p></div>
             <form id="form-motivo" class="flex gap-2 items-center">
               <input id="motivo-nome" class="campo campo-sm flex-1" maxlength="80" placeholder="Ex.: Dúvida resolvida" aria-label="Nome do motivo" required />
               <button type="submit" class="btn btn-primario btn-sm">Adicionar</button>
@@ -1447,7 +1447,7 @@
         <div data-painel-config="variaveis" class="config-painel hidden">
           <header class="config-topo">
             <div><h4>Variáveis do atendimento</h4><p>Campos preenchidos em cada atendimento e mostrados no painel à direita do chat, com botão de copiar (ex.: Nome do Paciente, CPF). Protocolo e telefone já aparecem sempre.</p></div>
-            <span class="config-quem" title="Quem pode alterar esta seção">Alteram: administrador e gestor</span>
+            <span class="config-quem" title="Quem pode alterar esta seção">Alteram: supervisor, gestor e administrador</span>
           </header>
           <div class="config-grade">
           <section class="config-bloco config-largo">
@@ -1493,20 +1493,18 @@
                   <li>Transfere, encerra e reabre conversas de outros</li>
                   <li>Relatórios da empresa e painel de supervisão (TV)</li>
                   <li>Agendamento em massa, grupos de contatos e <span class="whitespace-nowrap">opt-out</span></li>
-                  <li>Membros das equipes e escala de pausas</li>
-                  <li>Estende, encerra ou dispensa a pausa de alguém</li>
+                  <li>Respostas rápidas, etiquetas, motivos e variáveis</li>
+                  <li>Equipes: criar, renomear, mudar a cor, apagar e escolher os membros</li>
+                  <li>Controles de pausas e de alertas, escala de pausas e quem está em pausa</li>
                 </ul>
-                <p class="funcao-extra">Não altera respostas rápidas nem as configurações da operação.</p>
               </li>
               <li>
                 <div class="funcao-topo"><b>Gestor</b><small>Nível 3</small></div>
-                <p class="funcao-base">Tudo do supervisor, e configura a operação:</p>
+                <p class="funcao-base">Tudo do supervisor, e configura o atendimento automático:</p>
                 <ul>
-                  <li>Respostas rápidas, etiquetas, motivos e variáveis</li>
-                  <li>Equipes: criar, renomear, mudar a cor e apagar</li>
                   <li>Horários de atendimento e feriados</li>
-                  <li>Controles de pausas e de alertas</li>
-                  <li>Mensagens automáticas e automações</li>
+                  <li>Mensagens automáticas (saudação, fila, fora do expediente, NPS)</li>
+                  <li>Automações: menu, distribuição e encerramento por inatividade</li>
                   <li>Agenda e assistente virtual</li>
                 </ul>
               </li>
@@ -1541,8 +1539,8 @@
           <label class="rotulo" for="convite-funcao">Função</label>
           <select id="convite-funcao" class="campo">
             <option value="atendente">Operador (atende as próprias conversas e as filas das equipes)</option>
-            <option value="supervisor">Supervisor (operador + todas as filas, relatórios e escala de pausas)</option>
-            <option value="gestor">Gestor (supervisor + configura a operação: respostas, equipes, horários)</option>
+            <option value="supervisor">Supervisor (operador + todas as filas, relatórios, respostas, equipes e pausas)</option>
+            <option value="gestor">Gestor (supervisor + horários, mensagens automáticas, automações e agenda)</option>
             <option value="admin">Administrador (gestor + usuários, canais, custos e segurança)</option>
           </select>
         </div>
@@ -1561,7 +1559,7 @@
       </form>
           </section>
           <section class="config-bloco">
-            <div class="config-bloco-topo"><h5>Perfis de permissão</h5><p>Permissões extras para <b>operadores</b> (administrador e gestor já têm todas; o supervisor, todas menos gerenciar respostas rápidas). Crie o perfil aqui e escolha-o na lista de usuários.</p></div>
+            <div class="config-bloco-topo"><h5>Perfis de permissão</h5><p>Permissões extras para <b>operadores</b> (supervisor, gestor e administrador já têm todas). Crie o perfil aqui e escolha-o na lista de usuários.</p></div>
             <div id="lista-perfis" class="space-y-2 mb-3"></div>
             <form id="form-perfil-acesso" class="space-y-2">
               <input type="hidden" id="perfil-acesso-id" />
@@ -1585,7 +1583,7 @@
           <header class="config-topo">
             <div><h4>Controles de Pausas</h4><p>Motivos que o atendente escolhe ao clicar em <span data-icone="pausa" data-icone-classe="ic ic-so"></span> (ex.: Almoço, Lanche). Defina quanto tempo cada pausa pode durar e em que horário pode ser usada.
               Durante a pausa, o atendente não recebe conversas da fila.</p></div>
-            <span class="config-quem" title="Quem pode alterar esta seção">Cadastro e chaves: administrador e gestor · Escala: supervisor, gestor e administrador</span>
+            <span class="config-quem" title="Quem pode alterar esta seção">Alteram: supervisor, gestor e administrador</span>
           </header>
           <section class="config-bloco">
             <div id="controle-pausas" class="controle-mestre" data-controle="pausas"></div>
@@ -1647,7 +1645,7 @@
           <header class="config-topo">
             <div><h4>Controles de Alertas</h4><p>Os avisos de pausa do LigaZap chegam <b>só pelo alerta de pausa no computador</b> (LigaZap-Alerta-Pausa.exe): uma janela por cima
               de todas as outras, com som e mensagem formal, que funciona com o navegador minimizado ou fechado. Vale para todas as empresas, mesmo com as pausas do LigaZap desligadas.</p></div>
-            <span class="config-quem" title="Quem pode alterar esta seção">Configuram: administrador e gestor · Acompanha: supervisor</span>
+            <span class="config-quem" title="Quem pode alterar esta seção">Alteram: supervisor, gestor e administrador</span>
           </header>
           <section class="config-bloco">
             <div id="controle-alertas" class="controle-mestre" data-controle="alertas"></div>
@@ -1699,7 +1697,7 @@
         <div data-painel-config="equipes" class="config-painel hidden">
           <header class="config-topo">
             <div><h4>Equipes (filas)</h4><p>Cada equipe tem a sua fila de espera (ex.: Agendamento, Exames). O atendente recebe as conversas das equipes de que é membro e pode pausar uma fila no próprio menu.</p></div>
-            <span class="config-quem" title="Quem pode alterar esta seção">Criam: administrador e gestor · Membros: também o supervisor</span>
+            <span class="config-quem" title="Quem pode alterar esta seção">Alteram: supervisor, gestor e administrador</span>
           </header>
           <section class="config-bloco">
             <div class="config-bloco-topo"><h5>Equipes e membros</h5><p>Clique no nome de uma pessoa para incluí-la ou tirá-la da equipe. Ao apagar uma equipe, os atendimentos dela vão para a fila geral.</p></div>

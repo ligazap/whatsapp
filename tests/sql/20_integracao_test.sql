@@ -776,7 +776,7 @@ select set_config('request.jwt.claim.sub', teste.uid('sergio@loja-a.com'), false
 set role authenticated;
 select teste.ok('colega (não gestor) não vê o computador de outra pessoa', (select count(*) = 0 from public.agentes_pausa));
 select teste.falha('colega não revoga o computador de outra pessoa', format($$select public.revogar_agente_pausa(%L)$$, :'ag_id'), 'não encontrado');
-select teste.falha('atendente não muda os intervalos do alerta', $$select public.definir_alerta_pausa(3, 1)$$, 'Apenas administradores e gestores mudam');
+select teste.falha('atendente não muda os intervalos do alerta', $$select public.definir_alerta_pausa(3, 1)$$, 'Apenas administradores, gestores e supervisores mudam');
 reset role;
 update public.usuarios set funcao = 'admin' where email = 'sergio@loja-a.com';
 select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
@@ -898,7 +898,7 @@ reset role;
 update public.usuarios set funcao = 'atendente' where email = 'sergio@loja-a.com';
 select set_config('request.jwt.claim.sub', teste.uid('sergio@loja-a.com'), false);
 set role authenticated;
-select teste.falha('atendente não liga nem desliga as pausas', $$select public.definir_controles_pausa(false, null)$$, 'Apenas administradores e gestores ativam');
+select teste.falha('atendente não liga nem desliga as pausas', $$select public.definir_controles_pausa(false, null)$$, 'Apenas administradores, gestores e supervisores ativam');
 reset role;
 update public.usuarios set funcao = 'admin' where email = 'sergio@loja-a.com';
 select set_config('request.jwt.claim.sub', teste.uid('bruno@loja-b.com'), false);

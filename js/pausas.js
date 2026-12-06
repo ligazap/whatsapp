@@ -1,7 +1,7 @@
 /**
  * pausas.js
  * Sistema de pausas do atendente:
- *   • Configurações → Controles de Pausas (administrador e gestor configuram; o supervisor acompanha, dispensa a pausa
+ *   • Configurações → Controles de Pausas (supervisor, gestor e administrador configuram, acompanham, dispensam a pausa
  *     do dia e estende/encerra a pausa em andamento): criar, editar, ativar/desativar e excluir, com
  *     duração limite e janela de horário em que a pausa pode ser usada; aviso prévio e de fim;
  *   • menu de pausa: mostra o limite e bloqueia pausas fora da janela (o banco também confere);
@@ -40,7 +40,7 @@ let editandoEscala = null;   // id da escala em edição (gestor)
  * @param {object} opcoes
  * @param {() => object} opcoes.perfil
  * @param {() => boolean} opcoes.ehGestor  liderança: acompanha, dispensa e controla a pausa em andamento
- * @param {() => boolean} opcoes.podeConfigurar  administrador e gestor: cadastro, escala, chaves e tempos dos avisos
+ * @param {() => boolean} opcoes.podeConfigurar  liderança (supervisor, gestor e administrador): cadastro, escala, chaves e tempos
  * @param {() => Array} opcoes.usuarios
  * @param {() => Promise<void>} opcoes.voltarDaPausa
  * @param {(motivoId: string) => Promise<void>} opcoes.pausarPor
@@ -264,7 +264,7 @@ export async function carregarPausasConfig() {
     .select('id, nome, ordem, ativo, duracao_max_min, horario_inicio, horario_fim')
     .eq('tipo', 'pausa').order('ordem').order('nome');
   pausasCfg = error ? [] : data;
-  const gestor = ctx.podeConfigurar(); // cadastro: administrador e gestor (a RLS confere)
+  const gestor = ctx.podeConfigurar(); // cadastro: liderança (a RLS confere)
   $('bloco-pausa-nova').classList.toggle('hidden', !gestor);
   $('pausas-somente-leitura').classList.toggle('hidden', gestor);
   $('lista-pausas-config').innerHTML = pausasCfg.length ? `
@@ -316,7 +316,7 @@ function renderizarControle(qual) {
     <div class="controle-botoes" role="group" aria-label="${escaparHtml(c.titulo)}">
       <button type="button" data-ligar="1" class="${ligado ? 'ativo' : ''}" aria-pressed="${ligado}" ${gestor ? '' : 'disabled'}>Ativar</button>
       <button type="button" data-ligar="0" class="${ligado ? '' : 'ativo'}" aria-pressed="${!ligado}" ${gestor ? '' : 'disabled'}>Desativar</button>
-    </div>${gestor ? '' : '<p class="controle-quem">Só administrador e gestor ativam ou desativam.</p>'}`;
+    </div>${gestor ? '' : '<p class="controle-quem">Só supervisor, gestor e administrador ativam ou desativam.</p>'}`;
   // Pausas desligadas: o cadastro e a escala continuam editáveis (a escala alimenta o alerta do computador)
   if (qual === 'alertas') {
     for (const el2 of $('form-alerta-pausa').elements) el2.disabled = !gestor || !ligado;

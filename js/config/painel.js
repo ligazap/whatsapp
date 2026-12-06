@@ -89,8 +89,9 @@ function aplicarPermissoes() {
     let visivel;
     if (b.hasAttribute('data-todos') || admin) visivel = true;
     else if (b.hasAttribute('data-so-admin')) visivel = false;
-    else if (b.hasAttribute('data-so-config')) visivel = configura || (b.dataset.config === 'respostas' && ctx.pode?.('gerenciar_respostas'));
-    else visivel = gestor; // seções de acompanhamento (equipes, pausas, alertas): liderança
+    else if (b.hasAttribute('data-so-config')) visivel = configura;
+    // Liderança (respostas, etiquetas, motivos, variáveis, equipes, pausas, alertas); respostas também pelo perfil
+    else visivel = gestor || (b.dataset.config === 'respostas' && Boolean(ctx.pode?.('gerenciar_respostas')));
     b.classList.toggle('hidden', !visivel);
   });
   // Outros elementos marcados como "só administrador" dentro das seções

@@ -94,13 +94,14 @@ const TITULO_BASE = `${NOME_PRODUTO} · Atendimentos`;
 const $ = (id) => document.getElementById(id);
 /** Liderança (administrador, gestor e supervisor): vê todas as filas, acompanha a equipe e age em conversas de outros. */
 const ehGestor = () => ['admin', 'gestor', 'supervisor'].includes(estado.perfil?.funcao);
-/** Configura a operação (administrador e gestor): respostas, motivos, equipes, escala, mensagens, horários, agenda. */
+/** Configura o atendimento automático (administrador e gestor): horários, feriados, mensagens, automações e agenda.
+ * Respostas, etiquetas, motivos, variáveis, equipes e controles de pausas/alertas são da liderança (ehGestor). */
 const podeConfigurar = () => ['admin', 'gestor'].includes(estado.perfil?.funcao);
 /**
- * Permissão extra. Administrador e gestor têm todas; o supervisor, todas menos "gerenciar respostas";
- * o operador, as do perfil de acesso. O banco confere de novo em cada ação (privado.fn_tem_permissao).
+ * Permissão extra. A liderança (supervisor, gestor e administrador) tem todas; o operador, as do perfil de acesso.
+ * O banco confere de novo em cada ação (privado.fn_tem_permissao).
  */
-const pode = (permissao) => podeConfigurar() || (ehGestor() && permissao !== 'gerenciar_respostas') || estado.permissoes.has(permissao);
+const pode = (permissao) => ehGestor() || estado.permissoes.has(permissao);
 const atual = () => estado.atendimentos.get(estado.selecionadoId);
 const mostrar = (id, visivel) => $(id)?.classList.toggle('hidden', !visivel);
 const ROTULO_FUNCAO = { admin: 'Administrador', gestor: 'Gestor', supervisor: 'Supervisor', atendente: 'Operador' };
@@ -1933,7 +1934,7 @@ function vincularEventos() {
   inicializarPausas({
     perfil: () => estado.perfil,
     ehGestor,
-    podeConfigurar,
+    podeConfigurar: ehGestor, // controles de pausas e de alertas: liderança (a RLS e as RPCs conferem)
     usuarios: () => estado.usuarios,
     voltarDaPausa,
     pausarPor,
@@ -2054,7 +2055,7 @@ function vincularEventos() {
     },
   });
   inicializarConfigAtendimento({
-    ehGestor: podeConfigurar, // motivos, variáveis e etiquetas: só quem configura (a RLS confere)
+    ehGestor, // motivos, variáveis e etiquetas: liderança (a RLS confere)
     motivos: () => estado.motivos, recarregarMotivos: carregarMotivos,
     campos: () => estado.campos, recarregarCampos: carregarCampos, aoMudarCampos: () => renderizarInfoTicket(),
     etiquetas: () => estado.etiquetas, recarregarEtiquetas: carregarEtiquetas, aoMudarEtiquetas: () => renderizarLista(),

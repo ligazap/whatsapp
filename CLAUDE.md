@@ -108,7 +108,7 @@ avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy co
 
 ### Testes (rode antes de todo commit que mexa no código)
 ```bash
-tests/sql/run.sh                 # banco: 365 de segurança + 424 de integração (Postgres local do hook)
+tests/sql/run.sh                 # banco: 368 de segurança + 424 de integração (Postgres local do hook)
 cd backend && npm test           # webhook + conector: 81 testes, com Supabase falso e Meta simulada
 ```
 O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem.
@@ -634,4 +634,10 @@ select jobname, schedule, active from cron.job;
   fechada). `limparSessaoTela()` no logout e na saída por inatividade (depois disso nada mais é gravado). Atalhos da tela inicial
   "Em atendimento com você"/"Pacientes em espera" voltam o filtro para Tudo (`aplicarFiltroLista`) e abrem o grupo; a conversa aberta
   continua visível no filtro "Não lidas". Quadro "O que cada função faz" (Usuários e convites) com níveis 1–4 e listas conferidas no banco.
+- ✅ **Supervisor configura o dia a dia** (dez/2026): respostas rápidas, etiquetas, motivos (encerramento e tipos de pausa), variáveis
+  (`campos_personalizados`), equipes (`departamentos`) e os controles de pausas e de alertas (`definir_controles_pausa`,
+  `definir_alerta_pausa`) passaram de `fn_pode_configurar` para `fn_is_gestor` (liderança). `fn_tem_permissao` = liderança tem todas
+  (o supervisor ganhou `gerenciar_respostas`). Continuam só com gestor/admin: horários, feriados, mensagens automáticas, automações,
+  agenda e assistente (`data-so-config`). Painel: os itens respostas/etiquetas/motivos/variáveis ficaram sem atributo (= liderança;
+  respostas também pelo perfil); `inicializarPausas({ podeConfigurar: ehGestor })`; `pode()` = `ehGestor() || permissão do perfil`.
 

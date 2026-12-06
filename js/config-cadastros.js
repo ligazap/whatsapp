@@ -2,7 +2,7 @@
  * config-cadastros.js
  * Abas das Configurações para os cadastros da empresa:
  *   • Equipe (admin): usuários (função, acesso ativo/desativado) e convites pendentes;
- *   • Equipes (administrador e gestor criam/editam/apagam; o supervisor também escolhe os membros);
+ *   • Equipes (supervisor, gestor e administrador criam, editam, apagam e escolhem os membros);
  *   • Canais (admin): números do WhatsApp, IDs da Meta, situação e troca do token.
  * O token da Meta nunca volta para o navegador: só se sabe SE existe e quando mudou.
  */
@@ -40,7 +40,7 @@ export function inicializarCadastros(opcoes) {
 }
 
 const admin = () => ctx.perfil().funcao === 'admin';
-const configura = () => ['admin', 'gestor'].includes(ctx.perfil().funcao);
+const configura = () => ['admin', 'gestor', 'supervisor'].includes(ctx.perfil().funcao); // equipes: liderança
 
 /** Carrega e desenha as três abas (chamado ao abrir as Configurações). */
 export async function carregarCadastros() {
