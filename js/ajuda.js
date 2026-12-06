@@ -50,14 +50,15 @@ const TOPICOS = [
   ] },
   { id: 'pausas', icone: 'pausa', titulo: 'Pausas e alerta no computador', passos: [
     'Se a empresa usa pausas, o botão de pausa fica ao lado do seu nome; escolha o motivo para ficar indisponível.',
-    'O aviso da pausa chega pelo <b>alerta de pausa no computador</b> (Windows): Configurações → Minhas preferências → Alerta de pausa no computador → baixe o programa e a configuração e abra o programa.',
+    'O aviso da pausa chega pelo <b>alerta de pausa no computador</b> (Windows): Configurações → Minhas preferências → Alerta de pausa no computador → <b>Baixar o alerta configurado</b> e abra o arquivo. Ele avisa 10 minutos antes e no minuto exato da pausa, e se atualiza sozinho.',
     'Supervisor, gestor e administrador acompanham quem está em pausa (<b>Equipe em pausa</b>, na lista de conversas): estendem, encerram ou dispensam a pausa do dia.',
-    'Gestor e administrador configuram em Configurações → <b>Controles de Pausas</b>: o quadro <b>Como começar</b> mostra os passos e marca o que já está feito.',
+    '<b>Supervisor</b>, gestor e administrador montam a <b>escala</b> (horário de pausa de cada operador) em Configurações → Controles de Pausas. Gestor e administrador cadastram os tipos de pausa e ajustam os avisos; o quadro <b>Como começar</b> mostra os passos.',
+    'Cada alerta tem o seu som: <b>pausa</b> (sino), <b>lembrete</b> (marimba) e <b>aviso</b> urgente (bipes). Ouça em Minhas preferências.',
     'A escala vale também para plantão noturno (ex.: pausa às 23:30 que termina depois da meia-noite).',
   ] },
   { id: 'funcoes', icone: 'usuarios', titulo: 'Funções e acessos', passos: [
     '<b>Operador</b>: atende as próprias conversas e a fila das suas equipes. Pode ganhar extras com um perfil de permissão.',
-    '<b>Supervisor</b>: acompanha a operação: todas as filas, transferências, painel de supervisão, relatórios e equipe em pausa.',
+    '<b>Supervisor</b>: acompanha a operação e controla os horários de pausa: todas as filas, transferências, painel de supervisão, relatórios, escala de pausas dos operadores e equipe em pausa.',
     '<b>Gestor</b>: tudo do supervisor e configura a operação: respostas, motivos, equipes, pausas e escala, alertas, horários, feriados, mensagens automáticas, automações e agenda.',
     '<b>Administrador</b>: acesso total, inclusive usuários e funções, canais e modelos do WhatsApp, custos, privacidade, integração e segurança.',
   ] },
@@ -77,6 +78,12 @@ const TOPICOS = [
 
 /** O que mudou, da mais nova para a mais antiga. `versao` precisa ser única e crescente. */
 export const NOVIDADES = [
+  { versao: '2026.12.06-6', data: '06/12/2026', titulo: 'Sons novos e alerta de pausa no horário exato', itens: [
+    'Sons próprios para cada alerta: <b>pausa</b> (sino), <b>lembrete</b> (marimba) e <b>aviso</b> urgente (bipes). Ouça em Configurações → Minhas preferências.',
+    'O <b>supervisor</b> agora monta e edita a escala de pausas dos operadores.',
+    'Alerta de pausa no computador <b>1.4.0</b>: avisos no segundo exato (10 minutos antes e no horário da pausa), download <b>já configurado</b> em um clique e <b>atualização automática</b>.',
+    'Lembretes do site também tocam no minuto exato.',
+  ] },
   { versao: '2026.12.06-5', data: '06/12/2026', titulo: 'Função Gestor e pausas revisadas', itens: [
     'Nova função <b>Gestor</b>: configura a operação (respostas, equipes, escala, horários, mensagens e agenda) sem acesso a usuários, canais, custos e segurança. O administrador escolhe a função em Configurações → Usuários.',
     'O <b>Supervisor</b> agora só acompanha: vê filas, pausas e relatórios, mas não altera as configurações.',

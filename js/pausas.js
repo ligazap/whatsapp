@@ -69,7 +69,6 @@ export function inicializarPausas(opcoes) {
 }
 
 // ---------------------------------------------------------------- utilidades
-const minutos = (ms) => ms / 60000;
 const hhmm = (t) => (t ? String(t).slice(0, 5) : '');
 export function relogio(ms) {
   const s = Math.max(0, Math.floor(Math.abs(ms) / 1000));
@@ -502,7 +501,7 @@ async function carregarAgentes() {
   }
 }
 /** Versão do .exe abaixo da atual (o próprio alerta pede a atualização uma vez por dia). */
-const VERSAO_ATUAL_AGENTE = [1, 3, 2];
+const VERSAO_ATUAL_AGENTE = [1, 4, 0];
 function versaoAntiga(v) {
   const p = String(v).split('.').map(Number);
   if (p.length !== 3 || p.some(Number.isNaN)) return false;
@@ -547,7 +546,7 @@ function conflitos(dia) {
 const hm = (min) => `${String(Math.floor(min / 60) % 24).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
 
 function renderizarEscalaConfig() {
-  const gestor = ctx.podeConfigurar();   // monta e edita a escala
+  const gestor = ctx.ehGestor();         // liderança (supervisor, gestor e admin) monta e edita a escala
   const lideranca = ctx.ehGestor();      // dispensa a pausa do dia e vê o alerta de cada pessoa
   $('form-escala').classList.toggle('hidden', !gestor);
   $('escala-usuario').innerHTML = ctx.usuarios().filter((u) => u.ativo !== false)
@@ -605,9 +604,9 @@ function renderizarComoComecar() {
   const passos = [
     [ctrl.pausas, 'Ative a pausa no LigaZap', 'Logo acima, em <b>Pausa no LigaZap</b>. Desativada, ninguém entra em pausa pelo sistema (a escala continua avisando pelo alerta do computador).'],
     [ativas.length > 0, 'Cadastre as pausas', 'Em <b>Nova pausa</b>: nome (ex.: Almoço, Lanche), limite em minutos e, se quiser, o horário em que pode ser usada.'],
-    [escala.length > 0, 'Monte a escala de cada pessoa', 'Em <b>Escala de pausas por atendente</b>: horário, duração e dias. Com escala, a pessoa só inicia a pausa de 10 min antes até o fim do horário dela.'],
+    [escala.length > 0, 'Monte a escala de cada pessoa', 'Em <b>Escala de pausas por atendente</b> (você, o gestor ou o supervisor da equipe): horário, duração e dias. Com escala, a pessoa só inicia a pausa de 10 min antes até o fim do horário dela.'],
     [escala.length > 0 && !conflitos(diaIso()).length, 'Confira a linha do tempo', 'No fim da página: barras vermelhas = pessoas da mesma equipe paradas ao mesmo tempo. Ajuste os horários até não sobrar nenhuma.'],
-    [ctrl.alertas && comAlerta > 0, 'Instale o alerta em cada computador', 'Em <b>Controles de Alertas</b>: ative os alertas, ajuste os tempos e peça para cada pessoa instalar o LigaZap-Alerta-Pausa.exe (Windows).'],
+    [ctrl.alertas && comAlerta > 0, 'Instale o alerta em cada computador', 'Em <b>Controles de Alertas</b>: ative os alertas, ajuste os tempos e peça para cada pessoa baixar o alerta já configurado em Minhas preferências (Windows; depois ele se atualiza sozinho).'],
   ];
   const feitos = passos.filter(([ok]) => ok).length;
   $('pausas-passos-resumo').textContent = feitos === passos.length ? 'Tudo pronto.' : `${feitos} de ${passos.length} feitos`;

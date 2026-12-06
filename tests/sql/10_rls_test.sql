@@ -1220,9 +1220,15 @@ select teste.falha('supervisor: não cria etiqueta',
   $$insert into public.etiquetas (nome) values ('Etiqueta sup')$$, 'row-level security');
 select teste.falha('supervisor: não cria equipe',
   $$insert into public.departamentos (nome) values ('Equipe do supervisor')$$, 'row-level security');
-select teste.falha('supervisor: não monta a escala de pausas',
+select teste.passa('supervisor: monta a escala de pausas dos operadores',
   format($$insert into public.pausas_escala (usuario_id, motivo_id, horario, dias)
-           select %L, id, '10:00', '{1}' from public.motivos where tipo = 'pausa' limit 1$$, :'u_bia_fn'), 'row-level security');
+           select %L, id, '10:00', '{1}' from public.motivos where tipo = 'pausa' and ativo order by nome limit 1$$, :'u_bia_fn'));
+update public.pausas_escala set horario = '10:30', duracao_min = 12 where usuario_id = :'u_bia_fn' and horario = '10:00';
+select teste.ok('supervisor: muda o horário e a duração da escala',
+  exists (select 1 from public.pausas_escala where usuario_id = :'u_bia_fn' and horario = '10:30' and duracao_min = 12));
+delete from public.pausas_escala where usuario_id = :'u_bia_fn' and horario = '10:30';
+select teste.ok('supervisor: remove a pausa da escala',
+  not exists (select 1 from public.pausas_escala where usuario_id = :'u_bia_fn' and horario = '10:30'));
 select teste.falha('supervisor: não ativa nem desativa as pausas', $$select public.definir_controles_pausa(true, null)$$, 'Apenas administradores e gestores');
 select teste.falha('supervisor: não muda os avisos do alerta', $$select public.definir_alerta_pausa(5, 2, 10)$$, 'Apenas administradores e gestores');
 select teste.falha('supervisor: não testa o assistente', $$select public.simular_assistente('{}', 'oi')$$, 'Apenas administradores e gestores');

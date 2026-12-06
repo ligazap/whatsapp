@@ -11,10 +11,10 @@ if not exist "%CSC%" (
 )
 if not exist dist mkdir dist
 "%CSC%" /nologo /codepage:65001 /target:winexe /optimize+ /out:dist\LigaZap-Alerta-Pausa.exe /win32icon:recursos\ligazap.ico ^
-  /resource:recursos\alerta.wav,alerta.wav /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll ^
+  /resource:recursos\pausa.wav,pausa.wav /resource:recursos\lembrete.wav,lembrete.wav /resource:recursos\aviso.wav,aviso.wav /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll ^
   /r:System.Security.dll /r:System.Web.Extensions.dll src\AlertaPausa.cs
 if errorlevel 1 exit /b 1
-"%CSC%" /nologo /codepage:65001 /target:exe /main:LigaZap.Testes /out:dist\testes.exe /r:System.dll /r:System.Drawing.dll ^
+"%CSC%" /nologo /codepage:65001 /target:exe /main:LigaZap.Testes /out:dist\testes.exe /resource:recursos\pausa.wav,pausa.wav /r:System.dll /r:System.Drawing.dll ^
   /r:System.Windows.Forms.dll /r:System.Security.dll /r:System.Web.Extensions.dll src\AlertaPausa.cs testes\Testes.cs
 if errorlevel 1 exit /b 1
 dist\testes.exe

@@ -35,7 +35,7 @@ function verificar() {
       id: `demora-${a.id}`,
       titulo,
       texto: `${nome} espera há ${Math.floor(minutos(desde))} min${quem}.`,
-      tipo: 'aviso',
+      tipo: 'aviso', som: 'aviso',
       acao: { rotulo: 'Abrir conversa', fn: () => ctx.abrir(a.id) },
       corpoDesktop: `${nome} espera há ${Math.floor(minutos(desde))} min.`,
     });

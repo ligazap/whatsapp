@@ -5,8 +5,10 @@
  * notificações do navegador bloqueadas.
  *
  * É o ÚNICO aviso de pausa do LigaZap (o site não alerta mais a pausa). Aqui ficam:
- *   • a janela "Alerta de pausa no computador" (Configurações → Minhas preferências): baixar o .exe, gerar a configuração
- *     deste computador (arquivo ligazap-alerta.json com um token só do alerta), lista de computadores e remover;
+ *   • a janela "Alerta de pausa no computador" (Configurações → Minhas preferências): baixar o .exe JÁ CONFIGURADO
+ *     (o painel acrescenta a configuração no fim do .exe publicado; o programa lê, instala-se sem ela e apaga o
+ *     arquivo baixado), ou programa e ligazap-alerta.json separados; lista de computadores e remover.
+ *     O .exe 1.4.0 ou mais novo se atualiza sozinho (agente/versao.json + SHA-256).
  *   • o estado "o alerta está ativo?" (último contato < 2,5 min), usado pela faixa de aviso quando ninguém está
  *     avisando a pessoa e para os lembretes não tocarem em dobro.
  *
@@ -57,7 +59,8 @@ export function inicializarAgentePausa(o) {
   ctx = o;
   $('opcao-agente-pausa')?.addEventListener('click', abrirAgentePausa);
   $('lista-agentes-pausa')?.addEventListener('click', cliqueLista);
-  $('btn-gerar-agente')?.addEventListener('click', gerar);
+  $('btn-gerar-agente')?.addEventListener('click', () => gerar(false));
+  $('btn-baixar-agente')?.addEventListener('click', () => gerar(true));
   carregar();
   setInterval(carregar, 60000);
 }
@@ -130,14 +133,46 @@ function nomeSugerido() {
   return `${so} de ${String(ctx.perfil().codinome || ctx.perfil().nome || '').split(' ')[0]}`.trim().slice(0, 60);
 }
 
-async function gerar() {
-  const nome = await perguntar('Gerar a configuração deste computador\n\nDê um nome para reconhecer este computador na lista (ex.: "Recepção 2").', {
-    valor: nomeSugerido(), ok: 'Gerar e baixar', max: 60,
+function baixar(partes, nome, tipo) {
+  const url = URL.createObjectURL(new Blob(partes, { type: tipo }));
+  const a = Object.assign(document.createElement('a'), { href: url, download: nome });
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+/** Configuração no fim do .exe (o .exe 1.4.0+ procura este trecho nos últimos 64 KB do próprio arquivo). */
+function configEmbutida(cfg) {
+  const bytes = new TextEncoder().encode(JSON.stringify(cfg));
+  let bin = '';
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return new TextEncoder().encode(`\r\nLIGAZAP-CONFIG:${btoa(bin)}:LIGAZAP-FIM\r\n`);
+}
+
+/** @param {boolean} comPrograma  true = .exe já configurado; false = só o ligazap-alerta.json */
+async function gerar(comPrograma) {
+  const nome = await perguntar('Nome deste computador\n\nDê um nome para reconhecer este computador na lista (ex.: "Recepção 2").', {
+    valor: nomeSugerido(), ok: comPrograma ? 'Baixar o alerta' : 'Gerar e baixar', max: 60,
   });
   if (nome == null) return;
-  const b = $('btn-gerar-agente');
+  const b = $(comPrograma ? 'btn-baixar-agente' : 'btn-gerar-agente');
+  const texto = b.textContent;
   b.disabled = true;
+  b.textContent = 'Preparando…';
   try {
+    // Primeiro o programa (se o site não tiver o .exe, nenhuma configuração é criada à toa)
+    let exe = null;
+    if (comPrograma) {
+      try {
+        const r = await fetch(ARQUIVO_EXE, { cache: 'no-store' });
+        if (!r.ok) throw new Error(String(r.status));
+        exe = await r.arrayBuffer();
+        if (exe.byteLength < 10000 || new Uint8Array(exe, 0, 2).join() !== '77,90') throw new Error('arquivo inválido'); // "MZ"
+      } catch {
+        return toast('Não foi possível baixar o programa agora. Tente de novo em instantes ou use "Outra forma".', 'erro', 7000);
+      }
+    }
     const { data, error } = await supabase.rpc('gerar_agente_pausa', { p_nome: nome.trim() || null });
     if (error) return toast(error.message, 'erro', 6000);
     const p = ctx.perfil();
@@ -153,16 +188,17 @@ async function gerar() {
       gerado_em: new Date().toISOString(),
     };
     // O token vai direto para o arquivo: não aparece na tela e não fica guardado no navegador
-    const url = URL.createObjectURL(new Blob([JSON.stringify(cfg, null, 2)], { type: 'application/json' }));
-    const a = Object.assign(document.createElement('a'), { href: url, download: 'ligazap-alerta.json' });
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    toast('Configuração baixada. Agora abra o LigaZap-Alerta-Pausa.exe: ele encontra o arquivo em Downloads, guarda cifrado e apaga o original.', 'sucesso', 9000);
+    if (comPrograma) {
+      baixar([exe, configEmbutida(cfg)], 'LigaZap-Alerta-Pausa.exe', 'application/octet-stream');
+      toast('Alerta baixado. Abra o arquivo LigaZap-Alerta-Pausa.exe: ele se instala sozinho, já ligado ao seu usuário.', 'sucesso', 9000);
+    } else {
+      baixar([JSON.stringify(cfg, null, 2)], 'ligazap-alerta.json', 'application/json');
+      toast('Configuração baixada. Agora abra o LigaZap-Alerta-Pausa.exe: ele encontra o arquivo em Downloads, guarda cifrado e apaga o original.', 'sucesso', 9000);
+    }
     await carregar();
   } finally {
     b.disabled = false;
+    b.textContent = texto;
   }
 }
 

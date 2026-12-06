@@ -209,22 +209,27 @@ O LigaZap envia modelos com texto e variáveis no corpo ({{1}}, {{2}}…), cabe�
 
 ### 8. Alerta de pausa no computador (cada atendente, uma vez por computador Windows)
 Os avisos de pausa do LigaZap são **só** do **LigaZap-Alerta-Pausa.exe** (pasta [`agente-pausa-ligazap/`](agente-pausa-ligazap/README.md)):
-um programa de cerca de 150 KB que fica perto do relógio do Windows e abre uma janela por cima de tudo, com som e mensagem
+um programa de cerca de 400 KB que fica perto do relógio do Windows e abre uma janela por cima de tudo, com som e mensagem
 formal, sem depender do navegador. O site não alerta a pausa (mostra só o tempo no perfil).
-1. No painel: **Configurações** → **Minhas preferências** → **Alerta de pausa no computador** → **Baixar LigaZap-Alerta-Pausa.exe**.
-2. Na mesma janela: **Gerar e baixar a configuração** (arquivo `ligazap-alerta.json`, com um token só do alerta).
-3. Abra o .exe. Ele importa a configuração (cifrada pelo Windows), apaga o arquivo e passa a ligar com o Windows.
-   Se aparecer "O Windows protegeu o computador": **Mais informações → Executar assim mesmo**.
+1. No painel: **Configurações** → **Minhas preferências** → **Alerta de pausa no computador** → **Baixar o alerta configurado**.
+   O painel baixa o .exe publicado e acrescenta no fim do arquivo a configuração da pessoa (token só do alerta).
+2. Abra o arquivo baixado. Ele se instala em `%LOCALAPPDATA%\LigaZap` **sem** a configuração (que fica cifrada pelo Windows),
+   apaga o arquivo baixado e passa a ligar com o Windows. Se aparecer "O Windows protegeu o computador": **Mais informações → Executar assim mesmo**.
+3. **Atualização automática** (1.4.0+): a cada 6 h o alerta lê `agente/versao.json`, baixa a versão nova, confere o SHA-256 e troca
+   sozinho (nunca durante um aviso). Abrir um .exe mais novo com um antigo aberto também troca sem precisar sair pelo ícone.
+   Alternativa: programa e `ligazap-alerta.json` separados ("Outra forma" na mesma janela).
 
-Avisos: **10 min antes** da pausa da escala (configurável, 0 = desligado), no **horário** dela (com **Iniciar pausa agora** e
+Avisos no **segundo exato** (o servidor manda os próximos 15 min em `proximos`, com `disparo`, e o .exe dispara pelo relógio
+corrigido pelo do servidor): **10 min antes** da pausa da escala (configurável, 0 = desligado), no **horário** dela (com **Iniciar pausa agora** e
 **Adiar 5 min**), N min **antes do fim** e quando o tempo é **excedido** (repete a cada M min). Configurações → **Controles de Alertas**
 (tempos dos avisos, explicação de cada um, instalação e situação do alerta por pessoa).
 
 **Chaves por empresa** (RPC `definir_controles_pausa`, só gestores, padrão ligadas): **Controles de Pausas → Ativar/Desativar**
 liga a pausa pelo LigaZap (desativada: sem botão de pausa, quem estava em pausa volta a ficar disponível e a escala continua
 avisando o horário pelo .exe, só com **Estou ciente** e **Adiar 5 minutos**); **Controles de Alertas → Ativar/Desativar** liga os avisos de
-pausa do .exe (desativados: o .exe só mostra lembretes). O alerta no computador fica disponível para todas as empresas. Gestores **estendem** (+5/+10/+15 min) ou **encerram** a pausa em andamento em **Equipe em pausa**
-(RPC `controlar_pausa`) e mudam horário e duração na escala; o .exe da pessoa informa a mudança.
+pausa do .exe (desativados: o .exe só mostra lembretes). O alerta no computador fica disponível para todas as empresas. A liderança (supervisor, gestor e administrador) **monta a escala**, **estende** (+5/+10/+15 min) ou **encerra** a pausa em andamento em
+**Equipe em pausa** (RPC `controlar_pausa`) e muda horário e duração na escala; o .exe da pessoa informa a mudança.
+Sons: `som/pausa.wav` (sino), `som/lembrete.wav` (marimba) e `som/aviso.wav` (bipes), próprios (síntese), também dentro do .exe.
 O Web Push (Configurações → Minhas preferências → **Lembretes com o LigaZap fechado**) leva só os lembretes.
 
 ---
@@ -265,7 +270,7 @@ Os dois rodam automaticamente no GitHub Actions a cada push.
 |---|---|
 | **admin** (Administrador) | Tudo. Usuários, convites e funções, canais, custos, privacidade, integração e segurança |
 | **gestor** (Gestor) | Tudo do supervisor + configura a operação (respostas, motivos, equipes, escala, alertas, horários, mensagens, automações, agenda). Não mexe em usuários, canais, custos nem segurança |
-| **supervisor** (Supervisor) | Todos os atendimentos, relatórios, painel de supervisão, pausas da equipe e membros das equipes. Não altera configurações |
+| **supervisor** (Supervisor) | Todos os atendimentos, relatórios, painel de supervisão, pausas da equipe, **escala de pausas** e membros das equipes. Não altera as demais configurações |
 | **atendente** (Operador) | Os seus atendimentos (inclusive encerrados) + a fila dos seus departamentos + a fila geral |
 
 No banco: `privado.fn_is_admin()` = administrador; `privado.fn_pode_configurar()` = administrador e gestor;

@@ -28,7 +28,9 @@ campo de texto avisa. Com o **modo sem custo** ligado, espere o paciente escreve
 
 ## Pausas
 Use o botão de pausa ao lado do seu nome e escolha o motivo. O aviso de horário chega pelo **alerta de pausa no
-computador** (Configurações → Minhas preferências → Alerta de pausa no computador).
+computador** (Configurações → Minhas preferências → Alerta de pausa no computador → **Baixar o alerta configurado** e abra
+o arquivo): 10 minutos antes e no minuto exato da pausa. O programa se atualiza sozinho. Cada alerta tem o seu som:
+pausa (sino), lembrete (marimba) e aviso urgente (bipes).
 
 ## Cuidados (LGPD)
 - Não copie conversas para outros aplicativos nem tire print com dados de pacientes.

@@ -42,7 +42,7 @@ namespace LigaZap
 {
     static class Programa
     {
-        public const string Versao = "1.3.2";
+        public const string Versao = "1.4.0";
         public const string NomeExe = "LigaZap-Alerta-Pausa.exe";
 
         [STAThread]
@@ -55,18 +55,36 @@ namespace LigaZap
             bool primeiro;
             using (Mutex mutex = new Mutex(true, "Local\\LigaZapAlertaPausa", out primeiro))
             {
+                // Configuração embutida no próprio .exe (baixado já configurado pelo LigaZap) ou .json ao lado
                 string erroImportar;
-                bool importou = Config.ImportarSeHouver(args, out erroImportar);
+                bool importou = Config.ImportarDoProprioArquivo(out erroImportar);
+                if (!importou && erroImportar == null) importou = Config.ImportarSeHouver(args, out erroImportar);
                 if (erroImportar != null) Aviso(erroImportar, MessageBoxIcon.Warning);
 
                 if (!primeiro)
                 {
-                    Aviso(importou
-                        ? "Configuração atualizada. O alerta de pausa que já está aberto passa a usá-la em até 1 minuto."
-                        : "O alerta de pausa do LigaZap já está aberto: procure o ícone perto do relógio do Windows.",
-                        MessageBoxIcon.Information);
-                    return;
+                    // Já há um alerta aberto. Se ele for mais antigo, pede para ele fechar e assume no lugar (atualização
+                    // sem precisar sair pelo ícone). Versões até a 1.3.2 não atendem o pedido: aí a pessoa fecha pelo ícone.
+                    string aberta = Atualizacao.VersaoAberta();
+                    if (aberta != null && Atualizacao.Maior(Versao, aberta))
+                    {
+                        Atualizacao.PedirTroca(Versao);
+                        try { primeiro = mutex.WaitOne(30000); } catch (AbandonedMutexException) { primeiro = true; }
+                    }
+                    if (!primeiro)
+                    {
+                        Atualizacao.LimparPedido();
+                        Aviso(importou
+                            ? "Configuração atualizada. O alerta de pausa que já está aberto passa a usá-la em até 1 minuto."
+                            : aberta == null
+                                ? "Há uma versão antiga do alerta de pausa aberta. Para atualizar: clique com o botão direito no ícone do LigaZap " +
+                                  "perto do relógio do Windows, escolha \"Sair\" e abra este arquivo de novo. Das próximas vezes a atualização é automática."
+                                : "O alerta de pausa do LigaZap já está aberto: procure o ícone perto do relógio do Windows.",
+                            MessageBoxIcon.Information);
+                        return;
+                    }
                 }
+                Atualizacao.LimparPedido();
 
                 Config cfg = Config.Carregar();
                 if (cfg == null)
@@ -74,9 +92,22 @@ namespace LigaZap
                     cfg = Config.PedirArquivo(null);
                     if (cfg == null) return;
                 }
-                Instalacao.Garantir();
+                // Instala em %LOCALAPPDATA%\LigaZap e passa a rodar de lá (o arquivo baixado pode ser apagado)
+                if (Instalacao.Garantir() && !Instalacao.RodandoInstalado)
+                {
+                    try
+                    {
+                        mutex.ReleaseMutex();
+                        Process.Start(Instalacao.Destino, "--origem \"" + Application.ExecutablePath + "\"");
+                        return;
+                    }
+                    catch (Exception e) { Log.Escrever("não abriu a cópia instalada: " + e.Message); }
+                }
+                Instalacao.ApagarOrigem(args);
                 Log.Escrever("início da versão " + Versao);
-                Application.Run(new Agente(cfg));
+                Atualizacao.MarcarAberta();
+                try { Application.Run(new Agente(cfg)); }
+                finally { Atualizacao.DesmarcarAberta(); }
             }
         }
 
@@ -182,6 +213,31 @@ namespace LigaZap
             catch { return DateTime.MinValue; }
         }
 
+        /// .exe baixado já configurado: o LigaZap acrescenta a configuração no fim do arquivo (depois do programa).
+        /// Importa só se for diferente da que está guardada. Fora da pasta de instalação.
+        public static bool ImportarDoProprioArquivo(out string erro)
+        {
+            erro = null;
+            try
+            {
+                if (Instalacao.RodandoInstalado) return false;
+                string json = Embutida.Ler(File.ReadAllBytes(Application.ExecutablePath));
+                if (json == null) return false;
+                Config c = DeJson(json, out erro);
+                if (c == null) return false;
+                Config atual = Carregar();
+                if (atual != null && atual.Token == c.Token) return false;
+                c.Salvar();
+                Log.Escrever("configuração embutida importada (" + (c.Computador ?? "computador") + ")");
+                return true;
+            }
+            catch (Exception e)
+            {
+                Log.Escrever("configuração embutida: " + e.Message);
+                return false;
+            }
+        }
+
         /// Importa o .json passado na linha de comando ou que está na mesma pasta do executável
         /// (o navegador baixa os dois na pasta Downloads). Depois de importar, apaga o .json.
         public static bool ImportarSeHouver(string[] args, out string erro)
@@ -267,17 +323,42 @@ namespace LigaZap
             get { return Path.Combine(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LigaZap"), Programa.NomeExe); }
         }
 
-        /// Copia o executável para %LOCALAPPDATA%\LigaZap (assim ele não some se o operador limpar a pasta Downloads)
-        /// e liga o início automático com o Windows na primeira vez.
-        public static void Garantir()
+        public static bool RodandoInstalado
         {
+            get
+            {
+                try { return string.Equals(Path.GetFullPath(Application.ExecutablePath), Path.GetFullPath(Destino), StringComparison.OrdinalIgnoreCase); }
+                catch { return false; }
+            }
+        }
+
+        /// Copia o executável para %LOCALAPPDATA%\LigaZap (assim ele não some se o operador limpar a pasta Downloads),
+        /// SEM a configuração embutida (o token fica só no arquivo cifrado), e liga o início automático com o Windows
+        /// na primeira vez. Devolve true se a cópia instalada está pronta.
+        public static bool Garantir()
+        {
+            bool pronto = RodandoInstalado;
             try
             {
-                string atual = Application.ExecutablePath;
-                if (!string.Equals(Path.GetFullPath(atual), Path.GetFullPath(Destino), StringComparison.OrdinalIgnoreCase))
+                if (!pronto)
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(Destino));
-                    File.Copy(atual, Destino, true);
+                    byte[] programa = Embutida.Remover(File.ReadAllBytes(Application.ExecutablePath));
+                    string temp = Destino + ".novo";
+                    File.WriteAllBytes(temp, programa);
+                    // A versão anterior pode estar terminando de fechar: tenta por alguns segundos
+                    for (int t = 0; ; t++)
+                    {
+                        try
+                        {
+                            if (File.Exists(Destino)) File.Delete(Destino);
+                            File.Move(temp, Destino);
+                            break;
+                        }
+                        catch (IOException) { if (t >= 15) throw; Thread.Sleep(400); }
+                        catch (UnauthorizedAccessException) { if (t >= 15) throw; Thread.Sleep(400); }
+                    }
+                    pronto = true;
                 }
                 using (RegistryKey k = Registry.CurrentUser.OpenSubKey(ChaveRun, true))
                 {
@@ -286,6 +367,38 @@ namespace LigaZap
                 }
             }
             catch (Exception e) { Log.Escrever("instalação: " + e.Message); }
+            return pronto;
+        }
+
+        /// "--origem <arquivo>": a cópia instalada apaga o arquivo de onde veio quando ele guarda a configuração (o
+        /// token) ou é o download da atualização automática. Não mexe em mais nada.
+        public static void ApagarOrigem(string[] args)
+        {
+            string origem = null;
+            for (int i = 0; i + 1 < args.Length; i++) if (args[i] == "--origem") origem = args[i + 1];
+            if (origem == null || !RodandoInstalado) return;
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    string cheio = Path.GetFullPath(origem);
+                    string nome = Path.GetFileName(cheio);
+                    if (!nome.StartsWith("LigaZap-Alerta-Pausa", StringComparison.OrdinalIgnoreCase) || !nome.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) return;
+                    if (string.Equals(cheio, Path.GetFullPath(Destino), StringComparison.OrdinalIgnoreCase)) return;
+                    bool daAtualizacao = string.Equals(Path.GetDirectoryName(cheio), Path.GetFullPath(Atualizacao.Pasta), StringComparison.OrdinalIgnoreCase);
+                    for (int t = 0; t < 20 && File.Exists(cheio); t++)
+                    {
+                        try
+                        {
+                            if (!daAtualizacao && Embutida.Ler(File.ReadAllBytes(cheio)) == null) return; // sem token: deixa como está
+                            File.Delete(cheio);
+                            Log.Escrever("arquivo baixado apagado: " + nome);
+                        }
+                        catch { Thread.Sleep(500); } // o processo de origem ainda está fechando
+                    }
+                }
+                catch (Exception e) { Log.Escrever("apagar origem: " + e.Message); }
+            });
         }
 
         public static bool IniciaComWindows
@@ -325,11 +438,194 @@ namespace LigaZap
         }
     }
 
+    // ------------------------------------------------------------------ configuração embutida no .exe
+    /// O painel baixa o .exe publicado e acrescenta no fim: "\r\nLIGAZAP-CONFIG:" + base64(json) + ":LIGAZAP-FIM\r\n".
+    /// O Windows ignora bytes depois do programa, então o arquivo continua o mesmo executável.
+    static class Embutida
+    {
+        static readonly byte[] Inicio = Encoding.ASCII.GetBytes("\r\nLIGAZAP-CONFIG:");
+        static readonly byte[] Fim = Encoding.ASCII.GetBytes(":LIGAZAP-FIM");
+
+        static int Achar(byte[] dados)
+        {
+            int limite = Math.Max(0, dados.Length - 65536);   // a configuração fica nos últimos bytes
+            for (int i = dados.Length - Inicio.Length; i >= limite; i--)
+            {
+                bool igual = true;
+                for (int j = 0; j < Inicio.Length && igual; j++) igual = dados[i + j] == Inicio[j];
+                if (igual) return i;
+            }
+            return -1;
+        }
+
+        /// JSON da configuração embutida, ou null
+        public static string Ler(byte[] dados)
+        {
+            int i = Achar(dados);
+            if (i < 0) return null;
+            int ini = i + Inicio.Length;
+            string resto = Encoding.ASCII.GetString(dados, ini, dados.Length - ini);
+            int f = resto.IndexOf(Encoding.ASCII.GetString(Fim), StringComparison.Ordinal);
+            if (f <= 0) return null;
+            try { return Encoding.UTF8.GetString(Convert.FromBase64String(resto.Substring(0, f))); }
+            catch { return null; }
+        }
+
+        /// O programa sem a configuração (para a cópia instalada)
+        public static byte[] Remover(byte[] dados)
+        {
+            int i = Achar(dados);
+            if (i < 0) return dados;
+            byte[] r = new byte[i];
+            Buffer.BlockCopy(dados, 0, r, 0, i);
+            return r;
+        }
+    }
+
+    // ------------------------------------------------------------------ atualização automática
+    /// Uma vez a cada 6 horas o alerta lê agente/versao.json do site do LigaZap (o mesmo endereço do painel). Versão
+    /// nova: baixa o .exe para %LOCALAPPDATA%\LigaZap\atualizacao, confere o SHA-256 publicado e abre o novo, que pede
+    /// para este fechar, instala-se no lugar e continua com a mesma configuração. Nunca durante um aviso na tela.
+    static class Atualizacao
+    {
+        public static string Pasta
+        {
+            get { return Path.Combine(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LigaZap"), "atualizacao"); }
+        }
+        static string ArquivoAberta { get { return Path.Combine(Config.Pasta, "em-execucao.txt"); } }
+        static string ArquivoPedido { get { return Path.Combine(Config.Pasta, "trocar-versao.txt"); } }
+        static readonly Regex FormatoVersao = new Regex("^\\d{1,4}\\.\\d{1,4}\\.\\d{1,4}$");
+
+        /// a > b ("1.4.0" > "1.3.2")
+        public static bool Maior(string a, string b)
+        {
+            if (a == null || b == null || !FormatoVersao.IsMatch(a) || !FormatoVersao.IsMatch(b)) return false;
+            string[] x = a.Split('.'), y = b.Split('.');
+            for (int i = 0; i < 3; i++)
+            {
+                int p = int.Parse(x[i], CultureInfo.InvariantCulture), q = int.Parse(y[i], CultureInfo.InvariantCulture);
+                if (p != q) return p > q;
+            }
+            return false;
+        }
+
+        public static void MarcarAberta()
+        {
+            try { Directory.CreateDirectory(Config.Pasta); File.WriteAllText(ArquivoAberta, Programa.Versao); } catch { }
+        }
+        public static void DesmarcarAberta()
+        {
+            try { File.Delete(ArquivoAberta); } catch { }
+        }
+        public static string VersaoAberta()
+        {
+            try { return File.Exists(ArquivoAberta) ? File.ReadAllText(ArquivoAberta).Trim() : null; } catch { return null; }
+        }
+        public static void PedirTroca(string versao)
+        {
+            try { Directory.CreateDirectory(Config.Pasta); File.WriteAllText(ArquivoPedido, versao); } catch { }
+        }
+        public static void LimparPedido()
+        {
+            try { if (File.Exists(ArquivoPedido)) File.Delete(ArquivoPedido); } catch { }
+        }
+        /// Outra versão mais nova pediu para assumir?
+        public static bool TrocaPedida()
+        {
+            try { return File.Exists(ArquivoPedido) && Maior(File.ReadAllText(ArquivoPedido).Trim(), Programa.Versao); } catch { return false; }
+        }
+
+        /// Endereço de agente/versao.json a partir do painel (https://.../dashboard.html → https://.../agente/versao.json)
+        public static Uri EnderecoVersao(string painel)
+        {
+            Uri u;
+            if (painel == null || !Uri.TryCreate(painel, UriKind.Absolute, out u) || u.Scheme != Uri.UriSchemeHttps) return null;
+            return new Uri(u, "agente/versao.json");
+        }
+
+        public static string Sha256(byte[] dados)
+        {
+            using (SHA256 h = SHA256.Create())
+            {
+                StringBuilder sb = new StringBuilder();
+                foreach (byte b in h.ComputeHash(dados)) sb.Append(b.ToString("x2"));
+                return sb.ToString();
+            }
+        }
+
+        static byte[] Baixar(Uri u, int limite)
+        {
+            HttpWebRequest req = (HttpWebRequest)WebRequest.Create(u);
+            req.Timeout = 30000; req.ReadWriteTimeout = 30000;
+            req.AllowAutoRedirect = false;
+            req.UserAgent = "LigaZap-Alerta-Pausa/" + Programa.Versao;
+            if (req.Proxy != null) req.Proxy.Credentials = CredentialCache.DefaultCredentials;
+            using (HttpWebResponse r = (HttpWebResponse)req.GetResponse())
+            using (Stream s = r.GetResponseStream())
+            using (MemoryStream m = new MemoryStream())
+            {
+                if (r.StatusCode != HttpStatusCode.OK) throw new WebException("HTTP " + (int)r.StatusCode);
+                byte[] buf = new byte[65536]; int n;
+                while ((n = s.Read(buf, 0, buf.Length)) > 0)
+                {
+                    m.Write(buf, 0, n);
+                    if (m.Length > limite) throw new InvalidDataException("arquivo maior que o esperado");
+                }
+                return m.ToArray();
+            }
+        }
+
+        /// Em segundo plano. Devolve o caminho do .exe novo já conferido, ou null (sem versão nova ou falha).
+        public static string Verificar(string painel)
+        {
+            Uri uv = EnderecoVersao(painel);
+            if (uv == null) return null;
+            Dictionary<string, object> d = new JavaScriptSerializer().DeserializeObject(Encoding.UTF8.GetString(Baixar(uv, 4096))) as Dictionary<string, object>;
+            if (d == null) return null;
+            string versao = Json.Str(d, "versao"), sha = (Json.Str(d, "sha256") ?? "").ToLowerInvariant();
+            if (!Maior(versao, Programa.Versao) || !Regex.IsMatch(sha, "^[0-9a-f]{64}$")) return null;
+            byte[] exe = Baixar(new Uri(uv, Programa.NomeExe), 8 * 1024 * 1024);
+            if (Sha256(exe) != sha) throw new InvalidDataException("o arquivo baixado não confere com o SHA-256 publicado");
+            Directory.CreateDirectory(Pasta);
+            string destino = Path.Combine(Pasta, Programa.NomeExe);
+            File.WriteAllBytes(destino, exe);
+            Log.Escrever("atualização " + versao + " baixada e conferida");
+            return destino;
+        }
+    }
+
     // ------------------------------------------------------------------ estado vindo do LigaZap
     class AlertaHorario
     {
         public string Chave, Titulo, Corpo, Tag, EscalaId;
         public DateTime? Quando;    // UTC: horário da pausa (prévia/escala) ou do lembrete
+        public DateTime? Disparo;   // UTC (relógio do servidor): momento exato de mostrar o aviso (lista "proximos")
+    }
+
+    /// Avisos programados: o servidor manda os próximos com o horário exato e o executável mostra no segundo certo,
+    /// pelo próprio relógio corrigido, sem esperar a próxima consulta (que é a cada 20 s).
+    static class Agenda
+    {
+        /// Tolerância depois do horário: passou disso (computador desligado, sem rede), o aviso não sai mais
+        public static TimeSpan Tolerancia(AlertaHorario a)
+        {
+            return a.Tag == "lembrete" ? TimeSpan.FromMinutes(10) : TimeSpan.FromMinutes(2);
+        }
+
+        public static List<AlertaHorario> Vencidos(List<AlertaHorario> proximos, DateTime agoraServidor, ICollection<string> mostrados, bool emPausa)
+        {
+            List<AlertaHorario> r = new List<AlertaHorario>();
+            if (proximos == null) return r;
+            foreach (AlertaHorario a in proximos)
+            {
+                if (!a.Disparo.HasValue || mostrados.Contains(a.Chave)) continue;
+                if (agoraServidor < a.Disparo.Value || agoraServidor >= a.Disparo.Value + Tolerancia(a)) continue;
+                // Já em pausa (iniciada pelo painel nos últimos segundos): o horário da pausa não avisa mais
+                if (emPausa && a.Tag != "lembrete") continue;
+                r.Add(a);
+            }
+            return r;
+        }
     }
 
     class Estado
@@ -346,6 +642,7 @@ namespace LigaZap
         public DateTime? EncerradaEm;    // pausa encerrada pela supervisão (últimos 10 min)
         public TimeSpan Diferenca;       // relógio do servidor - relógio deste computador
         public List<AlertaHorario> Alertas = new List<AlertaHorario>();
+        public List<AlertaHorario> Proximos = new List<AlertaHorario>();   // avisos dos próximos minutos (com "disparo")
 
         public static Estado DeJson(string texto, DateTime recebidoUtc)
         {
@@ -377,24 +674,29 @@ namespace LigaZap
                 e.EncerradaPor = Json.Str(x, "por");
                 e.EncerradaMotivo = Json.Str(x, "motivo");
             }
-            object lista;
-            if (d.TryGetValue("alertas", out lista) && lista is object[])
-            {
-                foreach (object o in (object[])lista)
-                {
-                    Dictionary<string, object> a = o as Dictionary<string, object>;
-                    if (a == null || Json.Str(a, "chave") == null) continue;
-                    AlertaHorario h = new AlertaHorario();
-                    h.Chave = Json.Str(a, "chave"); h.Titulo = Json.Str(a, "titulo") ?? "LigaZap";
-                    h.Corpo = Json.Str(a, "corpo") ?? ""; h.Tag = Json.Str(a, "tag") ?? "";
-                    h.Quando = Json.Data(a, "quando");
-                    // Pausas desligadas: o servidor manda a escala só em "escala_adiar" (sem "Iniciar pausa agora")
-                    string esc = Json.Str(a, "escala_id") ?? Json.Str(a, "escala_adiar");
-                    h.EscalaId = esc != null && FormatoUuid.IsMatch(esc) ? esc : null;
-                    e.Alertas.Add(h);
-                }
-            }
+            LerAlertas(d, "alertas", e.Alertas);
+            LerAlertas(d, "proximos", e.Proximos);
             return e;
+        }
+
+        static void LerAlertas(Dictionary<string, object> d, string campo, List<AlertaHorario> destino)
+        {
+            object lista;
+            if (!d.TryGetValue(campo, out lista) || !(lista is object[])) return;
+            foreach (object o in (object[])lista)
+            {
+                Dictionary<string, object> a = o as Dictionary<string, object>;
+                if (a == null || Json.Str(a, "chave") == null) continue;
+                AlertaHorario h = new AlertaHorario();
+                h.Chave = Json.Str(a, "chave"); h.Titulo = Json.Str(a, "titulo") ?? "LigaZap";
+                h.Corpo = Json.Str(a, "corpo") ?? ""; h.Tag = Json.Str(a, "tag") ?? "";
+                h.Quando = Json.Data(a, "quando");
+                h.Disparo = Json.Data(a, "disparo");
+                // Pausas desligadas: o servidor manda a escala só em "escala_adiar" (sem "Iniciar pausa agora")
+                string esc = Json.Str(a, "escala_id") ?? Json.Str(a, "escala_adiar");
+                h.EscalaId = esc != null && FormatoUuid.IsMatch(esc) ? esc : null;
+                destino.Add(h);
+            }
         }
 
         public static readonly Regex FormatoUuid = new Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
@@ -543,8 +845,47 @@ namespace LigaZap
 
         // A cada segundo: confere se é hora de consultar e aplica as regras com o último estado conhecido.
         // O tempo da pausa é contado AQUI: se a internet cair no meio da pausa, o aviso sai na hora certa.
+        DateTime proximaAtualizacaoUtc = DateTime.UtcNow.AddMinutes(2);
+        bool atualizando;
+
+        void ConferirAtualizacao()
+        {
+            // Uma versão mais nova foi aberta (download manual ou atualização automática): fecha para ela assumir
+            if (Atualizacao.TrocaPedida())
+            {
+                Log.Escrever("versão mais nova aberta: encerrando esta");
+                Encerrar();
+                return;
+            }
+            if (atualizando || DateTime.UtcNow < proximaAtualizacaoUtc) return;
+            // Nunca no meio de um aviso na tela: tenta de novo em 10 min
+            if (janela != null && !janela.IsDisposed && janela.Visible) { proximaAtualizacaoUtc = DateTime.UtcNow.AddMinutes(10); return; }
+            atualizando = true;
+            proximaAtualizacaoUtc = DateTime.UtcNow.AddHours(6);
+            string painel = cfg.Painel;
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                string novo = null;
+                try { novo = Atualizacao.Verificar(painel); }
+                catch (Exception e) { Log.Escrever("atualização: " + e.Message); }
+                try
+                {
+                    ui.BeginInvoke((MethodInvoker)delegate
+                    {
+                        atualizando = false;
+                        if (novo == null) return;
+                        try { Process.Start(novo); }   // o novo pede a troca; este fecha no próximo segundo
+                        catch (Exception e) { Log.Escrever("atualização: não abriu o novo: " + e.Message); }
+                    });
+                }
+                catch { }
+            });
+        }
+
         void Tique()
         {
+            ConferirAtualizacao();
+            if (!relogio.Enabled) return;   // encerrando para a versão nova
             // Configuração trocada por outra instância (duplo clique no .exe com um .json novo)
             if (Config.DataArquivo() != cfgData)
             {
@@ -560,6 +901,7 @@ namespace LigaZap
                 }
                 else Consultar();
             }
+            ConferirAgenda();
             Avaliar();
         }
 
@@ -569,6 +911,7 @@ namespace LigaZap
             string api = cfg.Api, token = cfg.Token;
             ThreadPool.QueueUserWorkItem(delegate
             {
+                DateTime enviado = DateTime.UtcNow;
                 int status = 0; string corpo = null; string erro = null;
                 try
                 {
@@ -607,7 +950,8 @@ namespace LigaZap
                     erro = we.Message;
                 }
                 catch (Exception e) { erro = e.Message; }
-                DateTime recebido = DateTime.UtcNow;
+                // Meio do caminho entre o pedido e a resposta: corrige o relógio sem o atraso da rede
+                DateTime recebido = enviado + TimeSpan.FromTicks((DateTime.UtcNow - enviado).Ticks / 2);
                 try { ui.BeginInvoke((MethodInvoker)delegate { pronto(status, corpo, erro, recebido); }); }
                 catch { /* encerrando */ }
             });
@@ -636,14 +980,9 @@ namespace LigaZap
                     if (estado.PausasAtivas != pausasAtivasAntes && janela != null && !janela.IsDisposed && janela.Categoria == "escala" && ultimoAlerta != null)
                         janela.Mostrar(ApresentarAlerta(ultimoAlerta, estado), false);
                     pausasAtivasAntes = estado.PausasAtivas;
-                    foreach (AlertaHorario a in estado.Alertas)
-                    {
-                        if (mostrados.Contains(a.Chave)) continue;
-                        mostrados.Add(a.Chave);
-                        if (a.Tag != "lembrete") ultimoAlerta = a;
-                        Mostrar(a.Tag == "lembrete" ? "lembrete" : "escala", ApresentarAlerta(a, estado));
-                    }
-                    if (mostrados.Count > 500) mostrados.Clear();
+                    // Avisos que já valem agora (servidor antigo ou o horário passou entre duas consultas)
+                    foreach (AlertaHorario a in estado.Alertas) MostrarHorario(a);
+                    ConferirAgenda();
                     return;
                 }
                 catch (Exception e) { erro = e.Message; }
@@ -726,6 +1065,26 @@ namespace LigaZap
                 p.Botao("ok", BotaoCiente).Botao("abrir", "Abrir o LigaZap");
             }
             return p;
+        }
+
+        void MostrarHorario(AlertaHorario a)
+        {
+            if (mostrados.Contains(a.Chave)) return;
+            if (mostrados.Count > 500) mostrados.Clear();
+            mostrados.Add(a.Chave);
+            if (a.Tag != "lembrete") ultimoAlerta = a;
+            Mostrar(a.Tag == "lembrete" ? "lembrete" : "escala", ApresentarAlerta(a, estado));
+        }
+
+        // A cada segundo: mostra o aviso programado no segundo exato (prévia, horário da pausa, adiada, lembrete)
+        void ConferirAgenda()
+        {
+            if (estado == null) return;
+            foreach (AlertaHorario a in Agenda.Vencidos(estado.Proximos, AgoraServidor(), mostrados, estado.EmPausa))
+            {
+                Log.Escrever("no horário: " + a.Chave);
+                MostrarHorario(a);
+            }
         }
 
         void Avaliar()
@@ -900,6 +1259,11 @@ namespace LigaZap
                 "LigaZap - Alerta de pausa", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
             if (r != DialogResult.Yes) return;
             Log.Escrever("fechado pelo operador");
+            Encerrar();
+        }
+
+        void Encerrar()
+        {
             relogio.Stop();
             icone.Visible = false;
             icone.Dispose();
@@ -1187,21 +1551,30 @@ namespace LigaZap
             using (GraphicsPath p = Desenho.Arredondado(new RectangleF(0, 0, f.Width, f.Height), raio)) f.Region = new Region(p);
         }
 
-        static SoundPlayer som;
-        public static void Tocar(int vezes)
+        // Um som para cada tipo (os mesmos do site, em som/): pausa = sino; lembrete = marimba; aviso = bipes firmes
+        static readonly Dictionary<string, SoundPlayer> sons = new Dictionary<string, SoundPlayer>();
+        public static string SomDoTipo(string tipo)
+        {
+            if (tipo == "previa" || tipo == "escala") return "pausa";
+            if (tipo == "lembrete") return "lembrete";
+            return "aviso";
+        }
+        public static void Tocar(string som, int vezes)
         {
             try
             {
-                if (som == null)
+                SoundPlayer p;
+                if (!sons.TryGetValue(som, out p))
                 {
-                    Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("alerta.wav");
-                    if (s != null) { som = new SoundPlayer(s); som.Load(); }
+                    Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream(som + ".wav");
+                    if (s != null) { p = new SoundPlayer(s); p.Load(); }
+                    sons[som] = p;
                 }
-                if (som == null) { SystemSounds.Exclamation.Play(); return; }
-                if (vezes <= 1) { som.Play(); return; }
+                if (p == null) { SystemSounds.Exclamation.Play(); return; }
+                if (vezes <= 1) { p.Play(); return; }
                 ThreadPool.QueueUserWorkItem(delegate
                 {
-                    for (int i = 0; i < vezes; i++) { try { som.PlaySync(); } catch { } Thread.Sleep(250); }
+                    for (int i = 0; i < vezes; i++) { try { p.PlaySync(); } catch { } Thread.Sleep(250); }
                 });
             }
             catch { SystemSounds.Exclamation.Play(); }
@@ -1334,7 +1707,7 @@ namespace LigaZap
             fase = 0; quadros = 0;
             Trazer();
             tique.Start();
-            Janelas.Tocar(a.Tipo == "perigo" ? 2 : 1);
+            Janelas.Tocar(Janelas.SomDoTipo(a.Tipo), a.Tipo == "perigo" ? 2 : 1);
         }
 
         public void AtualizarTexto(string titulo, string texto)

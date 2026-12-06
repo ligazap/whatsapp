@@ -5,7 +5,7 @@
  * não passam por aqui: são só do LigaZap-Alerta-Pausa.exe. Cada alerta pode tocar som, mostrar notificação na
  * área de trabalho e ter um botão de ação. Com o .exe ativo, os lembretes ficam só na tela (ele toca e mostra).
  */
-import { escaparHtml, tocarNotificacao, tocarAlertaPausa, icone as svgIcone, temIcone } from './utils.js';
+import { escaparHtml, tocarNotificacao, tocarAlerta, icone as svgIcone, temIcone } from './utils.js';
 import { notificar } from './notificacoes.js';
 import { pedirAtencao } from './atencao.js';
 
@@ -41,7 +41,7 @@ function caixa() {
  * @param {string} [a.texto]
  * @param {'info'|'aviso'|'perigo'|'sucesso'} [a.tipo]
  * @param {{rotulo: string, fn: Function}} [a.acao]
- * @param {boolean} [a.som]
+ * @param {boolean|'pausa'|'lembrete'|'aviso'} [a.som]  true = som de mensagem; texto = som de alerta desse tipo
  * @param {boolean} [a.desktop]  também como notificação do navegador
  * @param {string} [a.tagDesktop] tag da notificação do sistema (a mesma do Web Push substitui em vez de duplicar)
  */
@@ -60,7 +60,7 @@ export function mostrarAlerta({ id, titulo, texto = '', tipo = 'info', acao, som
       </div>
       <button type="button" class="alerta-fechar" data-fechar-alerta title="Fechar">✕</button>
     </div>`);
-  if (som === 'pausa') tocarAlertaPausa(); else if (som) tocarNotificacao();
+  if (typeof som === 'string') tocarAlerta(som); else if (som) tocarNotificacao();
   // Na área de trabalho, quem chama pode trocar o texto (ex.: não expor o conteúdo de uma anotação)
   // (clicar na notificação só traz o LigaZap para a frente: a ação fica no botão do alerta)
   if (desktop) notificar({ titulo, corpo: corpoDesktop ?? texto, tag: tagDesktop ?? id, forcar: true });
@@ -87,8 +87,9 @@ let somCentral = null;
  * @param {Array<{rotulo: string, fn?: Function, primario?: boolean}>} a.botoes
  * @param {string} [a.tagDesktop]  tag da notificação do sistema (a mesma do Web Push)
  * @param {boolean} [a.pausa]       destaca o botão de pausa (falso nos lembretes)
+ * @param {'pausa'|'lembrete'|'aviso'} [a.som]  som repetido a cada 8 s
  */
-export function mostrarAlertaCentral({ titulo, texto = '', icone = 'alarme', tipo = 'aviso', botoes = [], tagDesktop = 'alerta-central', pausa = true }) {
+export function mostrarAlertaCentral({ titulo, texto = '', icone = 'alarme', tipo = 'aviso', botoes = [], tagDesktop = 'alerta-central', pausa = true, som = 'pausa' }) {
   fecharAlertaCentral();
   const el = document.createElement('div');
   el.id = 'alerta-central';
@@ -116,9 +117,9 @@ export function mostrarAlertaCentral({ titulo, texto = '', icone = 'alarme', tip
   el.querySelector('.btn-primario, .btn')?.focus();
   pedirAtencao(titulo, { pausa });
   if (agenteCuida()) return; // o alerta do computador já tocou e abriu a janela dele
-  // O alerta central é o da pausa: toque próprio, repetido a cada 8 s até a pessoa responder
-  tocarAlertaPausa();
-  somCentral = setInterval(tocarAlertaPausa, 8000);
+  // Toque do tipo do alerta, repetido a cada 8 s até a pessoa responder
+  tocarAlerta(som);
+  somCentral = setInterval(() => tocarAlerta(som), 8000);
   notificar({ titulo, corpo: texto, tag: tagDesktop, forcar: true });
 }
 

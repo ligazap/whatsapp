@@ -165,6 +165,7 @@ async function salvar(ev) {
   toast(editando ? 'Anotação atualizada.' : (lembrete ? `Anotação salva. Lembrete em ${formatarDataHora(lembrete.toISOString())}.` : 'Anotação salva.'), 'sucesso', 2500);
   limparFormulario();
   await carregarAnotacoes(a.contato_id);
+  if (lembrete) verificarLembretes(); // agenda o alerta no horário exato
 }
 
 async function atualizar(id, dados) {
@@ -201,6 +202,7 @@ async function cliqueLista(ev) {
 }
 
 // ---------------------------------------------------------------- lembretes
+let timerLembrete = null;
 async function verificarLembretes() {
   const eu = ctx.perfil()?.id;
   if (!eu) return;
@@ -211,7 +213,7 @@ async function verificarLembretes() {
   for (const n of data ?? []) {
     mostrarAlerta({
       id: `lembrete-${n.id}`,
-      tipo: 'aviso',
+      tipo: 'aviso', som: 'lembrete',
       titulo: `Lembrete: ${n.contato?.nome ?? 'contato'}`,
       texto: n.texto,
       corpoDesktop: 'Você tem um lembrete de anotação. Abra o LigaZap para ver.',
@@ -219,4 +221,11 @@ async function verificarLembretes() {
     });
     await supabase.from('anotacoes').update({ lembrete_avisado_em: new Date().toISOString() }).eq('id', n.id);
   }
+  // Próximo lembrete: confere no segundo exato (a conferência a cada 30 s continua como reserva)
+  clearTimeout(timerLembrete);
+  const { data: prox } = await supabase.from('anotacoes').select('lembrete_em')
+    .eq('usuario_id', eu).is('lembrete_avisado_em', null).gt('lembrete_em', new Date().toISOString())
+    .order('lembrete_em').limit(1);
+  const ms = prox?.[0] ? new Date(prox[0].lembrete_em).getTime() - Date.now() + 50 : null;
+  if (ms != null && ms < 6 * 3600000) timerLembrete = setTimeout(verificarLembretes, Math.max(ms, 0));
 }

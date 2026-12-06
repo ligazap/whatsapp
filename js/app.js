@@ -16,7 +16,7 @@ import {
 } from './conversa-extras.js';
 import { notificar, ativas as notificacoesAtivas, alternar as alternarNotificacoes, suportado as notificacoesSuportadas } from './notificacoes.js';
 import {
-  inicializarPausas, htmlMenuPausas, avisarFim, atualizarMonitor, carregarPausasConfig, carregarAlertasConfig, dentroDaJanela,
+  inicializarPausas, htmlMenuPausas, avisarFim, atualizarMonitor, carregarPausasConfig, carregarAlertasConfig,
 } from './pausas.js';
 import { inicializarAgentePausa, abrirAgentePausa, agenteAtivo, temAgente, controlesPausa } from './agente-pausa.js';
 import { definirAgentePausa } from './alertas.js';
@@ -44,9 +44,9 @@ import { exportarConversa } from './exportar-conversa.js';
 import { inicializarAjuda, abrirAjuda, temNovidade } from './ajuda.js';
 import { janelaAberta, carregarModelos, preencherSeletor, montarCampos, lerParametros, validarParametros } from './modelos.js';
 import {
-  escaparHtml, iniciais, corAvatar, formatarTelefone, formatarHora,
+  escaparHtml, iniciais, formatarTelefone, formatarHora,
   formatarSeparador, formatarDataHora, debounce, toast, abrirModal, fecharModal,
-  registrarModaisGlobais, hidratarIcones, icone, ic, comIconeDeMidia, tocarNotificacao, confirmar, perguntar, conteudoAvatar, fotoQuadrada } from './utils.js';
+  registrarModaisGlobais, hidratarIcones, icone, ic, comIconeDeMidia, tocarNotificacao, tocarAlerta, confirmar, perguntar, conteudoAvatar, fotoQuadrada } from './utils.js';
 
 // ---------------------------------------------------------------------------
 // Estado
@@ -565,20 +565,6 @@ function htmlListaVazia() {
       <p class="font-medium text-sm">${titulo}</p>
       <p class="text-xs text-suave mt-1">${sub}</p>
     </div>`;
-}
-
-function chipDepartamento(dep) {
-  return `<span class="chip" style="--chip-cor:${escaparHtml(dep.cor_identificacao)}"><span class="chip-ponto"></span>${escaparHtml(dep.nome)}</span>`;
-}
-
-function chipStatus(status) {
-  const mapa = {
-    pendente: ['Na fila', '#f5a623'],
-    ativo: ['Em atendimento', '#00a884'],
-    encerrado: ['Encerrado', '#8696a0'],
-  };
-  const [rotulo, cor] = mapa[status] ?? [status, '#8696a0'];
-  return `<span class="chip" style="--chip-cor:${cor}"><span class="chip-ponto"></span>${rotulo}</span>`;
 }
 
 function atualizarTitulo(todos) {
@@ -2013,6 +1999,7 @@ function vincularEventos() {
   $('btn-status').addEventListener('click', alternarMenuPerfil);
   $('perfil-abrir-menu').addEventListener('click', alternarMenuPerfil);
   $('opcao-som').addEventListener('click', alternarSom);
+  document.querySelectorAll('[data-ouvir-som]').forEach((b) => b.addEventListener('click', () => tocarAlerta(b.dataset.ouvirSom)));
   push.prepararInstalacao((pode) => $('bloco-instalar').classList.toggle('hidden', !pode));
   push.registrar(); // o service worker mostra os lembretes com a aba minimizada
   push.renovar();

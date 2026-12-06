@@ -359,49 +359,49 @@ let audioCtx = null;
 let ultimoSom = 0;
 
 /**
- * Toque da pausa: mais forte e diferente do aviso de mensagem, para não passar despercebido
- * (três notas subindo, repetidas). Respeita o "Sons de mensagens" de Minhas preferências.
+ * Sons de alerta do LigaZap (próprios, gerados por síntese): cada tipo tem o seu, para a pessoa reconhecer
+ * sem olhar a tela. pausa = sino em três notas; lembrete = marimba curta; aviso = bipes firmes (urgente).
+ * Os mesmos arquivos vão dentro do LigaZap-Alerta-Pausa.exe. Sempre tocam: "Sons de mensagens" desligado em
+ * Minhas preferências cala só o som das mensagens. Se o navegador bloquear o áudio (sem clique na página ainda),
+ * cai num toque sintetizado parecido.
  */
-let ultimoSomPausa = 0;
-/**
- * Som do aviso de pausa (e dos lembretes): o MP3 da LigaZap em som/pausa.mp3 (≈5 s).
- * Se o navegador bloquear o áudio (sem clique na página ainda), cai no toque sintetizado.
- */
-let audioPausa = null;
-export function tocarAlertaPausa() {
-  // Sempre toca: "Sons de mensagens" desligado em Minhas preferências não cala o aviso de pausa nem os lembretes
+const SONS = {
+  pausa:    { arquivo: '../som/pausa.wav',    intervalo: 3500, notas: [[392, 0, 0.6], [523.25, 0.22, 0.6], [659.25, 0.44, 0.9]] },
+  lembrete: { arquivo: '../som/lembrete.wav', intervalo: 2000, notas: [[880, 0, 0.35], [659.25, 0.16, 0.45], [880, 0.8, 0.35], [659.25, 0.96, 0.45]] },
+  aviso:    { arquivo: '../som/aviso.wav',    intervalo: 1800, notas: [[880, 0, 0.11], [880, 0.16, 0.11], [1174.7, 0.32, 0.11], [880, 0.8, 0.11], [880, 0.96, 0.11], [1174.7, 1.12, 0.11]] },
+};
+const audios = {};
+const ultimoAlerta = {};
+
+/** Toca o som do tipo de alerta ('pausa' | 'lembrete' | 'aviso'). */
+export function tocarAlerta(tipo = 'aviso') {
+  const som = SONS[tipo] ?? SONS.aviso;
   const agora = Date.now();
-  if (agora - ultimoSomPausa < 4500) return;
-  ultimoSomPausa = agora;
+  if (agora - (ultimoAlerta[tipo] ?? 0) < som.intervalo) return;
+  ultimoAlerta[tipo] = agora;
   try {
-    audioPausa ??= Object.assign(new Audio(new URL('../som/pausa.mp3', import.meta.url).href), { preload: 'auto', volume: 1 });
-    audioPausa.currentTime = 0;
-    audioPausa.play().catch(() => tocarAlertaPausaSintetizado());
-  } catch { tocarAlertaPausaSintetizado(); }
+    audios[tipo] ??= Object.assign(new Audio(new URL(som.arquivo, import.meta.url).href), { preload: 'auto', volume: 1 });
+    audios[tipo].currentTime = 0;
+    audios[tipo].play().catch(() => tocarSintetizado(som, tipo));
+  } catch { tocarSintetizado(som, tipo); }
 }
 
-function tocarAlertaPausaSintetizado() {
+function tocarSintetizado(som, tipo) {
   try {
     audioCtx ??= new (window.AudioContext || window.webkitAudioContext)();
     const t0 = audioCtx.currentTime;
-    const nota = (freq, inicio, dur) => {
-      for (const [tipo, mult, vol] of [['triangle', 1, 0.32], ['sine', 2, 0.08]]) { // fundamental + brilho
-        const osc = audioCtx.createOscillator();
-        const gain = audioCtx.createGain();
-        osc.type = tipo;
-        osc.frequency.value = freq * mult;
-        gain.gain.setValueAtTime(0.0001, t0 + inicio);
-        gain.gain.exponentialRampToValueAtTime(vol, t0 + inicio + 0.015);
-        gain.gain.exponentialRampToValueAtTime(0.0001, t0 + inicio + dur);
-        osc.connect(gain).connect(audioCtx.destination);
-        osc.start(t0 + inicio);
-        osc.stop(t0 + inicio + dur + 0.05);
-      }
-    };
-    for (const r of [0, 0.9]) { // duas vezes
-      nota(659.25, r, 0.35);       // mi
-      nota(783.99, r + 0.18, 0.35); // sol
-      nota(1046.5, r + 0.36, 0.6);  // dó agudo
+    for (const [freq, inicio, dur] of som.notas) {
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = tipo === 'aviso' ? 'square' : 'triangle';
+      osc.frequency.value = freq;
+      const vol = tipo === 'aviso' ? 0.08 : 0.3;
+      gain.gain.setValueAtTime(0.0001, t0 + inicio);
+      gain.gain.exponentialRampToValueAtTime(vol, t0 + inicio + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + inicio + dur);
+      osc.connect(gain).connect(audioCtx.destination);
+      osc.start(t0 + inicio);
+      osc.stop(t0 + inicio + dur + 0.05);
     }
   } catch { /* navegador bloqueou áudio antes de interação: ignora */ }
 }

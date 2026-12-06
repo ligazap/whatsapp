@@ -599,3 +599,13 @@ select jobname, schedule, active from cron.job;
   com `data-so-config` = só quem configura, sem atributo = liderança (Equipes, Controles de Pausas e de Alertas, em leitura para o
   supervisor), `data-so-admin` = só admin. Controles de Pausas com **Como começar** (`renderizarComoComecar`, 5 passos marcados) e a
   janela da escala cruza a meia-noite também no menu (`janelaEscala` olha ontem/hoje/amanhã). Primeiros passos com 11 itens.
+- ✅ **Sons, horário exato e alerta fácil** (dez/2026): sons próprios por síntese em `som/` (`pausa.wav` sino, `lembrete.wav` marimba,
+  `aviso.wav` bipes; o `pausa.mp3` antigo saiu) via `tocarAlerta(tipo)` em `js/utils.js` (`mostrarAlerta({som: 'pausa'|'lembrete'|'aviso'})`,
+  `mostrarAlertaCentral({som})`; "Ouvir" em Minhas preferências); os mesmos WAV dentro do .exe (`Janelas.SomDoTipo`). Horário exato:
+  `privado.fn_alertas_pausa_agenda(p_ate)` (fonte única, com `disparo`; `fn_alertas_pausa_candidatos()` = agenda(0)) e
+  `agente_pausa_estado` manda `proximos` (15 min) que o exe 1.4.0 dispara no segundo certo (`Agenda.Vencidos`); lembretes do site e das
+  anotações agendam `setTimeout` para o horário. Exe 1.4.0: download já configurado (`Embutida`, painel acrescenta a config no fim do
+  .exe), instala-se sem ela e apaga o baixado; atualização automática por `agente/versao.json` + SHA-256 (`Atualizacao`) e troca de
+  versão aberta por `trocar-versao.txt`. Versão mínima 1.4.0 (SQL e `VERSAO_ATUAL_AGENTE`). **Escala de pausas = liderança**
+  (`pausas_escala` insert/update/delete com `fn_is_gestor`): o supervisor monta e edita a escala; cadastro, chaves e tempos dos
+  avisos continuam com gestor/admin. Plano do produto de agendamento: `docs/PRODUTO-AGENDAMENTO.md`.

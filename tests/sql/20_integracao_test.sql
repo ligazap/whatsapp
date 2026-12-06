@@ -934,10 +934,10 @@ select teste.ok('o computador recebe as chaves (pausas desligadas, alertas ligad
                         and a ->> 'corpo' not like '%inicie a pausa%')
    from (select public.agente_pausa_estado(encode(sha256(convert_to(:'tk_chave', 'UTF8')), 'hex')) as e) x));
 select teste.ok('executável antigo recebe o pedido de atualização (uma vez por dia); o novo e o sem versão, não',
-  (select exists (select 1 from jsonb_array_elements(e -> 'alertas') a where a ->> 'chave' like 'atualizar:1.3.2:%' and a ->> 'tag' = 'lembrete')
-   from (select public.agente_pausa_estado(encode(sha256(convert_to(:'tk_chave', 'UTF8')), 'hex'), '1.1.0') as e) x)
+  (select exists (select 1 from jsonb_array_elements(e -> 'alertas') a where a ->> 'chave' like 'atualizar:1.4.0:%' and a ->> 'tag' = 'lembrete')
+   from (select public.agente_pausa_estado(encode(sha256(convert_to(:'tk_chave', 'UTF8')), 'hex'), '1.3.2') as e) x)
   and (select not exists (select 1 from jsonb_array_elements(e -> 'alertas') a where a ->> 'chave' like 'atualizar:%')
-   from (select public.agente_pausa_estado(encode(sha256(convert_to(:'tk_chave', 'UTF8')), 'hex'), '1.3.2') as e) x));
+   from (select public.agente_pausa_estado(encode(sha256(convert_to(:'tk_chave', 'UTF8')), 'hex'), '1.4.0') as e) x));
 select teste.falha('"Iniciar pausa agora" pelo computador é recusado com as pausas desligadas',
   format($$select public.agente_pausa_acao(%L, 'iniciar', %L)$$, encode(sha256(convert_to(:'tk_chave', 'UTF8')), 'hex'), :'esc_chave'), 'pausas estão desativadas');
 select teste.ok('"Adiar 5 min" continua valendo com as pausas desligadas',
@@ -973,6 +973,32 @@ select teste.ok('pausas e alertas ligados de novo', (select pausas_ativas and al
 delete from public.lembretes where titulo = 'Lembrete das chaves';
 delete from public.pausas_registro where motivo_id = :'mot_chave';
 update public.usuarios set status_online = true, pausa_motivo = null, pausa_motivo_id = null, pausa_desde = null, pausa_limite_min = null where id = :'u_push';
+
+-- Horário exato: o computador recebe os próximos avisos com o momento de cada um ("disparo")
+update public.empresas set alerta_pausa_previa_min = 10 where id = :'emp';
+insert into public.pausas_escala (empresa_id, usuario_id, motivo_id, horario, dias)
+values (:'emp', :'u_push', :'mot_chave', ((now() at time zone 'America/Fortaleza') + interval '12 minutes')::time(0), '{1,2,3,4,5,6,7}')
+returning id as esc_exata, horario as hora_exata \gset
+set role service_role;
+select public.agente_pausa_estado(encode(sha256(convert_to(:'tk_chave', 'UTF8')), 'hex'), '1.4.0') as est_exato \gset
+reset role;
+select teste.ok('próximos avisos: horário da pausa com o disparo no minuto exato da escala',
+  exists (select 1 from jsonb_array_elements((:'est_exato')::jsonb -> 'proximos') a
+          where a ->> 'tag' = 'pausa-escala' and (a ->> 'escala_id')::uuid = :'esc_exata'
+            and to_char((a ->> 'disparo')::timestamptz at time zone 'America/Fortaleza', 'HH24:MI:SS') = :'hora_exata'));
+select teste.ok('próximos avisos: aviso prévio 10 minutos antes do horário da pausa',
+  exists (select 1 from jsonb_array_elements((:'est_exato')::jsonb -> 'proximos') a
+          where a ->> 'tag' = 'pausa-previa' and a ->> 'chave' like 'previa:' || :'esc_exata' || ':%'
+            and (a ->> 'quando')::timestamptz - (a ->> 'disparo')::timestamptz = interval '10 minutes'));
+select teste.ok('o que ainda não venceu não sai como aviso imediato',
+  not exists (select 1 from jsonb_array_elements((:'est_exato')::jsonb -> 'alertas') a where a ->> 'chave' like '%' || :'esc_exata' || '%'));
+select teste.ok('mesma chave na lista dos próximos e na hora do aviso (o executável não repete)',
+  (select count(*) = 1 from privado.fn_alertas_pausa_agenda(interval '15 minutes') c
+   where c.escala_id = :'esc_exata' and c.tag = 'pausa-escala'
+     and c.chave = 'escala:' || :'esc_exata' || ':' || (c.quando at time zone 'America/Fortaleza')::date));
+select teste.ok('pausa fora dos próximos 15 minutos ainda não é enviada',
+  (select count(*) = 0 from privado.fn_alertas_pausa_agenda(interval '5 minutes') c where c.escala_id = :'esc_exata' and c.tag = 'pausa-escala'));
+delete from public.pausas_escala where id = :'esc_exata';
 delete from public.pausas_escala where id = :'esc_chave';
 update public.agentes_pausa set revogado_em = now() where usuario_id = :'u_push';
 

@@ -2659,34 +2659,35 @@ returns boolean language sql stable security definer set search_path = '' as $$
                    and a.ultimo_uso_em > now() - interval '2 minutes');
 $$;
 
--- Avisos de horário que valem AGORA (no fuso da empresa), para todos os usuários. Cada linha tem uma chave única:
--- o mesmo aviso nunca sai duas vezes pelo mesmo canal. Os avisos de PAUSA vão só para o alerta do computador
--- (agente_pausa_estado); o Web Push leva só os lembretes. Não leva dado de paciente (lembrete = texto do próprio operador).
+-- Avisos de horário do alerta de pausa, com o momento EXATO de cada um ("disparo"), para todos os usuários. Cada
+-- linha tem uma chave única: o mesmo aviso nunca sai duas vezes pelo mesmo canal. Os avisos de PAUSA vão só para o
+-- alerta do computador (agente_pausa_estado); o Web Push leva só os lembretes. Não leva dado de paciente.
 --   • aviso prévio: N min antes do horário da escala (empresas.alerta_pausa_previa_min; 0 = desligado);
---   • horário da pausa da escala (de 0 a 2 min depois do horário, se ainda não está nessa pausa);
---   • pausa adiada: novo horário (de 0 a 2 min depois);
---   • lembretes vencidos (até 10 min).
+--   • horário da pausa da escala (se ainda não está nessa pausa);
+--   • pausa adiada: novo horário;
+--   • lembretes.
+-- p_ate = quanto à frente olhar (0 = só o que já vale). Já vencidos valem por 2 min (lembrete, 10 min).
 -- O início, o "faltam N min" e o estouro da pausa em andamento são contados pelo próprio executável.
-drop function if exists privado.fn_alertas_pausa_candidatos();
-create or replace function privado.fn_alertas_pausa_candidatos()
-returns table (usuario_id uuid, chave text, titulo text, corpo text, tag text, quando timestamptz, escala_id uuid)
+create or replace function privado.fn_alertas_pausa_agenda(p_ate interval)
+returns table (usuario_id uuid, chave text, titulo text, corpo text, tag text, quando timestamptz, escala_id uuid, disparo timestamptz)
 language sql stable set search_path = '' as $$
-  -- Aviso prévio (ocorrência de hoje ou de amanhã, quando o horário passa da meia-noite)
+  -- Aviso prévio (o horário pode ser de ontem, hoje ou amanhã no fuso da empresa: escala que cruza a meia-noite)
   select u.id, 'previa:' || e.id || ':' || x.ocorre::date,
          'Sua pausa começa em ' || em.alerta_pausa_previa_min || ' minuto' || case when em.alerta_pausa_previa_min > 1 then 's' else '' end,
          'Prezado(a) ' || coalesce(nullif(btrim(u.codinome), ''), u.nome) || ', informamos que sua pausa programada ('
            || m.nome || ') está prevista para as ' || to_char(e.horario, 'HH24:MI') || ', com duração de '
            || coalesce(e.duracao_min, m.duracao_max_min, 60) || ' minutos. Recomendamos concluir o atendimento em andamento '
            || 'para iniciá-la no horário previsto.',
-         'pausa-previa', x.ocorre at time zone em.fuso, e.id
+         'pausa-previa', x.ocorre at time zone em.fuso, e.id,
+         (x.ocorre - make_interval(mins => em.alerta_pausa_previa_min)) at time zone em.fuso
   from public.pausas_escala e
   join public.usuarios u on u.id = e.usuario_id and u.ativo
   join public.motivos m on m.id = e.motivo_id and m.ativo
   join public.empresas em on em.id = e.empresa_id and em.ativa and em.alertas_pausa_ativos and em.alerta_pausa_previa_min > 0
-  cross join lateral (select ((now() at time zone em.fuso) + make_interval(mins => em.alerta_pausa_previa_min)) as alvo) t
-  cross join lateral (select t.alvo::date + e.horario as ocorre) x
+  cross join lateral (select ((now() at time zone em.fuso)::date + d) + e.horario as ocorre from generate_series(-1, 1) d) x
   where extract(isodow from x.ocorre)::smallint = any (e.dias)
-    and t.alvo >= x.ocorre and t.alvo < x.ocorre + interval '2 minutes'
+    and (x.ocorre - make_interval(mins => em.alerta_pausa_previa_min)) at time zone em.fuso > now() - interval '2 minutes'
+    and (x.ocorre - make_interval(mins => em.alerta_pausa_previa_min)) at time zone em.fuso <= now() + p_ate
     and (u.status_online or u.pausa_motivo_id is distinct from e.motivo_id)
     and not exists (select 1 from public.pausas_dispensas d where d.escala_id = e.id and d.data = x.ocorre::date)
   union all
@@ -2698,15 +2699,15 @@ language sql stable set search_path = '' as $$
            || to_char(e.horario + make_interval(mins => coalesce(e.duracao_min, m.duracao_max_min, 60)), 'HH24:MI')
            || case when em.pausas_ativas then '. Por gentileza, finalize o atendimento em andamento e inicie a pausa.'
                    else '. Por gentileza, conclua o atendimento em andamento antes de se ausentar. Se necessário, adie por 5 minutos.' end,
-         'pausa-escala', x.ocorre at time zone em.fuso, e.id
+         'pausa-escala', x.ocorre at time zone em.fuso, e.id, x.ocorre at time zone em.fuso
   from public.pausas_escala e
   join public.usuarios u on u.id = e.usuario_id and u.ativo
   join public.motivos m on m.id = e.motivo_id and m.ativo
   join public.empresas em on em.id = e.empresa_id and em.ativa and em.alertas_pausa_ativos
-  cross join lateral (select (now() at time zone em.fuso) as agora) t
-  cross join lateral (select t.agora::date + e.horario as ocorre) x
+  cross join lateral (select ((now() at time zone em.fuso)::date + d) + e.horario as ocorre from generate_series(-1, 1) d) x
   where extract(isodow from x.ocorre)::smallint = any (e.dias)
-    and t.agora >= x.ocorre and t.agora < x.ocorre + interval '2 minutes'
+    and x.ocorre at time zone em.fuso > now() - interval '2 minutes'
+    and x.ocorre at time zone em.fuso <= now() + p_ate
     and (u.status_online or u.pausa_motivo_id is distinct from e.motivo_id)
     and not exists (select 1 from public.pausas_dispensas d where d.escala_id = e.id and d.data = x.ocorre::date)
   union all
@@ -2717,25 +2718,34 @@ language sql stable set search_path = '' as $$
            || ') foi atingido. A pausa já foi adiada ' || a.vezes || ' vez' || case when a.vezes > 1 then 'es' else '' end
            || case when em.pausas_ativas then '. Por gentileza, inicie a pausa ou registre um novo adiamento.'
                    else '. Por gentileza, conclua o atendimento em andamento antes de se ausentar ou registre um novo adiamento.' end,
-         'pausa-escala', a.ate, e.id
+         'pausa-escala', a.ate, e.id, a.ate
   from public.pausas_adiamentos a
   join public.pausas_escala e on e.id = a.escala_id
   join public.usuarios u on u.id = a.usuario_id and u.ativo
   join public.motivos m on m.id = e.motivo_id and m.ativo
   join public.empresas em on em.id = a.empresa_id and em.ativa and em.alertas_pausa_ativos
-  where a.data = (now() at time zone em.fuso)::date
-    and now() >= a.ate and now() < a.ate + interval '2 minutes'
+  where a.data >= (now() at time zone em.fuso)::date - 1
+    and a.ate > now() - interval '2 minutes' and a.ate <= now() + p_ate
     and (u.status_online or u.pausa_motivo_id is distinct from e.motivo_id)
     and not exists (select 1 from public.pausas_dispensas d where d.escala_id = e.id and d.data = a.data)
   union all
-  -- Lembretes que venceram (a chave muda quando o lembrete é adiado, então o novo horário também avisa)
+  -- Lembretes (a chave muda quando o lembrete é adiado, então o novo horário também avisa)
   select l.usuario_id, 'lembrete:' || l.id || ':' || extract(epoch from l.quando)::bigint,
          case l.urgencia when 'urgente' then 'URGENTE: ' when 'alta' then 'Importante: ' else 'Lembrete: ' end || l.titulo,
-         coalesce(nullif(left(l.detalhe, 140), ''), 'Abra o LigaZap para ver o lembrete.'), 'lembrete', l.quando, null::uuid
+         coalesce(nullif(left(l.detalhe, 140), ''), 'Abra o LigaZap para ver o lembrete.'), 'lembrete', l.quando, null::uuid, l.quando
   from public.lembretes l
   join public.usuarios u on u.id = l.usuario_id and u.ativo
   join public.empresas em on em.id = l.empresa_id and em.ativa
-  where l.concluido_em is null and l.quando <= now() and l.quando > now() - interval '10 minutes';
+  where l.concluido_em is null and l.quando > now() - interval '10 minutes' and l.quando <= now() + p_ate;
+$$;
+
+-- Avisos que valem AGORA (Web Push e executáveis antigos)
+drop function if exists privado.fn_alertas_pausa_candidatos();
+create or replace function privado.fn_alertas_pausa_candidatos()
+returns table (usuario_id uuid, chave text, titulo text, corpo text, tag text, quando timestamptz, escala_id uuid)
+language sql stable set search_path = '' as $$
+  select c.usuario_id, c.chave, c.titulo, c.corpo, c.tag, c.quando, c.escala_id
+  from privado.fn_alertas_pausa_agenda(interval '0') c;
 $$;
 
 -- Web Push: só LEMBRETES (o aviso de pausa é exclusivo do alerta do computador). Quem tem inscrição e NÃO está com
@@ -2925,12 +2935,21 @@ begin
                            where c.usuario_id = v_u.id and c.tag in ('pausa-previa', 'pausa-escala', 'lembrete')
                            union all
                            -- Executável antigo: pede a atualização uma vez por dia (aparece como lembrete em qualquer versão)
-                           select jsonb_build_object('chave', 'atualizar:1.3.2:' || (now() at time zone v_em.fuso)::date, 'tag', 'lembrete',
+                           select jsonb_build_object('chave', 'atualizar:1.4.0:' || (now() at time zone v_em.fuso)::date, 'tag', 'lembrete',
                                     'titulo', 'Atualize o alerta de pausa',
-                                    'corpo', 'Há uma nova versão do alerta de pausa. No LigaZap, abra Configurações → Minhas preferências → Alerta de pausa '
-                                             || 'no computador, baixe o programa novamente e abra o arquivo baixado.',
+                                    'corpo', 'Há uma nova versão do alerta de pausa, com avisos no horário exato e atualização automática. No LigaZap, abra '
+                                             || 'Configurações → Minhas preferências → Alerta de pausa no computador → Baixar o alerta configurado. Depois, '
+                                             || 'clique com o botão direito neste ícone → Sair e abra o arquivo baixado.',
                                     'quando', now()), now()
-                           where privado.fn_versao_antiga(p_versao, '1.3.2')) x), '[]'::jsonb));
+                           where privado.fn_versao_antiga(p_versao, '1.4.0')) x), '[]'::jsonb),
+    -- Avisos dos próximos 15 minutos com o momento exato ("disparo"): o executável 1.4.0 ou mais novo mostra cada um no
+    -- segundo certo pelo próprio relógio (corrigido por "agora"), sem esperar a consulta seguinte (a cada 20 s)
+    'proximos', coalesce((select jsonb_agg(jsonb_build_object('chave', c.chave, 'titulo', c.titulo, 'corpo', c.corpo, 'tag', c.tag,
+                                                              'quando', c.quando, 'disparo', c.disparo,
+                                                              'escala_id', case when v_em.pausas_ativas then c.escala_id end,
+                                                              'escala_adiar', c.escala_id) order by c.disparo)
+                          from privado.fn_alertas_pausa_agenda(interval '15 minutes') c
+                          where c.usuario_id = v_u.id and c.disparo > now()), '[]'::jsonb));
 end $$;
 
 -- Botões da janela do executável: "Iniciar pausa agora" e "Adiar 5 min" na pausa da escala da própria pessoa.
@@ -7592,16 +7611,16 @@ create policy pausas_registro_select on public.pausas_registro for select to aut
 create policy presencas_select on public.presencas for select to authenticated
   using (empresa_id = (select privado.fn_empresa_atual()));
 
--- ESCALA DE PAUSAS: a equipe vê (para combinar horários); gestor e administrador montam
+-- ESCALA DE PAUSAS: a equipe vê (para combinar horários); a liderança (supervisor, gestor e administrador) monta
 create policy pausas_escala_select on public.pausas_escala for select to authenticated
   using (empresa_id = (select privado.fn_empresa_atual()));
 create policy pausas_escala_insert on public.pausas_escala for insert to authenticated
-  with check (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_pode_configurar()));
+  with check (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_gestor()));
 create policy pausas_escala_update on public.pausas_escala for update to authenticated
-  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_pode_configurar()))
+  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_gestor()))
   with check (empresa_id = (select privado.fn_empresa_atual()));
 create policy pausas_escala_delete on public.pausas_escala for delete to authenticated
-  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_pode_configurar()));
+  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_is_gestor()));
 
 -- SINAIS: toda a equipe da empresa (só id + status, sem dados do cliente)
 create policy sinais_select on public.atendimentos_sinais for select to authenticated

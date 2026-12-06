@@ -46,6 +46,16 @@ function quandoTexto(iso) {
 }
 
 const pendentes = () => lembretes.filter((l) => !l.concluido_em);
+
+// Alerta no segundo exato do lembrete (além da conferência a cada 15 s, que cobre relógio mudado e aba suspensa)
+let timerExato = null;
+function agendarExato() {
+  clearTimeout(timerExato);
+  const agora = Date.now();
+  const futuros = pendentes().map((l) => new Date(l.quando).getTime()).filter((t) => t > agora);
+  if (!futuros.length) return;
+  timerExato = setTimeout(verificarVencidos, Math.min(Math.min(...futuros) - agora + 50, 6 * 3600000));
+}
 const atrasado = (l) => !l.concluido_em && new Date(l.quando) < new Date();
 const deHoje = (l) => { const d = new Date(l.quando); return d >= inicioDoDia() && d < fimDoDia(); };
 const ordenar = (lista) => lista.sort((a, b) => (ORDEM_URG[a.urgencia] - ORDEM_URG[b.urgencia]) || new Date(a.quando) - new Date(b.quando));
@@ -106,6 +116,7 @@ async function carregar() {
   if (error) return;
   lembretes = data ?? [];
   renderizar();
+  agendarExato();
   verificarVencidos();
 }
 
@@ -242,6 +253,7 @@ async function cliqueLista(ev) {
 
 // ---------------------------------------------------------------- alerta na hora marcada
 async function verificarVencidos() {
+  agendarExato();
   // Outro alerta central (ex.: pausa) pode ter substituído o deste lembrete: libera para avisar de novo depois
   if (alertando && document.getElementById('alerta-central')) return;
   alertando = null;
@@ -265,7 +277,7 @@ async function verificarVencidos() {
       { rotulo: 'Adiar 5 min', fn: async () => { await adiar(vencido.id, '5'); fechar(); } },
       { rotulo: 'Ver lembretes', fn: () => { ctx.irParaLembretes(); fechar(); } },
     ],
-    tagDesktop: 'lembrete', pausa: false,
+    tagDesktop: 'lembrete', pausa: false, som: 'lembrete',
   });
 }
 

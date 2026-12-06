@@ -1,6 +1,6 @@
 # LigaZap-Alerta-Pausa.exe
 
-Programa pequeno (cerca de 150 KB, sem instalador) e **único aviso de pausa do LigaZap**: o site não alerta mais a pausa.
+Programa pequeno (cerca de 400 KB com os sons, sem instalador) e **único aviso de pausa do LigaZap**: o site não alerta mais a pausa.
 Roda na bandeja do Windows, perto do relógio, e **não depende do navegador**. Por isso o aviso aparece com a aba
 minimizada, com o navegador fechado ou com as notificações do navegador bloqueadas.
 
@@ -23,8 +23,25 @@ igual a N não recebe o aviso antes do fim, só o do limite.
 Chaves da empresa (1.2.0): o estado traz `alertas_ativos` e `pausas_ativas`. Alertas desativados = o .exe não conta a pausa
 nem avisa a escala, só lembretes (a bandeja e **Situação** informam). Pausas desativadas = o horário da escala chega com
 **Estou ciente** e **Adiar 5 minutos**, sem **Iniciar pausa agora** (o servidor manda a escala em `escala_adiar`, então nem as
-versões antigas oferecem iniciar). Executável abaixo da 1.3.2 recebe, uma vez por dia, o aviso "Atualize o alerta de pausa".
+versões antigas oferecem iniciar). Executável abaixo da 1.4.0 recebe, uma vez por dia, o aviso "Atualize o alerta de pausa".
 Padrão dos botões (1.3.0): a ação principal vem primeiro, em destaque; avisos informativos usam **Estou ciente**.
+
+## Novidades da 1.4.0
+
+- **Horário exato:** além de `alertas` (o que já vale agora), o estado traz `proximos`: os avisos dos próximos 15 minutos com
+  `disparo` (momento exato). O .exe confere a lista a cada segundo pelo próprio relógio, corrigido pelo `agora` do servidor
+  (medido no meio do caminho entre o pedido e a resposta), e mostra cada aviso no segundo certo, sem esperar a consulta de 20 s.
+  Passados 2 min (lembrete, 10 min) o aviso não sai mais atrasado. Já em pausa, o horário da pausa não avisa.
+- **Sons por tipo** (`recursos/*.wav`, os mesmos de `som/` do site, gerados por síntese): prévia e horário da pausa = `pausa.wav`
+  (sino); lembrete = `lembrete.wav` (marimba); fim próximo, excedido e demais = `aviso.wav` (bipes).
+- **Download já configurado:** o painel baixa `agente/LigaZap-Alerta-Pausa.exe` e acrescenta no fim
+  `\r\nLIGAZAP-CONFIG:<base64 do json>:LIGAZAP-FIM\r\n` (`Embutida`). Ao abrir, o .exe importa (cifra por DPAPI), copia para
+  `%LOCALAPPDATA%\LigaZap` **sem** esse trecho, abre a cópia instalada com `--origem <arquivo>` e ela apaga o arquivo baixado.
+- **Atualização automática** (`Atualizacao`): 2 min depois de abrir e a cada 6 h, lê `agente/versao.json` no mesmo site do painel
+  (só https, sem redirecionamento), baixa o .exe (até 8 MB), confere o SHA-256 publicado e abre o novo. O novo vê a versão
+  aberta em `%APPDATA%\LigaZap\em-execucao.txt`, grava `trocar-versao.txt`, a antiga fecha e o novo assume e se instala.
+  Nunca com uma janela de aviso aberta. Abrir manualmente um .exe mais novo faz a mesma troca; com a 1.3.x aberta, a pessoa
+  sai pelo ícone uma última vez.
 
 ## Como funciona
 
@@ -67,7 +84,8 @@ Botões da janela:  POST /api/agente-pausa  {"acao": "iniciar" | "adiar", "escal
 | `%LOCALAPPDATA%\LigaZap\alerta-pausa.log` | Registro curto (até 200 KB), sem token e sem dados de paciente |
 | `HKCU\...\Run\LigaZapAlertaPausa` | Liga com o Windows (desligável no menu do ícone) |
 
-O `ligazap-alerta.json` baixado é apagado assim que o .exe o importa.
+O `ligazap-alerta.json` baixado é apagado assim que o .exe o importa; o .exe baixado já configurado é apagado pela cópia instalada.
+`%LOCALAPPDATA%\LigaZap\atualizacao\` guarda o download da atualização automática (apagado depois da troca).
 
 ## Entrega pelo LigaZap
 

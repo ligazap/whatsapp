@@ -904,16 +904,22 @@
       <div class="modal-corpo space-y-4 max-h-[72vh] overflow-y-auto">
         <div id="agente-situacao" class="agente-situacao"></div>
         <ol class="agente-passos">
-          <li><b>Baixe o alerta</b> (uma vez por computador).
-            <div class="mt-1.5"><a class="btn btn-secundario btn-sm" href="agente/LigaZap-Alerta-Pausa.exe" download>Baixar LigaZap-Alerta-Pausa.exe</a></div>
+          <li><b>Baixe o alerta já configurado para você</b> (uma vez por computador).
+            <div class="mt-1.5"><button id="btn-baixar-agente" type="button" class="btn btn-primario btn-sm">Baixar o alerta configurado</button></div>
             <small id="agente-versao" class="block text-suave mt-1 break-all"></small>
-            <small class="block text-suave">O Windows pode mostrar "O Windows protegeu o computador": clique em <b>Mais informações → Executar assim mesmo</b>.</small></li>
-          <li><b>Gere a configuração deste computador.</b> Baixa o arquivo <code>ligazap-alerta.json</code>, que liga o alerta ao seu usuário.
-            <div class="mt-1.5"><button id="btn-gerar-agente" type="button" class="btn btn-primario btn-sm">Gerar e baixar a configuração</button></div>
-            <small class="block text-suave mt-1">O arquivo funciona como uma senha do alerta: não envie a ninguém. Ele só permite ver o estado da sua pausa, não abre conversas nem dados de pacientes.</small></li>
-          <li><b>Abra o LigaZap-Alerta-Pausa.exe.</b> Ele acha a configuração em Downloads, guarda cifrada para o seu usuário do Windows, apaga o arquivo e fica no relógio do Windows (ícone do LigaZap). Liga sozinho quando o Windows inicia.
-            <small class="block text-suave mt-1">Para conferir: botão direito no ícone → <b>Testar o alerta</b>.</small></li>
+            <small class="block text-suave">O arquivo já vem ligado ao seu usuário e funciona como uma senha do alerta: não envie a ninguém. Ele só permite ver o estado da sua pausa, não abre conversas nem dados de pacientes.</small></li>
+          <li><b>Abra o arquivo baixado</b> (LigaZap-Alerta-Pausa.exe). Pronto: ele se instala para o seu usuário do Windows, guarda a configuração cifrada, apaga o arquivo baixado e fica no relógio do Windows (ícone do LigaZap). Liga sozinho quando o Windows inicia.
+            <small class="block text-suave mt-1">O Windows pode mostrar "O Windows protegeu o computador": clique em <b>Mais informações → Executar assim mesmo</b>. Para conferir: botão direito no ícone → <b>Testar o alerta</b>.</small></li>
+          <li><b>Atualizações são automáticas.</b> O alerta confere a versão nova a cada 6 horas, baixa do site do LigaZap, confere a assinatura (SHA-256) e troca sozinho, sem pedir nada. Nunca no meio de um aviso.</li>
         </ol>
+        <details class="text-sm">
+          <summary class="cursor-pointer text-suave">Outra forma: programa e configuração separados</summary>
+          <div class="mt-2 space-y-1.5">
+            <a class="btn btn-secundario btn-sm" href="agente/LigaZap-Alerta-Pausa.exe" download>Baixar só o programa</a>
+            <button id="btn-gerar-agente" type="button" class="btn btn-secundario btn-sm">Baixar só a configuração (.json)</button>
+            <small class="block text-suave">Abra o programa com o arquivo <code>ligazap-alerta.json</code> na mesma pasta (Downloads), ou use "Trocar a configuração..." no ícone do alerta.</small>
+          </div>
+        </details>
         <div><p class="rotulo">Seus computadores</p><div id="lista-agentes-pausa" class="space-y-1.5"></div></div>
       </div>
     </div>
@@ -1315,6 +1321,15 @@
           <section class="config-bloco">
             <div class="config-bloco-topo"><h5>Lembretes e pausas</h5></div>
             <div class="pref-lista">
+              <div class="pref-linha">
+                <span class="pref-icone" data-icone="musica" data-icone-classe="w-5 h-5"></span>
+                <div class="pref-texto"><b>Sons de alerta</b><p>Cada alerta tem o seu som e toca mesmo com os sons de mensagens desativados: <b>pausa</b> (sino), <b>lembrete</b> (marimba) e <b>aviso</b> urgente (bipes). O alerta de pausa no computador usa os mesmos sons.</p></div>
+                <div class="flex flex-wrap gap-1.5 justify-end">
+                  <button type="button" class="btn btn-secundario btn-sm" data-ouvir-som="pausa">Ouvir pausa</button>
+                  <button type="button" class="btn btn-secundario btn-sm" data-ouvir-som="lembrete">Ouvir lembrete</button>
+                  <button type="button" class="btn btn-secundario btn-sm" data-ouvir-som="aviso">Ouvir aviso</button>
+                </div>
+              </div>
               <div class="pref-linha" id="linha-push">
                 <span class="pref-icone" data-icone="alarme" data-icone-classe="w-5 h-5"></span>
                 <div class="pref-texto"><b>Lembretes com o LigaZap fechado</b><p>Os seus lembretes aparecem mesmo com a aba fechada (o navegador precisa estar aberto em segundo plano).</p></div>
@@ -1459,7 +1474,7 @@
             <div class="config-bloco-topo"><h5>O que cada função faz</h5></div>
             <ul class="funcoes-lista">
               <li><b>Operador</b><span>Atende as próprias conversas e a fila das suas equipes, entra em pausa, marca consultas e cria lembretes. Com um <b>perfil de permissão</b> (abaixo) pode ganhar extras, como relatórios ou respostas rápidas.</span></li>
-              <li><b>Supervisor</b><span>Acompanha a operação: vê todas as filas e conversas, transfere, encerra e reabre conversas de outros, painel de supervisão (TV), relatórios da empresa, equipe em pausa (estender ou encerrar a pausa) e membros das equipes.</span></li>
+              <li><b>Supervisor</b><span>Acompanha a operação: vê todas as filas e conversas, transfere, encerra e reabre conversas de outros, painel de supervisão (TV), relatórios da empresa, <b>escala de pausas</b> (horário de cada operador), equipe em pausa (estender ou encerrar a pausa) e membros das equipes.</span></li>
               <li><b>Gestor</b><span>Tudo do supervisor e configura a operação: respostas rápidas, motivos, variáveis, etiquetas, equipes, pausas e escala, alertas de pausa, horários, feriados, mensagens automáticas, automações e agenda.</span></li>
               <li><b>Administrador</b><span>Acesso total: usuários, convites e funções, canais e modelos do WhatsApp, custos da Meta, dados da empresa, privacidade (LGPD), integração, saída por inatividade, situação do sistema e histórico.</span></li>
             </ul>
@@ -1481,7 +1496,7 @@
           <label class="rotulo" for="convite-funcao">Função</label>
           <select id="convite-funcao" class="campo">
             <option value="atendente">Operador (atende as próprias conversas e as filas das equipes)</option>
-            <option value="supervisor">Supervisor (acompanha filas, pausas, transferências e relatórios)</option>
+            <option value="supervisor">Supervisor (acompanha filas, monta a escala de pausas, transfere e vê relatórios)</option>
             <option value="gestor">Gestor (supervisor + configura a operação: respostas, equipes, escala, horários)</option>
             <option value="admin">Administrador (acesso total: usuários, canais, custos e segurança)</option>
           </select>
@@ -1525,14 +1540,14 @@
           <header class="config-topo">
             <div><h4>Controles de Pausas</h4><p>Motivos que o atendente escolhe ao clicar em <span data-icone="pausa" data-icone-classe="ic ic-so"></span> (ex.: Almoço, Lanche). Defina quanto tempo cada pausa pode durar e em que horário pode ser usada.
               Durante a pausa, o atendente não recebe conversas da fila.</p></div>
-            <span class="config-quem" title="Quem pode alterar esta seção">Configuram: administrador e gestor · Acompanham: supervisor</span>
+            <span class="config-quem" title="Quem pode alterar esta seção">Cadastro e chaves: administrador e gestor · Escala: supervisor, gestor e administrador</span>
           </header>
           <section class="config-bloco">
             <div id="controle-pausas" class="controle-mestre" data-controle="pausas"></div>
           </section>
-          <p id="pausas-somente-leitura" class="config-alerta hidden"><span data-icone="info" data-icone-classe="ic"></span>Você acompanha as pausas: vê o cadastro e a escala,
-            <b>dispensa a pausa de hoje</b> de alguém e, em <b>Equipe em pausa</b> (lista de conversas), <b>estende ou encerra</b> a pausa em andamento. Mudar o cadastro,
-            a escala e os avisos é com o gestor ou o administrador.</p>
+          <p id="pausas-somente-leitura" class="config-alerta hidden"><span data-icone="info" data-icone-classe="ic"></span>Você controla os horários de pausa da equipe: <b>monta e edita a escala</b> de cada operador (abaixo),
+            <b>dispensa a pausa de hoje</b> de alguém e, em <b>Equipe em pausa</b> (lista de conversas), <b>estende ou encerra</b> a pausa em andamento. Criar ou mudar
+            os tipos de pausa, ativar/desativar e os tempos dos avisos é com o gestor ou o administrador.</p>
           <section id="bloco-como-comecar" class="config-bloco hidden">
             <div class="config-bloco-topo flex items-start justify-between gap-3"><div><h5>Como começar</h5>
               <p>Os passos para a pausa funcionar do jeito certo. Cada um fica marcado quando estiver feito.</p></div>
@@ -1561,8 +1576,8 @@
           </section>
           <section class="config-bloco">
             <div class="config-bloco-topo"><h5>Escala de pausas por atendente</h5>
-              <p>Defina o horário de cada pessoa para cada pausa, para que a equipe não pare toda ao mesmo tempo. Na hora marcada, o atendente recebe o
-                <b>alerta de pausa no computador</b> (se os alertas estiverem ativados em Controles de Alertas), mesmo com as pausas do LigaZap desativadas. Com escala, a pausa só pode ser iniciada de 10 minutos antes até o fim do horário marcado
+              <p>Defina o horário de cada pessoa para cada pausa, para que a equipe não pare toda ao mesmo tempo. Quem monta: <b>supervisor, gestor e administrador</b>.
+                O atendente recebe o <b>alerta de pausa no computador</b> antes (aviso prévio, padrão 10 minutos) e no minuto exato do horário marcado (se os alertas estiverem ativados em Controles de Alertas), mesmo com as pausas do LigaZap desativadas. Com escala, a pausa só pode ser iniciada de 10 minutos antes até o fim do horário marcado
                 (sem escala, vale o horário geral da pausa acima).</p></div>
             <form id="form-escala" class="escala-form">
               <label class="text-xs text-suave">Atendente<select id="escala-usuario" class="campo campo-sm mt-0.5"></select></label>

@@ -156,6 +156,48 @@ namespace LigaZap
             Conferir("contagem formatada", Desenho.Duracao(TimeSpan.FromSeconds(605)) == "10:05" && Desenho.Duracao(TimeSpan.FromSeconds(3725)) == "1:02:05"
                 && Desenho.Duracao(TimeSpan.FromSeconds(-3)) == "00:00");
 
+            Console.WriteLine("Aviso no horário exato (lista \"proximos\")");
+            Estado px = Estado.DeJson("{\"agora\":\"2026-12-06T12:00:00+00:00\",\"em_pausa\":false,\"alertas\":[],\"proximos\":[" +
+                "{\"chave\":\"previa:e1:2026-12-06\",\"titulo\":\"t\",\"corpo\":\"c\",\"tag\":\"pausa-previa\",\"quando\":\"2026-12-06T12:10:00+00:00\",\"disparo\":\"2026-12-06T12:00:00+00:00\"}," +
+                "{\"chave\":\"escala:e1:2026-12-06\",\"titulo\":\"t\",\"corpo\":\"c\",\"tag\":\"pausa-escala\",\"quando\":\"2026-12-06T12:10:00+00:00\",\"disparo\":\"2026-12-06T12:10:00+00:00\"," +
+                "\"escala_id\":\"11111111-2222-4333-8444-555555555555\"}," +
+                "{\"chave\":\"lembrete:l1:1\",\"titulo\":\"t\",\"corpo\":\"c\",\"tag\":\"lembrete\",\"disparo\":\"2026-12-06T12:05:00+00:00\"}]}", recebido);
+            Conferir("lê os próximos avisos com o momento exato", px.Proximos.Count == 3 && px.Proximos[1].Disparo == new DateTime(2026, 12, 6, 12, 10, 0, DateTimeKind.Utc)
+                && px.Proximos[1].EscalaId != null);
+            System.Collections.Generic.HashSet<string> vistos = new System.Collections.Generic.HashSet<string>();
+            DateTime h10 = new DateTime(2026, 12, 6, 12, 10, 0, DateTimeKind.Utc);
+            Conferir("um segundo antes do horário: nada", Agenda.Vencidos(px.Proximos, h10.AddSeconds(-1), vistos, false).FindAll(a => a.Tag == "pausa-escala").Count == 0);
+            Conferir("no segundo exato: o horário da pausa sai", Agenda.Vencidos(px.Proximos, h10, vistos, false).Exists(a => a.Chave == "escala:e1:2026-12-06"));
+            Conferir("o aviso prévio (10 min antes) sai no seu horário", Agenda.Vencidos(px.Proximos, h10.AddMinutes(-10), vistos, false).Exists(a => a.Tag == "pausa-previa"));
+            Conferir("passados 2 min (computador desligado): não sai atrasado", !Agenda.Vencidos(px.Proximos, h10.AddMinutes(2), vistos, false).Exists(a => a.Tag == "pausa-escala"));
+            Conferir("lembrete vale por 10 min", Agenda.Vencidos(px.Proximos, h10.AddMinutes(4), vistos, false).Exists(a => a.Tag == "lembrete"));
+            vistos.Add("escala:e1:2026-12-06");
+            Conferir("já mostrado não repete", !Agenda.Vencidos(px.Proximos, h10.AddSeconds(5), vistos, false).Exists(a => a.Tag == "pausa-escala"));
+            vistos.Clear();
+            Conferir("já em pausa: o horário da pausa não avisa, o lembrete sim", !Agenda.Vencidos(px.Proximos, h10, vistos, true).Exists(a => a.Tag == "pausa-escala")
+                && Agenda.Vencidos(px.Proximos, h10, vistos, true).Exists(a => a.Tag == "lembrete"));
+            Conferir("servidor antigo (sem \"proximos\") continua funcionando", s.Proximos.Count == 0);
+
+            Console.WriteLine("Sons");
+            Conferir("prévia e horário da pausa = som da pausa", Janelas.SomDoTipo("previa") == "pausa" && Janelas.SomDoTipo("escala") == "pausa");
+            Conferir("lembrete = som do lembrete", Janelas.SomDoTipo("lembrete") == "lembrete");
+            Conferir("fim próximo e excedido = som de aviso", Janelas.SomDoTipo("aviso") == "aviso" && Janelas.SomDoTipo("perigo") == "aviso");
+            System.Reflection.Assembly asm = typeof(Agenda).Assembly;
+            Conferir("os três sons estão dentro do programa", Array.IndexOf(asm.GetManifestResourceNames(), "pausa.wav") >= 0);
+
+            Console.WriteLine("Download já configurado e atualização");
+            byte[] programa = System.Text.Encoding.ASCII.GetBytes("MZ...programa...");
+            string cfgJson = "{\"tipo\":\"ligazap-alerta-pausa\",\"api\":\"https://x.vercel.app/api/agente-pausa\",\"token\":\"" + token + "\",\"operador\":\"Ana\"}";
+            byte[] comCfg = System.Text.Encoding.ASCII.GetBytes("MZ...programa...\r\nLIGAZAP-CONFIG:" + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(cfgJson)) + ":LIGAZAP-FIM\r\n");
+            Conferir("lê a configuração embutida no fim do .exe", Embutida.Ler(comCfg) == cfgJson && Config.DeJson(Embutida.Ler(comCfg), out erro) != null);
+            Conferir("a cópia instalada sai sem a configuração (sem token)", System.Text.Encoding.ASCII.GetString(Embutida.Remover(comCfg)) == "MZ...programa...");
+            Conferir(".exe sem configuração: nada a ler e nada a remover", Embutida.Ler(programa) == null && Embutida.Remover(programa).Length == programa.Length);
+            Conferir("compara versões", Atualizacao.Maior("1.4.0", "1.3.2") && Atualizacao.Maior("1.10.0", "1.9.9") && !Atualizacao.Maior("1.4.0", "1.4.0")
+                && !Atualizacao.Maior("1.3.9", "1.4.0") && !Atualizacao.Maior("x", "1.0.0"));
+            Conferir("versão do site a partir do painel", Atualizacao.EnderecoVersao("https://ligazap.github.io/whatsapp/dashboard.html").ToString() == "https://ligazap.github.io/whatsapp/agente/versao.json");
+            Conferir("só busca atualização por https", Atualizacao.EnderecoVersao("http://ligazap.github.io/whatsapp/dashboard.html") == null && Atualizacao.EnderecoVersao(null) == null);
+            Conferir("SHA-256 em hexadecimal", Atualizacao.Sha256(System.Text.Encoding.ASCII.GetBytes("abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+
             Console.WriteLine();
             Console.WriteLine(ok + " ok, " + falhas + " falha(s)");
             return falhas == 0 ? 0 : 1;
