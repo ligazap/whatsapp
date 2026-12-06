@@ -4,6 +4,7 @@
  * verificação de sessão e leitura do perfil (tabela public.usuarios).
  */
 import { supabase } from './supabase-client.js';
+import { limparSessaoTela } from './sessao-tela.js';
 
 /** URL da pasta atual — funciona em domínio próprio e em usuario.github.io/repositorio/. */
 export function urlBase() {
@@ -117,6 +118,7 @@ export async function definirStatusOnline(online) {
 }
 
 export async function logout() {
+  limparSessaoTela();
   try { await definirStatusOnline(false); } catch { /* segue mesmo assim */ }
   await supabase.auth.signOut();
   location.replace('index.html');

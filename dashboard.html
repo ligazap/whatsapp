@@ -1466,17 +1466,62 @@
 
         <div data-painel-config="equipe" class="config-painel hidden">
           <header class="config-topo">
-            <div><h4>Usuários e convites</h4><p>Quem acessa o LigaZap e com qual função. Cada função tem tudo o que a anterior tem, e mais um pouco.</p></div>
+            <div><h4>Usuários e convites</h4><p>Quem acessa o LigaZap e com qual função. As funções vão do nível 1 ao 4: cada uma tem tudo o que a anterior tem e mais as permissões listadas.</p></div>
             <span class="config-quem" title="Quem pode alterar esta seção">Altera: administrador</span>
           </header>
           <div id="licenca-resumo" class="licenca-resumo hidden" role="status"></div>
           <section class="config-bloco">
             <div class="config-bloco-topo"><h5>O que cada função faz</h5></div>
             <ul class="funcoes-lista">
-              <li><b>Operador</b><span>Atende as próprias conversas e a fila das suas equipes, entra em pausa, marca consultas e cria lembretes. Com um <b>perfil de permissão</b> (abaixo) pode ganhar extras, como relatórios ou respostas rápidas.</span></li>
-              <li><b>Supervisor</b><span>Acompanha a operação: vê todas as filas e conversas, transfere, encerra e reabre conversas de outros, painel de supervisão (TV), relatórios da empresa, <b>escala de pausas</b> (horário de cada operador), equipe em pausa (estender ou encerrar a pausa) e membros das equipes.</span></li>
-              <li><b>Gestor</b><span>Tudo do supervisor e configura a operação: respostas rápidas, motivos, variáveis, etiquetas, equipes, pausas e escala, alertas de pausa, horários, feriados, mensagens automáticas, automações e agenda.</span></li>
-              <li><b>Administrador</b><span>Acesso total: usuários, convites e funções, canais e modelos do WhatsApp, custos da Meta, dados da empresa, privacidade (LGPD), integração, saída por inatividade, situação do sistema e histórico.</span></li>
+              <li>
+                <div class="funcao-topo"><b>Operador</b><small>Nível 1</small></div>
+                <p class="funcao-base">Atende os pacientes.</p>
+                <ul>
+                  <li>Assume conversas da fila das suas equipes e da fila geral</li>
+                  <li>Responde, transfere, encerra e reabre os próprios atendimentos</li>
+                  <li>Inicia conversas e agenda mensagens com modelo aprovado</li>
+                  <li>Cadastra contatos, faz anotações, marca consultas e cria lembretes</li>
+                  <li>Entra em pausa e recebe os alertas da escala</li>
+                </ul>
+                <p class="funcao-extra">Um <b>perfil de permissão</b> (abaixo) pode liberar extras: todas as filas, relatórios, envio em massa, contatos, respostas rápidas e painel de supervisão.</p>
+              </li>
+              <li>
+                <div class="funcao-topo"><b>Supervisor</b><small>Nível 2</small></div>
+                <p class="funcao-base">Tudo do operador, e lidera a operação:</p>
+                <ul>
+                  <li>Vê todas as filas e conversas da empresa</li>
+                  <li>Transfere, encerra e reabre conversas de outros</li>
+                  <li>Relatórios da empresa e painel de supervisão (TV)</li>
+                  <li>Agendamento em massa, grupos de contatos e <span class="whitespace-nowrap">opt-out</span></li>
+                  <li>Membros das equipes e escala de pausas</li>
+                  <li>Estende, encerra ou dispensa a pausa de alguém</li>
+                </ul>
+                <p class="funcao-extra">Não altera respostas rápidas nem as configurações da operação.</p>
+              </li>
+              <li>
+                <div class="funcao-topo"><b>Gestor</b><small>Nível 3</small></div>
+                <p class="funcao-base">Tudo do supervisor, e configura a operação:</p>
+                <ul>
+                  <li>Respostas rápidas, etiquetas, motivos e variáveis</li>
+                  <li>Equipes: criar, renomear, mudar a cor e apagar</li>
+                  <li>Horários de atendimento e feriados</li>
+                  <li>Controles de pausas e de alertas</li>
+                  <li>Mensagens automáticas e automações</li>
+                  <li>Agenda e assistente virtual</li>
+                </ul>
+              </li>
+              <li>
+                <div class="funcao-topo"><b>Administrador</b><small>Nível 4</small></div>
+                <p class="funcao-base">Tudo do gestor, e responde pela conta:</p>
+                <ul>
+                  <li>Usuários, convites, funções e perfis de permissão</li>
+                  <li>Dados da empresa, primeiros passos, pacotes e backup</li>
+                  <li>Canais, modelos do WhatsApp e custos da Meta</li>
+                  <li>Integração da agenda com outro sistema</li>
+                  <li>Privacidade (LGPD): exportar e anonimizar dados</li>
+                  <li>Saída por inatividade, situação do sistema e histórico</li>
+                </ul>
+              </li>
             </ul>
           </section>
           <div class="config-grade">
@@ -1496,9 +1541,9 @@
           <label class="rotulo" for="convite-funcao">Função</label>
           <select id="convite-funcao" class="campo">
             <option value="atendente">Operador (atende as próprias conversas e as filas das equipes)</option>
-            <option value="supervisor">Supervisor (acompanha filas, monta a escala de pausas, transfere e vê relatórios)</option>
-            <option value="gestor">Gestor (supervisor + configura a operação: respostas, equipes, escala, horários)</option>
-            <option value="admin">Administrador (acesso total: usuários, canais, custos e segurança)</option>
+            <option value="supervisor">Supervisor (operador + todas as filas, relatórios e escala de pausas)</option>
+            <option value="gestor">Gestor (supervisor + configura a operação: respostas, equipes, horários)</option>
+            <option value="admin">Administrador (gestor + usuários, canais, custos e segurança)</option>
           </select>
         </div>
         <p id="erro-convite" class="erro hidden" role="alert"></p>

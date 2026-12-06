@@ -1992,10 +1992,20 @@ a.rail-btn { text-decoration: none; }
 }
 
 /* Configurações → Usuários: o que cada função faz */
-.funcoes-lista { display: grid; gap: .5rem; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
-.funcoes-lista li { padding: .6rem .75rem; border-radius: 10px; border: 1px solid rgb(var(--cor-borda)); font-size: .8rem; line-height: 1.4; }
-.funcoes-lista li > b { display: block; font-size: .85rem; margin-bottom: .2rem; color: rgb(var(--cor-destaque)); }
-.funcoes-lista li > span { color: rgb(var(--cor-suave)); }
+.funcoes-lista { display: grid; gap: .5rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); }
+.funcoes-lista > li { display: flex; flex-direction: column; gap: .35rem; min-width: 0; padding: .65rem .8rem;
+  border-radius: 10px; border: 1px solid rgb(var(--cor-borda)); font-size: .78rem; line-height: 1.4; overflow-wrap: anywhere; }
+.funcoes-lista .funcao-topo { display: flex; align-items: baseline; justify-content: space-between; gap: .5rem; }
+.funcoes-lista .funcao-topo b { font-size: .88rem; color: rgb(var(--cor-destaque)); }
+.funcoes-lista .funcao-topo small { flex: none; font-size: .68rem; font-weight: 600; padding: 1px 7px; border-radius: 999px;
+  background: rgb(var(--cor-elevado)); color: rgb(var(--cor-suave)); }
+.funcoes-lista .funcao-base { font-weight: 600; color: rgb(var(--cor-texto)); }
+.funcoes-lista > li > ul { display: grid; gap: .2rem; color: rgb(var(--cor-suave)); }
+.funcoes-lista > li > ul > li { position: relative; padding-left: .85rem; }
+.funcoes-lista > li > ul > li::before { content: ""; position: absolute; left: .15rem; top: .55em; width: 4px; height: 4px;
+  border-radius: 999px; background: rgb(var(--cor-destaque)); }
+.funcoes-lista .funcao-extra { margin-top: auto; padding-top: .35rem; border-top: 1px dashed rgb(var(--cor-borda));
+  font-size: .72rem; color: rgb(var(--cor-suave)); }
 .controle-mestre { flex-wrap: wrap; }
 .controle-mestre .controle-quem { flex-basis: 100%; margin-top: 0; font-size: .75rem; }
 

@@ -627,3 +627,11 @@ select jobname, schedule, active from cron.job;
   versão aberta por `trocar-versao.txt`. Versão mínima 1.4.0 (SQL e `VERSAO_ATUAL_AGENTE`). **Escala de pausas = liderança**
   (`pausas_escala` insert/update/delete com `fn_is_gestor`): o supervisor monta e edita a escala; cadastro, chaves e tempos dos
   avisos continuam com gestor/admin. Plano do produto de agendamento: `docs/PRODUTO-AGENDAMENTO.md`.
+- ✅ **Volta para onde estava e rascunhos** (dez/2026, só front): `js/sessao-tela.js`. Ao atualizar, `restaurarTela()` (fim do `iniciar`
+  em `app.js`) reabre a conversa, o módulo da barra lateral, o filtro Tudo/Não lidas e a seção das Configurações, guardados em
+  `sessionStorage` `ligazap.tela` no `pagehide`/aba escondida. Rascunho por conversa em `localStorage` `ligazap.rascunhos` (por usuário,
+  24 h, até 50; salvo ao digitar, ao inserir resposta rápida e ao trocar de conversa; apagado ao enviar; não aparece com a janela de 24 h
+  fechada). `limparSessaoTela()` no logout e na saída por inatividade (depois disso nada mais é gravado). Atalhos da tela inicial
+  "Em atendimento com você"/"Pacientes em espera" voltam o filtro para Tudo (`aplicarFiltroLista`) e abrem o grupo; a conversa aberta
+  continua visível no filtro "Não lidas". Quadro "O que cada função faz" (Usuários e convites) com níveis 1–4 e listas conferidas no banco.
+

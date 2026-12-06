@@ -8,6 +8,7 @@
 import { supabase } from './supabase-client.js';
 import { definirStatusOnline } from './auth.js';
 import { escaparHtml } from './utils.js';
+import { limparSessaoTela } from './sessao-tela.js';
 
 const CHAVE = 'ligazap.atividade';
 const AVISO_MS = 60 * 1000;
@@ -65,6 +66,7 @@ function esconderAviso() {
 async function sair() {
   if (saindo) return;
   saindo = true;
+  limparSessaoTela();
   try { await definirStatusOnline(false); } catch { /* segue mesmo assim */ }
   try { await supabase.auth.signOut({ scope: 'local' }); } catch { /* segue */ }
   const marca = new URLSearchParams(location.search).get('empresa');

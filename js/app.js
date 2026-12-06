@@ -40,6 +40,7 @@ import * as push from './push.js';
 import { inicializarAtencao, verificarPermissoes } from './atencao.js';
 import { definirEmpresa, modoSemCusto } from './empresa-atual.js';
 import { iniciarInatividade } from './inatividade.js';
+import { lerTela, salvarTela, lerRascunho, guardarRascunho } from './sessao-tela.js';
 import { exportarConversa } from './exportar-conversa.js';
 import { inicializarAjuda, abrirAjuda, temNovidade } from './ajuda.js';
 import { janelaAberta, carregarModelos, preencherSeletor, montarCampos, lerParametros, validarParametros } from './modelos.js';
@@ -207,6 +208,54 @@ async function iniciar() {
   aoMudarAutenticacao((evento) => { if (evento === 'SIGNED_OUT') location.replace('index.html'); });
 
   $('carregamento')?.remove();
+  await restaurarTela();
+}
+
+// ---------------------------------------------------------------------------
+// Ao atualizar a página: volta à mesma tela (módulo, conversa, filtro e Configurações)
+// ---------------------------------------------------------------------------
+const VIEWS = ['atendimentos', 'contatos', 'relatorios', 'agenda', 'lembretes', 'transcricao'];
+
+function telaAtual() {
+  const config = !$('modal-convite')?.classList.contains('hidden')
+    ? document.querySelector('.config-nav [data-config].ativa')?.dataset.config ?? null : null;
+  return {
+    view: viewAtual,
+    atendimento: estado.selecionadoId,
+    filtro: estado.soNaoLidas ? 'nao-lidas' : 'tudo',
+    config,
+  };
+}
+
+/** Guarda a tela e o rascunho da conversa aberta (ao sair, atualizar ou esconder a aba). */
+function guardarEstadoTela() {
+  if (!estado.perfil) return;
+  salvarRascunhoAtual();
+  salvarTela(telaAtual());
+}
+
+async function restaurarTela() {
+  const tela = lerTela();
+  try {
+    if (tela.filtro === 'nao-lidas') aplicarFiltroLista('nao-lidas');
+    if (tela.atendimento && typeof tela.atendimento === 'string') {
+      if (!estado.atendimentos.has(tela.atendimento)) await recarregarAtendimento(tela.atendimento).catch(() => {});
+      if (estado.atendimentos.has(tela.atendimento)) await selecionarAtendimento(tela.atendimento);
+    }
+    if (VIEWS.includes(tela.view) && tela.view !== 'atendimentos') trocarView(tela.view);
+    if (typeof tela.config === 'string' && tela.config) await abrirConfig(tela.config);
+  } catch (e) {
+    console.warn('Não foi possível voltar à tela anterior', e);
+  }
+  window.addEventListener('pagehide', guardarEstadoTela);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) guardarEstadoTela(); });
+}
+
+/** Rascunho da conversa aberta (campo escondido ou travado pela janela de 24 h não conta). */
+function salvarRascunhoAtual() {
+  const input = $('input-mensagem');
+  if (!estado.selecionadoId || !input || input.disabled || $('form-mensagem')?.classList.contains('hidden')) return;
+  guardarRascunho(estado.perfil?.id, estado.selecionadoId, input.value);
 }
 
 function mostrarErroFatal(mensagem) {
@@ -391,7 +440,8 @@ function pertenceAba(a, aba) {
 }
 
 function passaFiltros(a) {
-  if (estado.soNaoLidas && !a.nao_lidas) return false;
+  // A conversa aberta continua na lista mesmo depois de lida (como no WhatsApp Web)
+  if (estado.soNaoLidas && !a.nao_lidas && a.id !== estado.selecionadoId) return false;
   if (estado.filtroDepartamento === 'sem' && a.departamento_id) return false;
   if (estado.filtroDepartamento && estado.filtroDepartamento !== 'sem'
       && a.departamento_id !== estado.filtroDepartamento) return false;
@@ -577,6 +627,17 @@ function atualizarTitulo(todos) {
   document.title = naoLidas ? `(${naoLidas}) ${TITULO_BASE}` : TITULO_BASE;
 }
 
+/** Filtro "Tudo" / "Não lidas" da lista (chips e atalhos da tela inicial). */
+function aplicarFiltroLista(filtro, { renderizar = true } = {}) {
+  estado.soNaoLidas = filtro === 'nao-lidas';
+  document.querySelectorAll('[data-filtro-lista]').forEach((x) => {
+    const ativo = x.dataset.filtroLista === (estado.soNaoLidas ? 'nao-lidas' : 'tudo');
+    x.classList.toggle('ativo', ativo);
+    x.setAttribute('aria-pressed', String(ativo));
+  });
+  if (renderizar) renderizarLista();
+}
+
 /** Abre (expande) um grupo da lista. */
 function trocarAba(grupo) {
   recolhidos.delete(grupo);
@@ -591,6 +652,7 @@ async function selecionarAtendimento(id) {
   const a = estado.atendimentos.get(id);
   if (!a) return;
   const trocou = estado.selecionadoId !== id;
+  if (trocou) salvarRascunhoAtual(); // o rascunho da conversa anterior fica guardado
   estado.selecionadoId = id;
 
   document.body.classList.add('chat-aberto');
@@ -607,8 +669,10 @@ async function selecionarAtendimento(id) {
     limparAnexos();
     renderizarDetalhesContato();
     aplicarVisibilidadeDetalhes();
-    $('input-mensagem').value = '';
-    autoAjustarAltura($('input-mensagem'));
+    const input = $('input-mensagem');
+    // Rascunho guardado desta conversa (some do campo se a janela de 24 h estiver fechada)
+    input.value = input.disabled ? '' : lerRascunho(estado.perfil.id, id);
+    autoAjustarAltura(input);
     carregarAnotacoes(a.contato_id);
     await carregarMensagens(id);
   }
@@ -616,6 +680,7 @@ async function selecionarAtendimento(id) {
 }
 
 function fecharChat() {
+  salvarRascunhoAtual();
   estado.selecionadoId = null;
   estado.mensagens = [];
   document.body.classList.remove('chat-aberto');
@@ -1030,6 +1095,7 @@ async function enviarMensagem(ev) {
 
   input.value = '';
   autoAjustarAltura(input);
+  guardarRascunho(estado.perfil.id, a.id, '');
 
   const { data, error } = await supabase
     .from('mensagens')
@@ -1042,6 +1108,7 @@ async function enviarMensagem(ev) {
   if (error) {
     input.value = texto;
     autoAjustarAltura(input);
+    guardarRascunho(estado.perfil.id, a.id, texto);
     toast(`Não foi possível enviar: ${error.message}`, 'erro');
     return;
   }
@@ -1633,6 +1700,7 @@ function inserirNoCampo(texto, { substituir = false } = {}) {
     input.value = input.value.slice(0, ini) + texto + input.value.slice(input.selectionEnd ?? ini);
   }
   autoAjustarAltura(input);
+  salvarRascunhoAtual();
   input.focus();
 }
 
@@ -1829,7 +1897,7 @@ function vincularEventos() {
 
   const input = $('input-mensagem');
   $('form-mensagem').addEventListener('submit', enviarMensagem);
-  input.addEventListener('input', () => autoAjustarAltura(input));
+  input.addEventListener('input', () => { autoAjustarAltura(input); salvarRascunhoAtual(); });
   document.querySelector('[data-abrir-modelo]')?.addEventListener('click', () => $('btn-modelo').click());
   input.addEventListener('keydown', (ev) => {
     if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); enviarMensagem(); }
@@ -1896,13 +1964,17 @@ function vincularEventos() {
     else if (acao === 'agendadas') abrirAgendadas();
     else if (acao === 'contatos') trocarView('contatos');
     else if (acao === 'buscar') $('busca').focus();
-    else if (grupo === 'naolidas') document.querySelector('[data-filtro-lista="nao-lidas"]')?.click();
-    else if (grupo) document.querySelector(`[data-grupo="${grupo}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    else if (grupo === 'naolidas') aplicarFiltroLista('nao-lidas');
+    else if (grupo) {
+      // "Em atendimento com você" / "Pacientes em espera": volta para "Tudo" (o filtro "Não lidas"
+      // esconderia as conversas do grupo), abre o grupo e rola até ele
+      aplicarFiltroLista('tudo', { renderizar: false });
+      trocarAba(grupo);
+      document.querySelector(`[data-grupo="${grupo}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
   });
   document.querySelectorAll('[data-filtro-lista]').forEach((b) => b.addEventListener('click', () => {
-    estado.soNaoLidas = b.dataset.filtroLista === 'nao-lidas';
-    document.querySelectorAll('[data-filtro-lista]').forEach((x) => x.classList.toggle('ativo', x === b));
-    renderizarLista();
+    aplicarFiltroLista(b.dataset.filtroLista);
   }));
   inicializarCadastros({
     perfil: () => estado.perfil,
