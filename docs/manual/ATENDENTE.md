@@ -1,4 +1,4 @@
-# Manual rápido do atendente
+# Manual rápido do operador (atendente)
 
 **Entrar:** use o link do convite na primeira vez e, depois, o endereço do LigaZap com seu e-mail e senha.
 Ajuda dentro do sistema: botão **?** na barra lateral.

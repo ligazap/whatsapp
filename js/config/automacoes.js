@@ -1,10 +1,10 @@
 /**
  * config/automacoes.js
- * Configurações → Automações (admin):
+ * Configurações → Automações (administrador e gestor):
  *   • encerramento por inatividade (paciente sem responder há N minutos → mensagem + motivo);
  *   • menu de boas-vindas (o paciente escolhe a equipe pelo número);
  *   • distribuição automática da fila para quem está disponível;
- *   • alerta de demora para administradores e supervisores.
+ *   • alerta de demora para administradores, gestores e supervisores.
  * As regras rodam no banco (trigger da mensagem e pg_cron a cada minuto); aqui só se configura.
  */
 import { supabase } from '../supabase-client.js';

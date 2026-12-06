@@ -1,6 +1,6 @@
 /**
  * demora.js
- * Alerta de demora para administradores e supervisores (Configurações → Automações):
+ * Alerta de demora para administradores, gestores e supervisores (Configurações → Automações):
  *   • paciente na fila há mais de N minutos;
  *   • paciente em atendimento esperando resposta da equipe há mais de N minutos.
  * Cada conversa avisa uma vez por espera (volta a avisar se a espera recomeçar). Só o nome do

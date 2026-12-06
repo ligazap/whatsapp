@@ -1,12 +1,13 @@
 /**
  * pausas.js
  * Sistema de pausas do atendente:
- *   • Configurações → Pausas (admin e supervisor): criar, editar, ativar/desativar e excluir, com
+ *   • Configurações → Controles de Pausas (administrador e gestor configuram; o supervisor acompanha, dispensa a pausa
+ *     do dia e estende/encerra a pausa em andamento): criar, editar, ativar/desativar e excluir, com
  *     duração limite e janela de horário em que a pausa pode ser usada; aviso prévio e de fim;
  *   • menu de pausa: mostra o limite e bloqueia pausas fora da janela (o banco também confere);
  *   • AVISOS da pausa: só pelo LigaZap-Alerta-Pausa.exe (10 min antes, no horário da escala, perto do fim e
  *     quando excede). O site mostra apenas o tempo no perfil; não abre alerta nem toca som de pausa;
- *   • gestores: "Em pausa" na lista, com quem passou do tempo, alerta quando alguém excede e CONTROLE da
+ *   • liderança (administrador, gestor e supervisor): "Em pausa" na lista, com quem passou do tempo, alerta quando alguém excede e CONTROLE da
  *     pausa em andamento (estender +5/+10/+15 ou encerrar, RPC controlar_pausa) e da escala (horário e duração);
  *   • ESCALA por atendente (cada um com o seu horário) e linha do tempo do dia com quem ficaria em pausa junto;
  *   • chaves da empresa (RPC definir_controles_pausa): Configurações → Controles de Pausas (pausa pelo LigaZap) e
@@ -38,7 +39,8 @@ let editandoEscala = null;   // id da escala em edição (gestor)
 /**
  * @param {object} opcoes
  * @param {() => object} opcoes.perfil
- * @param {() => boolean} opcoes.ehGestor
+ * @param {() => boolean} opcoes.ehGestor  liderança: acompanha, dispensa e controla a pausa em andamento
+ * @param {() => boolean} opcoes.podeConfigurar  administrador e gestor: cadastro, escala, chaves e tempos dos avisos
  * @param {() => Array} opcoes.usuarios
  * @param {() => Promise<void>} opcoes.voltarDaPausa
  * @param {(motivoId: string) => Promise<void>} opcoes.pausarPor
@@ -60,6 +62,9 @@ export function inicializarPausas(opcoes) {
   $('controle-pausas').addEventListener('click', mudarControle);
   $('controle-alertas').addEventListener('click', mudarControle);
   $('btn-config-agente').addEventListener('click', () => abrirAgentePausa());
+  $('pausas-passos')?.addEventListener('click', (ev) => {
+    if (ev.target.closest('[data-ir-alertas]')) document.querySelector('.config-nav [data-config="alertas"]')?.click();
+  });
   setInterval(tique, 1000);
 }
 
@@ -95,7 +100,7 @@ export function htmlMenuPausas(motivos) {
   return motivos.map((m) => {
     const minha = minhaEscala().filter((e) => e.motivo_id === m.id);
     const hoje = minha.filter((e) => e.dias.includes(diaIso()));
-    const pode = minha.length ? hoje.some((e) => janelaEscala(e, m).aberta) : dentroDaJanela(m);
+    const pode = minha.length ? minha.some((e) => janelaEscala(e, m).aberta) : dentroDaJanela(m); // inclui a de ontem que cruza a meia-noite
     const desc = minha.length
       ? (hoje.length ? `sua: ${hoje.map((e) => `${hhmm(e.horario)} (${e.duracao_min ?? m.duracao_max_min ?? 60} min)`).join(', ')}` : 'não escalada para hoje')
       : descreverPausa(m);
@@ -260,8 +265,9 @@ export async function carregarPausasConfig() {
     .select('id, nome, ordem, ativo, duracao_max_min, horario_inicio, horario_fim')
     .eq('tipo', 'pausa').order('ordem').order('nome');
   pausasCfg = error ? [] : data;
-  const gestor = ctx.ehGestor();
-  $('form-pausa').classList.toggle('hidden', !gestor);
+  const gestor = ctx.podeConfigurar(); // cadastro: administrador e gestor (a RLS confere)
+  $('bloco-pausa-nova').classList.toggle('hidden', !gestor);
+  $('pausas-somente-leitura').classList.toggle('hidden', gestor);
   $('lista-pausas-config').innerHTML = pausasCfg.length ? `
     <div class="pausa-cab"><span>Nome</span><span>Limite (min)</span><span>Pode usar das</span><span>até</span><span>Ativa</span><span></span></div>
     ${pausasCfg.map((m) => `
@@ -283,7 +289,7 @@ export async function carregarPausasConfig() {
 const CONTROLES = {
   pausas: {
     titulo: 'Pausa no LigaZap',
-    ligado: 'Os atendentes entram em pausa pelo botão <b>Pausar</b>, com motivo, limite de tempo e escala. Gestores acompanham quem está em pausa.',
+    ligado: 'Os atendentes entram em pausa pelo botão <b>Pausar</b>, com motivo, limite de tempo e escala. Supervisores, gestores e administradores acompanham quem está em pausa e podem estender ou encerrar.',
     desligado: 'O botão de pausa some do LigaZap e ninguém entra em pausa pelo sistema. A escala abaixo continua valendo para o <b>alerta de pausa no computador</b>, que avisa o horário de cada pessoa (se os alertas estiverem ativados).',
     desligar: 'Desativar a pausa no LigaZap?\n\nO botão de pausa some para todos e quem estiver em pausa agora volta a ficar disponível (fica registrado no histórico com o seu nome). A escala continua avisando o horário pelo alerta do computador.',
   },
@@ -299,7 +305,7 @@ function renderizarControle(qual) {
   const el = $(`controle-${qual}`);
   const ligado = controlesPausa()[qual];
   const c = CONTROLES[qual];
-  const gestor = ctx.ehGestor();
+  const gestor = ctx.podeConfigurar();
   el.classList.toggle('desligado', !ligado);
   el.innerHTML = `
     <span class="controle-icone" aria-hidden="true">${icone(qual === 'pausas' ? 'pausa' : 'computador', 'w-5 h-5')}</span>
@@ -311,7 +317,7 @@ function renderizarControle(qual) {
     <div class="controle-botoes" role="group" aria-label="${escaparHtml(c.titulo)}">
       <button type="button" data-ligar="1" class="${ligado ? 'ativo' : ''}" aria-pressed="${ligado}" ${gestor ? '' : 'disabled'}>Ativar</button>
       <button type="button" data-ligar="0" class="${ligado ? '' : 'ativo'}" aria-pressed="${!ligado}" ${gestor ? '' : 'disabled'}>Desativar</button>
-    </div>`;
+    </div>${gestor ? '' : '<p class="controle-quem">Só administrador e gestor ativam ou desativam.</p>'}`;
   // Pausas desligadas: o cadastro e a escala continuam editáveis (a escala alimenta o alerta do computador)
   if (qual === 'alertas') {
     for (const el2 of $('form-alerta-pausa').elements) el2.disabled = !gestor || !ligado;
@@ -331,6 +337,7 @@ async function mudarControle(ev) {
   if (error) return toast(error.message, 'erro', 6000);
   definirControles({ [qual]: ligar });
   renderizarControle(qual);
+  renderizarComoComecar();
   if (qual === 'alertas') renderizarTiposAlerta();
   toast(`${CONTROLES[qual].titulo}: ${ligar ? 'ativado' : 'desativado'}.`, 'sucesso', 3000);
 }
@@ -347,7 +354,7 @@ function renderizarTiposAlerta() {
     ['play', 'Início da pausa', 'Ao iniciar, informa o motivo, o limite e o horário previsto de retorno.', ligado && pausas],
     ['alerta', 'Fim próximo', iv.aviso > 0 ? `${iv.aviso} min antes do fim do limite, avisa que a pausa está terminando.` : 'Desligado (0 min).', ligado && pausas && iv.aviso > 0],
     ['alerta', 'Tempo excedido', `Passou do limite: janela vermelha com o tempo excedido, ${iv.repetir > 0 ? `repetida a cada ${iv.repetir} min até a pessoa voltar` : 'mostrada uma vez (repetição desligada)'}.`, ligado && pausas],
-    ['usuarios', 'Supervisão', 'Quando um gestor estende ou encerra a pausa (em <b>Equipe em pausa</b>), o computador da pessoa informa a mudança.', ligado && pausas],
+    ['usuarios', 'Supervisão', 'Quando um supervisor, gestor ou administrador estende ou encerra a pausa (em <b>Equipe em pausa</b>), o computador da pessoa informa a mudança.', ligado && pausas],
     ['nota', 'Lembretes pessoais', 'Os lembretes criados por cada atendente aparecem no horário marcado. Continuam mesmo com os alertas de pausa desativados.', true],
   ];
   $('lista-tipos-alerta').innerHTML = itens.map(([ico, t, txt, on]) => `
@@ -374,7 +381,7 @@ function renderizarAlertaEquipe() {
 }
 
 export async function carregarAlertasConfig() {
-  const gestor = ctx.ehGestor();
+  const gestor = ctx.ehGestor(); // situação por pessoa: liderança; os tempos: só quem configura (renderizarControle)
   await recarregarAgente();
   const iv = intervalosAlerta();
   $('alerta-pausa-aviso').value = iv.aviso;
@@ -441,12 +448,22 @@ const diaIso = (d = new Date()) => ((d.getDay() + 6) % 7) + 1; // 1 = segunda �
 const minutosDoDia = (t) => { const [h, m] = hhmm(t).split(':').map(Number); return h * 60 + m; };
 const minhaEscala = () => escala.filter((e) => e.usuario_id === ctx?.perfil()?.id);
 
-/** Janela em que a pausa escalada pode ser iniciada: de 10 min antes até o fim da duração. */
+/**
+ * Janela em que a pausa escalada pode ser iniciada: de 10 min antes até o fim da duração. Confere a escala de
+ * ontem, de hoje e de amanhã, para valer também no plantão noturno (23:30 + 60 min vai até 00:30; uma pausa às
+ * 00:05 pode começar às 23:55 da véspera). O banco faz a mesma conta no fuso da empresa (definir_pausa).
+ */
 function janelaEscala(e, m, agora = new Date()) {
   const dur = e.duracao_min ?? m?.duracao_max_min ?? 60;
   const ini = minutosDoDia(e.horario);
   const atual = agora.getHours() * 60 + agora.getMinutes();
-  return { aberta: e.dias.includes(diaIso(agora)) && atual >= ini - TOLERANCIA_MIN && atual <= ini + dur, ini, fim: ini + dur, dur };
+  const hoje = diaIso(agora);
+  const aberta = [-1, 0, 1].some((d) => {
+    const dia = ((hoje - 1 + d + 7) % 7) + 1;
+    const base = d * 24 * 60;
+    return e.dias.includes(dia) && atual >= base + ini - TOLERANCIA_MIN && atual <= base + ini + dur;
+  });
+  return { aberta, ini, fim: ini + dur, dur };
 }
 
 const hojeLocal = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
@@ -530,7 +547,8 @@ function conflitos(dia) {
 const hm = (min) => `${String(Math.floor(min / 60) % 24).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
 
 function renderizarEscalaConfig() {
-  const gestor = ctx.ehGestor();
+  const gestor = ctx.podeConfigurar();   // monta e edita a escala
+  const lideranca = ctx.ehGestor();      // dispensa a pausa do dia e vê o alerta de cada pessoa
   $('form-escala').classList.toggle('hidden', !gestor);
   $('escala-usuario').innerHTML = ctx.usuarios().filter((u) => u.ativo !== false)
     .map((u) => `<option value="${u.id}">${escaparHtml(u.nome)}</option>`).join('');
@@ -555,19 +573,50 @@ function renderizarEscalaConfig() {
     return `<span class="escala-item ${e.motivo?.ativo === false ? 'opacity-50' : ''}">
           <b>${escaparHtml(e.motivo?.nome ?? '')}</b> ${hhmm(e.horario)} · ${dur} min
           <small>${e.dias.length === 7 ? 'todos os dias' : e.dias.map((d) => DIAS[d]).join(', ')}</small>
-          ${gestor && e.dias.includes(diaIso()) ? (dispensas.has(e.id)
+          ${lideranca && e.dias.includes(diaIso()) ? (dispensas.has(e.id)
     ? `<button type="button" class="escala-dispensa dispensada" data-dispensar-escala="${e.id}" data-desfazer="1" title="Desfazer a dispensa de hoje">Dispensada hoje · desfazer</button>`
-    : `<button type="button" class="escala-dispensa" data-dispensar-escala="${e.id}" title="Só gestores: a pessoa não recebe o aviso desta pausa hoje">Dispensar hoje</button>`) : ''}
+    : `<button type="button" class="escala-dispensa" data-dispensar-escala="${e.id}" title="Só a liderança (supervisor, gestor e administrador): a pessoa não recebe o aviso desta pausa hoje">Dispensar hoje</button>`) : ''}
           ${gestor ? `<button type="button" class="escala-editar" data-editar-escala="${e.id}" title="Mudar o horário ou a duração">${ic('lapis', 'ic-so')}</button>
           <button type="button" data-remover-escala="${e.id}" title="Remover">${ic('fechar', 'ic-so')}</button>` : ''}
         </span>`;
   };
   $('lista-escala').innerHTML = porUsuario.size ? [...porUsuario.values()].map((itens) => `
     <div class="escala-pessoa">
-      <div class="flex flex-wrap items-center gap-2"><b class="text-sm">${escaparHtml(itens[0].usuario?.nome ?? '—')}</b>${gestor ? seloAgente(itens[0].usuario_id) : ''}</div>
+      <div class="flex flex-wrap items-center gap-2"><b class="text-sm">${escaparHtml(itens[0].usuario?.nome ?? '—')}</b>${lideranca ? seloAgente(itens[0].usuario_id) : ''}</div>
       <div class="flex flex-wrap gap-1.5 mt-1">${itens.map(item).join('')}</div>
     </div>`).join('') : '<p class="text-sm text-suave">Ninguém escalado ainda. Sem escala, cada pausa segue só o limite e o horário gerais.</p>';
   renderizarLinhaDoTempo();
+  renderizarComoComecar();
+}
+
+/**
+ * "Como começar" (Controles de Pausas, só quem configura): os passos na ordem, cada um marcado quando já está feito.
+ * O último passo (alerta no computador) só é conferido quando a liderança carregou o sinal dos computadores.
+ */
+function renderizarComoComecar() {
+  const bloco = $('bloco-como-comecar');
+  if (!bloco) return;
+  const configura = ctx.podeConfigurar();
+  bloco.classList.toggle('hidden', !configura);
+  if (!configura) return;
+  const ctrl = controlesPausa();
+  const ativas = pausasCfg.filter((m) => m.ativo);
+  const comAlerta = [...agentes.keys()].length;
+  const passos = [
+    [ctrl.pausas, 'Ative a pausa no LigaZap', 'Logo acima, em <b>Pausa no LigaZap</b>. Desativada, ninguém entra em pausa pelo sistema (a escala continua avisando pelo alerta do computador).'],
+    [ativas.length > 0, 'Cadastre as pausas', 'Em <b>Nova pausa</b>: nome (ex.: Almoço, Lanche), limite em minutos e, se quiser, o horário em que pode ser usada.'],
+    [escala.length > 0, 'Monte a escala de cada pessoa', 'Em <b>Escala de pausas por atendente</b>: horário, duração e dias. Com escala, a pessoa só inicia a pausa de 10 min antes até o fim do horário dela.'],
+    [escala.length > 0 && !conflitos(diaIso()).length, 'Confira a linha do tempo', 'No fim da página: barras vermelhas = pessoas da mesma equipe paradas ao mesmo tempo. Ajuste os horários até não sobrar nenhuma.'],
+    [ctrl.alertas && comAlerta > 0, 'Instale o alerta em cada computador', 'Em <b>Controles de Alertas</b>: ative os alertas, ajuste os tempos e peça para cada pessoa instalar o LigaZap-Alerta-Pausa.exe (Windows).'],
+  ];
+  const feitos = passos.filter(([ok]) => ok).length;
+  $('pausas-passos-resumo').textContent = feitos === passos.length ? 'Tudo pronto.' : `${feitos} de ${passos.length} feitos`;
+  $('pausas-passos').innerHTML = passos.map(([ok, titulo, texto], i) => `
+    <li class="${ok ? 'feito' : ''}">
+      <span class="passo-num" aria-hidden="true">${ok ? icone('check', 'w-3.5 h-3.5') : i + 1}</span>
+      <div class="min-w-0"><b>${titulo}</b>${ok ? ' <small>feito</small>' : ''}<p>${texto}</p>
+        ${i === 4 && !ok ? '<button type="button" class="link text-xs" data-ir-alertas>Abrir Controles de Alertas</button>' : ''}</div>
+    </li>`).join('');
 }
 
 function renderizarLinhaDoTempo() {
@@ -593,8 +642,9 @@ function renderizarLinhaDoTempo() {
         <div class="lt-linha"><span class="truncate" title="${escaparHtml(nome)}">${escaparHtml(nome)}</span>
           <div>${doDia.filter((e) => e.usuario_id === uid).map((e) => {
     const a = minutosDoDia(e.horario); const b = a + (e.duracao_min ?? e.motivo?.duracao_max_min ?? 60);
-    return `<b class="lt-barra ${emConflito.has(e.id) ? 'conflito' : ''}" style="left:${pos(a)}%;width:${pos(b) - pos(a)}%"
-      title="${escaparHtml(`${e.motivo?.nome}: ${hm(a)}–${hm(b)}`)}">${escaparHtml(e.motivo?.nome ?? '')}</b>`;
+    const vira = b > 24 * 60; // plantão: termina depois da meia-noite (a régua mostra até 24:00)
+    return `<b class="lt-barra ${emConflito.has(e.id) ? 'conflito' : ''}" style="left:${pos(a)}%;width:${pos(Math.min(b, fim)) - pos(a)}%"
+      title="${escaparHtml(`${e.motivo?.nome}: ${hm(a)}–${hm(b)}${vira ? ' (do dia seguinte)' : ''}`)}">${escaparHtml(e.motivo?.nome ?? '')}${vira ? ' →' : ''}</b>`;
   }).join('')}</div></div>`).join('')}
     </div>`;
   $('conflitos-escala').innerHTML = lista.length

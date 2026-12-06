@@ -1,6 +1,6 @@
 /**
  * agendamentos.js
- * Mensagens agendadas para 1 ou mais contatos (vários: só admin e supervisor).
+ * Mensagens agendadas para 1 ou mais contatos (vários: administrador, gestor, supervisor ou operador com a permissão).
  *   • sempre com modelo aprovado pela Meta (sem texto livre nem arquivo, para não arriscar o número):
  *     chega a todos, mesmo fora da janela de 24 h. {{nome}} vira o primeiro nome de cada contato.
  *   • ritmo de no máximo 60 por minuto (padrão 20) e quem pediu SAIR é pulado pelo banco.

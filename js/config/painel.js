@@ -4,10 +4,12 @@
  * permissões do menu e busca. As seções em si ficam nos outros módulos de js/config/ (baixados sob demanda) e em
  * config-cadastros.js / pausas.js / respostas.js.
  *
- * Quem vê o quê (a RLS confere de novo no banco):
+ * Quem vê o quê (a RLS e as RPCs conferem de novo no banco):
  *   • administrador: tudo;
- *   • supervisor: Atendimento, Equipe e pessoas (sem Usuários) e Agenda (sem Integração);
- *   • atendente: Minhas preferências (todos, item com data-todos) e, com a permissão "gerenciar respostas", Respostas rápidas.
+ *   • gestor: configura a operação (itens com data-so-config): horários, feriados, respostas, etiquetas, motivos,
+ *     variáveis, equipes, pausas, alertas, mensagens automáticas, automações e agenda. Itens data-so-admin ficam fora;
+ *   • supervisor: acompanha a operação: Equipes (membros), Controles de Pausas e de Alertas (só leitura e ações do dia);
+ *   • operador (atendente): Minhas preferências (data-todos) e, com a permissão "gerenciar respostas", Respostas rápidas.
  */
 import { toast, abrirModal, escaparHtml } from '../utils.js';
 import { $ } from './comum.js';
@@ -81,10 +83,14 @@ function ajustarGrupos() {
 function aplicarPermissoes() {
   const perfil = ctx.perfil();
   const admin = perfil.funcao === 'admin';
+  const configura = ctx.podeConfigurar();
   const gestor = ctx.ehGestor();
   document.querySelectorAll('.config-nav .config-item').forEach((b) => {
-    const visivel = b.hasAttribute('data-todos') || (gestor ? (admin || !b.hasAttribute('data-so-admin'))
-      : b.dataset.config === 'respostas' && ctx.pode?.('gerenciar_respostas'));
+    let visivel;
+    if (b.hasAttribute('data-todos') || admin) visivel = true;
+    else if (b.hasAttribute('data-so-admin')) visivel = false;
+    else if (b.hasAttribute('data-so-config')) visivel = configura || (b.dataset.config === 'respostas' && ctx.pode?.('gerenciar_respostas'));
+    else visivel = gestor; // seções de acompanhamento (equipes, pausas, alertas): liderança
     b.classList.toggle('hidden', !visivel);
   });
   // Outros elementos marcados como "só administrador" dentro das seções
@@ -123,7 +129,7 @@ export async function abrirConfig(aba) {
   limparAlteracoes();
   limparBusca();
   document.querySelectorAll('.config-nav [data-config]').forEach((b) => { b.classList.remove('ativa'); b.removeAttribute('aria-current'); });
-  let inicial = aba ?? (admin ? 'empresa' : ctx.ehGestor() ? 'respostas' : 'preferencias');
+  let inicial = aba ?? (admin ? 'empresa' : ctx.podeConfigurar() ? 'horarios' : ctx.ehGestor() ? 'pausas' : 'preferencias');
   if (admin && !aba) {
     const { empresaPronta } = await import('./primeiros-passos.js');
     if (!(await empresaPronta(ctx.ctxSecoes))) inicial = 'primeiros'; // empresa nova: começa pela lista do que falta
@@ -141,7 +147,8 @@ export function invalidarSecoes(manter = []) {
 /**
  * @param {object} opcoes
  * @param {() => object} opcoes.perfil
- * @param {() => boolean} opcoes.ehGestor
+ * @param {() => boolean} opcoes.ehGestor  liderança (admin, gestor, supervisor)
+ * @param {() => boolean} opcoes.podeConfigurar  configura a operação (admin, gestor)
  * @param {object} opcoes.ctxSecoes  contexto passado ao carregar() de cada módulo de js/config/
  * @param {Record<string, () => Promise|void>} opcoes.secoes  carregadores das seções que não têm módulo próprio
  * @param {() => void} [opcoes.aoAbrir]  limpa formulários antes de abrir

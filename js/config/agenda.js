@@ -1,6 +1,6 @@
 /**
  * config/agenda.js
- * Configurações → Agenda e assistente (administradores e supervisores):
+ * Configurações → Agenda e assistente (administrador e gestor; ligar o assistente: só administrador):
  *   • assistente virtual (liga/desliga e regras; só administrador grava) e simulador de conversa;
  *   • privacidade (aceite da LGPD, CPF), triagem de emergência e base de conhecimento;
  *   • especialidades e exames, convênios, profissionais (convênios aceitos e grade semanal) e bloqueios.

@@ -1900,3 +1900,22 @@ a.rail-btn { text-decoration: none; }
   .ajuda-topicos { flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid rgb(var(--cor-borda)); }
   .ajuda-topicos button { flex-shrink: 0; }
 }
+
+/* Configurações → Usuários: o que cada função faz */
+.funcoes-lista { display: grid; gap: .5rem; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+.funcoes-lista li { padding: .6rem .75rem; border-radius: 10px; border: 1px solid rgb(var(--cor-borda)); font-size: .8rem; line-height: 1.4; }
+.funcoes-lista li > b { display: block; font-size: .85rem; margin-bottom: .2rem; color: rgb(var(--cor-destaque)); }
+.funcoes-lista li > span { color: rgb(var(--cor-suave)); }
+.controle-mestre { flex-wrap: wrap; }
+.controle-mestre .controle-quem { flex-basis: 100%; margin-top: 0; font-size: .75rem; }
+
+/* Controles de Pausas → Como começar */
+.passos-pausa { display: grid; gap: .5rem; }
+.passos-pausa li { display: flex; gap: .65rem; align-items: flex-start; padding: .55rem .7rem; border-radius: 10px; border: 1px solid rgb(var(--cor-borda)); }
+.passos-pausa li p { font-size: .78rem; color: rgb(var(--cor-suave)); line-height: 1.4; margin-top: 1px; }
+.passos-pausa li b { font-size: .85rem; }
+.passos-pausa li small { font-size: .7rem; color: rgb(var(--cor-destaque)); font-weight: 600; }
+.passos-pausa .passo-num { flex: none; width: 1.5rem; height: 1.5rem; border-radius: 999px; display: grid; place-items: center;
+  font-size: .75rem; font-weight: 700; background: rgb(var(--cor-elevado)); color: rgb(var(--cor-texto)); }
+.passos-pausa li.feito { background: rgb(var(--cor-destaque) / .06); border-color: rgb(var(--cor-destaque) / .35); }
+.passos-pausa li.feito .passo-num { background: rgb(var(--cor-destaque)); color: #fff; }

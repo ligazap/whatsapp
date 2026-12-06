@@ -1,6 +1,6 @@
 /**
  * config/feriados.js
- * Configurações → Feriados (admin). No feriado a empresa fica fora do expediente (se houver horário
+ * Configurações → Feriados (administrador e gestor). No feriado a empresa fica fora do expediente (se houver horário
  * configurado) e o paciente recebe a mensagem de feriado, ou a de fora do expediente.
  * As sugestões de Natal/RN são só sugestões: o administrador confere e marca o que vale.
  */

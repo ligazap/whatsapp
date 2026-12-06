@@ -1,6 +1,16 @@
-# Manual rápido do gestor e do administrador
+# Manual rápido do supervisor, do gestor e do administrador
 
 Tudo fica em **Configurações** (engrenagem na barra lateral). No celular, a seção é escolhida na lista do topo.
+
+## Funções
+| Função | O que faz |
+|---|---|
+| **Operador** | Atende as próprias conversas e a fila das suas equipes. Ganha extras com um perfil de permissão. |
+| **Supervisor** | Acompanha: todas as filas e conversas, transferências, painel de supervisão, relatórios, equipe em pausa (estender, encerrar, dispensar a pausa do dia) e membros das equipes. Não altera configurações. |
+| **Gestor** | Tudo do supervisor e configura a operação: respostas, motivos, variáveis, etiquetas, equipes, pausas e escala, alertas, horários, feriados, mensagens automáticas, automações e agenda. |
+| **Administrador** | Acesso total: usuários, convites e funções, canais e modelos, custos da Meta, dados da empresa, privacidade, integração, saída por inatividade, situação do sistema e histórico. |
+
+A função é escolhida pelo administrador em **Configurações → Usuários** (na lista ou no convite).
 
 ## Para começar (administrador)
 1. **Primeiros passos:** checklist com o que falta; cada item leva à seção certa.
@@ -22,12 +32,18 @@ escreveu nas últimas 24 h ficam bloqueados, e modelos de marketing e autentica�
 - **Histórico de alterações:** quem mudou cada configuração.
 
 ## Pausas
-- **Controles de Pausas:** motivos, duração, escala por pessoa e dispensa do dia.
-- **Controles de Alertas:** avisos do programa no computador e quem está com ele ativo ou com versão antiga.
-- No monitor "Equipe em pausa", é possível estender ou encerrar a pausa de alguém.
+Em **Controles de Pausas**, o quadro **Como começar** mostra os passos e marca o que já está feito:
+1. Ative (ou desative) a pausa no LigaZap.
+2. Cadastre as pausas (ex.: Almoço 60 min, Lanche 15 min) e, se quiser, o horário em que podem ser usadas.
+3. Monte a escala de cada pessoa (horário, duração e dias). Vale para plantão noturno, que cruza a meia-noite.
+4. Confira a linha do tempo: barras vermelhas = pessoas da mesma equipe paradas ao mesmo tempo.
+5. Em **Controles de Alertas**, ajuste os tempos dos avisos e peça para cada pessoa instalar o alerta no computador.
+
+Gestor e administrador configuram; o supervisor acompanha, **dispensa a pausa do dia** de alguém e, no monitor
+"Equipe em pausa" (lista de conversas), **estende ou encerra** a pausa em andamento.
 
 ## Segurança e LGPD
-- **Saída por inatividade:** pede a senha de novo depois do tempo escolhido sem uso.
+- **Saída por inatividade:** pede a senha de novo depois do tempo escolhido sem uso (de 10 minutos a 12 horas).
 - **Privacidade:** prazo de guarda, exportar ou anonimizar os dados de um paciente.
 - **Usuários:** desative na hora quem sai da empresa.
 - Modelos de Termos de uso, Política de privacidade e Acordo de tratamento de dados: pasta `docs/lgpd` (revise com o jurídico).

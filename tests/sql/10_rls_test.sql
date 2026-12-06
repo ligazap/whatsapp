@@ -1192,6 +1192,106 @@ select teste.ok('tabela nova criada fora do schema.sql não fica acessível ao a
   and not has_table_privilege('authenticated', 'public.teste_tabela_nova', 'select'));
 drop table public.teste_tabela_nova;
 
+-- -----------------------------------------------------------------------------
+-- Funções: Operador (atendente) < Supervisor < Gestor < Administrador
+-- -----------------------------------------------------------------------------
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select public.criar_convite('gil@loja-a.com', 'gestor') as token_gil \gset
+reset role;
+insert into auth.users (email, raw_user_meta_data) values
+  ('gil@loja-a.com', jsonb_build_object('nome', 'Gil Gestor', 'convite', :'token_gil'));
+select teste.ok('convite de gestor cria a conta com a função gestor',
+  (select funcao = 'gestor' from public.usuarios where email = 'gil@loja-a.com'));
+select id as u_bia_fn from public.usuarios where email = 'bia@loja-a.com' \gset
+
+-- Supervisor: acompanha, mas não configura
+select set_config('request.jwt.claim.sub', teste.uid('sergio@loja-a.com'), false);
+set role authenticated;
+select teste.ok('supervisor: vê o painel de supervisão e os relatórios da empresa',
+  public.painel_supervisao() is not null and 'relatorios_empresa' = any (public.minhas_permissoes()));
+select teste.ok('supervisor: não tem a permissão de gerenciar respostas rápidas',
+  not ('gerenciar_respostas' = any (public.minhas_permissoes())));
+select teste.falha('supervisor: não cria resposta rápida',
+  $$insert into public.respostas_rapidas (atalho, conteudo) values ('sup-teste', 'Oi')$$, 'row-level security');
+select teste.falha('supervisor: não cria motivo nem pausa',
+  $$insert into public.motivos (tipo, nome) values ('pausa', 'Pausa do supervisor')$$, 'row-level security');
+select teste.falha('supervisor: não cria etiqueta',
+  $$insert into public.etiquetas (nome) values ('Etiqueta sup')$$, 'row-level security');
+select teste.falha('supervisor: não cria equipe',
+  $$insert into public.departamentos (nome) values ('Equipe do supervisor')$$, 'row-level security');
+select teste.falha('supervisor: não monta a escala de pausas',
+  format($$insert into public.pausas_escala (usuario_id, motivo_id, horario, dias)
+           select %L, id, '10:00', '{1}' from public.motivos where tipo = 'pausa' limit 1$$, :'u_bia_fn'), 'row-level security');
+select teste.falha('supervisor: não ativa nem desativa as pausas', $$select public.definir_controles_pausa(true, null)$$, 'Apenas administradores e gestores');
+select teste.falha('supervisor: não muda os avisos do alerta', $$select public.definir_alerta_pausa(5, 2, 10)$$, 'Apenas administradores e gestores');
+select teste.falha('supervisor: não testa o assistente', $$select public.simular_assistente('{}', 'oi')$$, 'Apenas administradores e gestores');
+update public.empresas set saudacao_automatica = 'Alterada pelo supervisor' where true;
+select teste.ok('supervisor: não altera os textos da empresa (a RLS ignora a alteração)',
+  (select coalesce(saudacao_automatica, '') <> 'Alterada pelo supervisor' from public.empresas));
+reset role;
+
+-- Gestor: configura a operação, sem os poderes do administrador
+select set_config('request.jwt.claim.sub', teste.uid('gil@loja-a.com'), false);
+set role authenticated;
+select teste.ok('gestor: tem todas as permissões, inclusive gerenciar respostas',
+  'gerenciar_respostas' = any (public.minhas_permissoes()) and 'painel_supervisao' = any (public.minhas_permissoes()));
+select teste.passa('gestor: cria resposta rápida', $$insert into public.respostas_rapidas (atalho, conteudo) values ('gestor-teste', 'Olá')$$);
+select teste.passa('gestor: cria pausa', $$insert into public.motivos (tipo, nome, duracao_max_min) values ('pausa', 'Pausa do gestor', 15)$$);
+select teste.passa('gestor: cria etiqueta, equipe e feriado',
+  $$insert into public.etiquetas (nome) values ('Etiqueta do gestor');
+    insert into public.departamentos (nome) values ('Equipe do gestor');
+    insert into public.feriados (data, nome) values ('2027-01-01', 'Ano-novo do gestor')$$);
+select teste.passa('gestor: monta a escala de pausas',
+  format($$insert into public.pausas_escala (usuario_id, motivo_id, horario, dias)
+           select %L, id, '10:00', '{1,2,3}' from public.motivos where nome = 'Pausa do gestor'$$, :'u_bia_fn'));
+select teste.passa('gestor: ativa as pausas e muda os avisos do alerta',
+  $$select public.definir_controles_pausa(true, true); select public.definir_alerta_pausa(5, 2, 10)$$);
+select teste.passa('gestor: altera a saudação e o horário de atendimento',
+  $$update public.empresas set saudacao_automatica = 'Olá pelo gestor', horario_inicio = '08:00' where true$$);
+select teste.ok('gestor: a saudação foi gravada', (select saudacao_automatica = 'Olá pelo gestor' from public.empresas));
+select teste.falha('gestor: não muda o nome da empresa', $$update public.empresas set nome = 'Outra' where true$$, 'Apenas administradores alteram os dados da empresa');
+select teste.falha('gestor: não desliga o modo sem custo', $$update public.empresas set modo_sem_custo = not modo_sem_custo where true$$, 'Apenas administradores');
+select teste.falha('gestor: não muda a saída por inatividade', $$update public.empresas set sessao_inatividade_min = 30 where true$$, 'Apenas administradores');
+select teste.falha('gestor: não liga o assistente virtual', $$update public.empresas set assistente_ativo = true where true$$, 'Apenas administradores');
+select teste.falha('gestor: não convida pessoas', $$select public.criar_convite('novo@loja-a.com', 'atendente')$$, 'Apenas administradores');
+update public.usuarios set funcao = 'gestor' where id = :'u_bia_fn';
+select teste.ok('gestor: não muda a função de ninguém (a RLS ignora a alteração)',
+  (select funcao = 'atendente' from public.usuarios where id = :'u_bia_fn'));
+select teste.falha('gestor: não muda a própria função', $$update public.usuarios set funcao = 'admin' where email = 'gil@loja-a.com'$$, 'Apenas administradores');
+select teste.ok('gestor: não vê os convites', (select count(*) = 0 from public.convites));
+select teste.falha('gestor: não vê a situação do sistema', $$select public.situacao_sistema()$$, 'Apenas administradores');
+select teste.falha('gestor: não exporta a configuração', $$select public.exportar_configuracao()$$, 'Apenas administradores');
+select teste.falha('gestor: não cria canal', $$insert into public.canais (nome, numero_whatsapp) values ('Canal do gestor', '+5584000000')$$, 'row-level security');
+reset role;
+
+-- Operador: só atende (bia foi desativada antes; volta só para este bloco)
+select ativo as bia_ativa from public.usuarios where id = :'u_bia_fn' \gset
+update public.usuarios set ativo = true where id = :'u_bia_fn';
+select set_config('request.jwt.claim.sub', teste.uid('bia@loja-a.com'), false);
+set role authenticated;
+select teste.ok('operador: sem permissões extras quando não tem perfil de acesso', cardinality(public.minhas_permissoes()) = 0);
+update public.pausas_escala set horario = '11:00' where usuario_id = :'u_bia_fn';
+select teste.ok('operador: não muda a escala de pausas (a RLS ignora a alteração)',
+  not exists (select 1 from public.pausas_escala where usuario_id = :'u_bia_fn' and horario = '11:00'));
+select teste.falha('operador: não vê o painel de supervisão', $$select public.painel_supervisao()$$, 'Apenas administradores');
+select teste.falha('operador: não ativa nem desativa as pausas', $$select public.definir_controles_pausa(false, null)$$, 'Apenas administradores e gestores');
+reset role;
+update public.usuarios set ativo = :'bia_ativa' where id = :'u_bia_fn';
+
+-- Administrador: tudo, inclusive a saída por inatividade de até 12 horas
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select teste.passa('administrador: saída por inatividade de 12 horas (720 min)',
+  $$update public.empresas set sessao_inatividade_min = 720 where true$$);
+select teste.falha('administrador: mais de 12 horas é recusado',
+  $$update public.empresas set sessao_inatividade_min = 721 where true$$, 'empresas_sessao_inatividade_min_check');
+select teste.passa('administrador: muda a função do gestor para supervisor e de volta',
+  $$update public.usuarios set funcao = 'supervisor' where email = 'gil@loja-a.com';
+    update public.usuarios set funcao = 'gestor' where email = 'gil@loja-a.com'$$);
+update public.empresas set sessao_inatividade_min = null where true;
+reset role;
+
 -- Acabamento técnico: funções internas fora da API e FKs indexadas
 select teste.ok('nenhuma função interna (fn_*) no schema public exposto pela API',
   not exists (select 1 from pg_proc where pronamespace = 'public'::regnamespace and proname like 'fn\_%'));

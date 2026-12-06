@@ -1,6 +1,6 @@
 /**
  * config/atendimento.js
- * Configurações → Atendimento: Motivos de encerramento, Variáveis e Etiquetas (administrador e supervisor;
+ * Configurações → Atendimento: Motivos de encerramento, Variáveis e Etiquetas (administrador e gestor;
  * a RLS confere com privado.fn_is_gestor). Os dados ficam no estado do painel (app.js), que os usa no chat;
  * aqui só se desenha e grava, e o painel é avisado para redesenhar o que depende deles.
  *

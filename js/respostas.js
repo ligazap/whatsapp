@@ -3,7 +3,7 @@
  * Respostas rápidas (mensagens predefinidas):
  *   • "/" no início do campo de mensagem abre as sugestões (↑ ↓ escolhem, Enter/Tab inserem, Esc fecha);
  *   • lista com busca no painel de detalhes (clique insere no campo);
- *   • cadastro na aba "Respostas rápidas" das Configurações (admin e supervisor).
+ *   • cadastro na aba "Respostas rápidas" das Configurações (administrador, gestor e operador com a permissão).
  * Variáveis: {{cliente}} (primeiro nome do contato) e {{atendente}} (seu codinome, ou o nome).
  * As respostas podem ser organizadas em grupos (ex.: "Agendamento", "Exames"); sem grupo = "Geral".
  */

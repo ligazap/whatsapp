@@ -88,12 +88,18 @@ const estado = {
 
 const TITULO_BASE = `${NOME_PRODUTO} · Atendimentos`;
 const $ = (id) => document.getElementById(id);
-const ehGestor = () => ['admin', 'supervisor'].includes(estado.perfil?.funcao);
-/** Permissão do perfil de acesso (gestores têm todas). O banco confere de novo em cada ação. */
-const pode = (permissao) => ehGestor() || estado.permissoes.has(permissao);
+/** Liderança (administrador, gestor e supervisor): vê todas as filas, acompanha a equipe e age em conversas de outros. */
+const ehGestor = () => ['admin', 'gestor', 'supervisor'].includes(estado.perfil?.funcao);
+/** Configura a operação (administrador e gestor): respostas, motivos, equipes, escala, mensagens, horários, agenda. */
+const podeConfigurar = () => ['admin', 'gestor'].includes(estado.perfil?.funcao);
+/**
+ * Permissão extra. Administrador e gestor têm todas; o supervisor, todas menos "gerenciar respostas";
+ * o operador, as do perfil de acesso. O banco confere de novo em cada ação (privado.fn_tem_permissao).
+ */
+const pode = (permissao) => podeConfigurar() || (ehGestor() && permissao !== 'gerenciar_respostas') || estado.permissoes.has(permissao);
 const atual = () => estado.atendimentos.get(estado.selecionadoId);
 const mostrar = (id, visivel) => $(id)?.classList.toggle('hidden', !visivel);
-const ROTULO_FUNCAO = { admin: 'Administrador', supervisor: 'Supervisor', atendente: 'Atendente' };
+const ROTULO_FUNCAO = { admin: 'Administrador', gestor: 'Gestor', supervisor: 'Supervisor', atendente: 'Operador' };
 
 iniciar();
 
@@ -1870,6 +1876,7 @@ function vincularEventos() {
   inicializarPausas({
     perfil: () => estado.perfil,
     ehGestor,
+    podeConfigurar,
     usuarios: () => estado.usuarios,
     voltarDaPausa,
     pausarPor,
@@ -1941,7 +1948,7 @@ function vincularEventos() {
   });
   inicializarAgenda({
     perfil: () => estado.perfil,
-    ehGestor,
+    ehGestor: podeConfigurar, // atalho para as Configurações da agenda
     abrirConfigAgenda: () => abrirConfig('agenda'),
     abrirContato: async (id) => {
       const { data } = await supabase.from('contatos').select('id, nome, ddi, numero_telefone, email, observacoes, criado_em, anonimizado_em').eq('id', id).maybeSingle();
@@ -1960,6 +1967,7 @@ function vincularEventos() {
   inicializarPainelConfig({
     perfil: () => estado.perfil,
     ehGestor,
+    podeConfigurar,
     pode,
     ctxSecoes: ctxConfig,
     aoAbrir: () => {
@@ -1985,7 +1993,7 @@ function vincularEventos() {
     },
   });
   inicializarConfigAtendimento({
-    ehGestor,
+    ehGestor: podeConfigurar, // motivos, variáveis e etiquetas: só quem configura (a RLS confere)
     motivos: () => estado.motivos, recarregarMotivos: carregarMotivos,
     campos: () => estado.campos, recarregarCampos: carregarCampos, aoMudarCampos: () => renderizarInfoTicket(),
     etiquetas: () => estado.etiquetas, recarregarEtiquetas: carregarEtiquetas, aoMudarEtiquetas: () => renderizarLista(),

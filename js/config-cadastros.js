@@ -2,7 +2,7 @@
  * config-cadastros.js
  * Abas das Configurações para os cadastros da empresa:
  *   • Equipe (admin): usuários (função, acesso ativo/desativado) e convites pendentes;
- *   • Equipes (admin cria/edita/apaga; admin e supervisor escolhem os membros);
+ *   • Equipes (administrador e gestor criam/editam/apagam; o supervisor também escolhe os membros);
  *   • Canais (admin): números do WhatsApp, IDs da Meta, situação e troca do token.
  * O token da Meta nunca volta para o navegador: só se sabe SE existe e quando mudou.
  */
@@ -11,7 +11,7 @@ import { escaparHtml, toast, formatarDataHora, confirmar, ic, fotoQuadrada } fro
 import { aoClicar, salvarEmpresa } from './config/comum.js';
 
 const $ = (id) => document.getElementById(id);
-const FUNCOES = { atendente: 'Atendente', supervisor: 'Supervisor', admin: 'Administrador' };
+const FUNCOES = { atendente: 'Operador', supervisor: 'Supervisor', gestor: 'Gestor', admin: 'Administrador' };
 let ctx = null;
 let usuarios = [];
 let departamentos = [];
@@ -40,6 +40,7 @@ export function inicializarCadastros(opcoes) {
 }
 
 const admin = () => ctx.perfil().funcao === 'admin';
+const configura = () => ['admin', 'gestor'].includes(ctx.perfil().funcao);
 
 /** Carrega e desenha as três abas (chamado ao abrir as Configurações). */
 export async function carregarCadastros() {
@@ -234,7 +235,7 @@ async function revogarConvite(ev) {
 
 // ---------------------------------------------------------------- equipes (departamentos)
 function renderizarEquipes() {
-  const podeEditar = admin();
+  const podeEditar = configura();
   $('form-equipe').classList.toggle('hidden', !podeEditar);
   const ativos = usuarios.filter((u) => u.ativo);
   $('lista-equipes-config').innerHTML = departamentos.length

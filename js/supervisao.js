@@ -1,6 +1,6 @@
 /**
  * supervisao.js
- * Painel de supervisão para TV (administradores e supervisores): fila por equipe com a maior
+ * Painel de supervisão para TV (administradores, gestores e supervisores): fila por equipe com a maior
  * espera, conversas em andamento, números de hoje e a situação de cada atendente.
  * Lê a RPC painel_supervisao a cada 15 s; os cronômetros andam a cada segundo no navegador.
  * Privacidade: a RPC não devolve nome nem texto de paciente, só protocolos e contagens.

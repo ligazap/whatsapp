@@ -38,7 +38,7 @@ ligazap/
 │   ├── agendamentos.js      # Mensagens agendadas (repetição, ritmo, arquivo, edição)
 │   ├── agendamentos-csv.js  # Importação de contatos por planilha CSV
 │   ├── marcas.js            # Textos da tela de entrada de cada empresa (?empresa=)
-│   ├── demora.js            # Alerta de demora para administradores e supervisores
+│   ├── demora.js            # Alerta de demora para a liderança (admin, gestor, supervisor)
 │   ├── conversa-extras.js   # Reações, busca, encaminhar, favoritas, dados da mensagem
 │   ├── midias.js            # Fotos, áudios, vídeos, documentos e galeria
 │   ├── alertas.js / notificacoes.js # Alertas na tela e notificações do navegador
@@ -181,7 +181,7 @@ A cada minuto, uma **varredura** (`pg_cron`) cobre falhas: reenvia mensagens pen
 > Não configure também um "Database Webhook" pelo painel: o `integracao.sql` já faz esse papel.
 
 ### Recursos do painel
-- **Respostas rápidas:** digite `/` no campo de mensagem (↑ ↓ escolhem, Enter insere) ou clique na lista do painel de detalhes. Cadastro em ⚙️ Configurações → Respostas rápidas (admin e supervisor). Variáveis: `{{cliente}}` e `{{atendente}}`.
+- **Respostas rápidas:** digite `/` no campo de mensagem (↑ ↓ escolhem, Enter insere) ou clique na lista do painel de detalhes. Cadastro em ⚙️ Configurações → Respostas rápidas (administrador e gestor). Variáveis: `{{cliente}}` e `{{atendente}}`.
 - **Notas internas:** no painel de detalhes; a equipe vê e o cliente nunca recebe.
 - **Saudação automática:** ⚙️ Configurações → Saudação (admin). É enviada quando alguém assume uma conversa da fila, se o cliente escreveu nas últimas 24 h.
 - **Protocolo e cronômetro:** o painel mostra o protocolo do atendimento e há quanto tempo o responsável atual o assumiu.
@@ -263,9 +263,14 @@ Os dois rodam automaticamente no GitHub Actions a cada push.
 
 | Perfil | Enxerga (sempre só dentro da própria empresa) |
 |---|---|
-| **admin** | Tudo. Gerencia canais, departamentos, funções e convites |
-| **supervisor** | Todos os atendimentos; vincula atendentes a departamentos |
-| **atendente** | Os seus atendimentos (inclusive encerrados) + a fila dos seus departamentos + a fila geral |
+| **admin** (Administrador) | Tudo. Usuários, convites e funções, canais, custos, privacidade, integração e segurança |
+| **gestor** (Gestor) | Tudo do supervisor + configura a operação (respostas, motivos, equipes, escala, alertas, horários, mensagens, automações, agenda). Não mexe em usuários, canais, custos nem segurança |
+| **supervisor** (Supervisor) | Todos os atendimentos, relatórios, painel de supervisão, pausas da equipe e membros das equipes. Não altera configurações |
+| **atendente** (Operador) | Os seus atendimentos (inclusive encerrados) + a fila dos seus departamentos + a fila geral |
+
+No banco: `privado.fn_is_admin()` = administrador; `privado.fn_pode_configurar()` = administrador e gestor;
+`privado.fn_is_gestor()` = liderança (administrador, gestor e supervisor). O trigger `privado.fn_empresas_proteger`
+limita as colunas de `empresas` que o gestor altera (textos e regras da operação).
 
 - **Isolamento por empresa** em todas as tabelas: RLS + chaves estrangeiras compostas `(id, empresa_id)`. Um ticket nunca aponta para contato, canal ou usuário de outra empresa, nem mesmo por um bug no backend.
 - O front-end **nunca escolhe a empresa**: um trigger a define pela sessão.

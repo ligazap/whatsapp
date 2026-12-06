@@ -1,7 +1,7 @@
 /**
  * config/primeiros-passos.js
  * Configurações → Primeiros passos (admin):
- *   • lista "sua empresa está X de 10 pronta", cada item com o atalho para a seção certa;
+ *   • lista "sua empresa está X de 11 pronta", cada item com o atalho para a seção certa;
  *   • pacotes prontos (Hospital, Clínica) aplicados de uma vez;
  *   • backup: exportar as configurações num arquivo e importar de volta (ou em outra empresa).
  * Importar e aplicar pacote só ACRESCENTAM: nada que já existe com o mesmo nome é apagado ou trocado.
@@ -18,8 +18,8 @@ const contar = (tabela, filtro = (q) => q) => filtro(supabase.from(tabela).selec
 
 async function verificar() {
   const empresaId = ctx.perfil().empresa_id;
-  const [emp, canais, tokens, modelos, feriados, equipes, membros, usuarios, convites, motivos, respostas] = await Promise.all([
-    supabase.from('empresas').select('horario_inicio, saudacao_automatica, menu_ativo, inatividade_min, distribuicao_automatica').eq('id', empresaId).maybeSingle(),
+  const [emp, canais, tokens, modelos, feriados, equipes, membros, usuarios, convites, motivos, respostas, pausas] = await Promise.all([
+    supabase.from('empresas').select('horario_inicio, saudacao_automatica, menu_ativo, inatividade_min, distribuicao_automatica, pausas_ativas').eq('id', empresaId).maybeSingle(),
     supabase.from('canais').select('id, phone_number_id_meta, status'),
     supabase.rpc('situacao_tokens_canais'),
     contar('modelos_mensagem', (q) => q.eq('status', 'APPROVED')),
@@ -30,6 +30,7 @@ async function verificar() {
     contar('convites', (q) => q.is('usado_em', null)),
     contar('motivos', (q) => q.eq('tipo', 'encerramento').eq('ativo', true)),
     contar('respostas_rapidas'),
+    contar('motivos', (q) => q.eq('tipo', 'pausa').eq('ativo', true)),
   ]);
   const e = emp.data ?? {};
   const comToken = new Set((tokens.data ?? []).map((t) => t.canal_id));
@@ -42,6 +43,7 @@ async function verificar() {
     { ok: equipes > 0 && membros > 0, titulo: 'Criar as equipes e escolher os membros', texto: 'Cada equipe tem a sua fila (ex.: Agendamento, Exames).', secao: 'equipes' },
     { ok: usuarios > 1 || convites > 0, titulo: 'Convidar a equipe', texto: 'Cada pessoa recebe um link de acesso pessoal.', secao: 'equipe' },
     { ok: motivos > 0, titulo: 'Cadastrar os motivos de encerramento', texto: 'Com motivos, encerrar pede a tabulação (vai para os relatórios).', secao: 'motivos' },
+    { ok: e.pausas_ativas === false || pausas > 0, titulo: 'Configurar as pausas', texto: 'Cadastre as pausas (ex.: Almoço) e a escala, ou desative a pausa se a empresa não usa.', secao: 'pausas' },
     { ok: respostas >= 3, titulo: 'Criar respostas rápidas', texto: 'Pelo menos 3 textos prontos para o "/" do chat.', secao: 'respostas' },
     { ok: Boolean(e.saudacao_automatica), titulo: 'Escrever a saudação automática', texto: 'Enviada quando alguém assume a conversa.', secao: 'saudacao' },
     { ok: Boolean(e.menu_ativo || e.inatividade_min || e.distribuicao_automatica), titulo: 'Ligar as automações', texto: 'Menu de boas-vindas, distribuição e encerramento por inatividade.', secao: 'automacoes' },

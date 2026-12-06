@@ -108,7 +108,7 @@ avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy co
 
 ### Testes (rode antes de todo commit que mexa no código)
 ```bash
-tests/sql/run.sh                 # banco: 306 de segurança + 411 de integração (Postgres local do hook)
+tests/sql/run.sh                 # banco: 344 de segurança + 411 de integração (Postgres local do hook)
 cd backend && npm test           # webhook + conector: 79 testes, com Supabase falso e Meta simulada
 ```
 O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem.
@@ -357,7 +357,7 @@ select jobname, schedule, active from cron.job;
   `painel_supervisao()` (gestor) com fila por equipe (quantidade, maior espera, protocolos), em atendimento, esperando
   resposta, números de hoje no fuso da empresa e situação de cada atendente; nunca nome ou texto de paciente. Atualiza a cada 15 s.
 - ✅ Configurações, lote de melhorias (dez/2026):
-  1. **Primeiros passos** (`js/config/primeiros-passos.js`): checklist de 10 itens com atalho para cada seção; as Configurações
+  1. **Primeiros passos** (`js/config/primeiros-passos.js`): checklist de 11 itens (inclui as pausas) com atalho para cada seção; as Configurações
      do admin abrem nele enquanto a empresa não estiver pronta.
   2. **Pacotes prontos e backup** (`js/config/pacotes.js`, RPCs `exportar_configuracao`/`importar_configuracao`, só admin):
      importar só ACRESCENTA (on conflict do nothing por nome; menu só se não houver); textos da empresa só mudam se vierem.
@@ -582,9 +582,20 @@ select jobname, schedule, active from cron.job;
   `fn_processar_agendamentos` marca "ignorado" e `fn_enviar_lembretes_consulta` pula quem tem a janela fechada (`fn_envio_cobrado`).
   O painel esconde/trava o que é pago (`js/empresa-atual.js`: `modoSemCusto`, `modelosPermitidos`). Testes ligam o modo como
   desligado no topo do `10_rls_test.sql`. **Situação do sistema** (RPC `situacao_sistema()`, admin; `js/config/situacao.js`, sem
-  dados de pacientes). **Saída por inatividade** (`empresas.sessao_inatividade_min` 5–480, nulo = desligado; `js/inatividade.js`,
+  dados de pacientes). **Saída por inatividade** (`empresas.sessao_inatividade_min` 5–720 = 12 h, a Liga usa 720, nulo = desligado; `js/inatividade.js`,
   atividade compartilhada entre abas por `localStorage` `ligazap.atividade`, aviso 1 min antes, não sai com transcrição ativa).
   **Exportar conversa (PDF)** pela impressão do navegador (`js/exportar-conversa.js`, `#area-impressao`). Configurações no celular
   viram uma lista de seleção (`.config-nav-celular`). **Ajuda e Novidades** (`js/ajuda.js`, botão "?" da barra lateral): ao lançar algo
   visível, acrescente uma entrada no topo de `NOVIDADES` (versão nova = ponto no botão e abre 1x). Exe 1.3.2 (textos apontam para
   Minhas preferências; versão mínima 1.3.2). Manuais em `docs/manual/` e modelos LGPD em `docs/lgpd/` (para revisão jurídica).
+- ✅ **4 funções** (dez/2026): enum `funcao_usuario` = admin, **gestor**, supervisor, atendente (na interface: Administrador, Gestor,
+  Supervisor, **Operador**). Banco: `privado.fn_is_admin()` = admin; `privado.fn_pode_configurar()` = admin e gestor (39 políticas de
+  configuração: equipes, motivos/pausas, variáveis, etiquetas, feriados, escala, agenda e base do assistente, `empresas_update`);
+  `privado.fn_is_gestor()` = liderança (admin, gestor e supervisor: todas as filas, transferir/encerrar de outros, `controlar_pausa`,
+  `dispensar_pausa`, opt-out, membros das equipes). `fn_tem_permissao`: quem configura tem tudo; supervisor tudo menos
+  `gerenciar_respostas`. Trigger `privado.fn_empresas_proteger` (não pode ser SECURITY DEFINER): fora o admin, só muda as colunas
+  de `empresas` da lista `v_livres` (textos e regras da operação). `definir_controles_pausa`/`definir_alerta_pausa`/`salvar_menu_opcoes`/
+  `simular_assistente` = admin e gestor. Painel: `ehGestor()` = liderança, `podeConfigurar()` = admin e gestor; item de Configurações
+  com `data-so-config` = só quem configura, sem atributo = liderança (Equipes, Controles de Pausas e de Alertas, em leitura para o
+  supervisor), `data-so-admin` = só admin. Controles de Pausas com **Como começar** (`renderizarComoComecar`, 5 passos marcados) e a
+  janela da escala cruza a meia-noite também no menu (`janelaEscala` olha ontem/hoje/amanhã). Primeiros passos com 11 itens.

@@ -51,7 +51,15 @@ const TOPICOS = [
   { id: 'pausas', icone: 'pausa', titulo: 'Pausas e alerta no computador', passos: [
     'Se a empresa usa pausas, o botão de pausa fica ao lado do seu nome; escolha o motivo para ficar indisponível.',
     'O aviso da pausa chega pelo <b>alerta de pausa no computador</b> (Windows): Configurações → Minhas preferências → Alerta de pausa no computador → baixe o programa e a configuração e abra o programa.',
-    'Gestores acompanham quem está em pausa e ajustam a escala em Configurações → Controles de Pausas.',
+    'Supervisor, gestor e administrador acompanham quem está em pausa (<b>Equipe em pausa</b>, na lista de conversas): estendem, encerram ou dispensam a pausa do dia.',
+    'Gestor e administrador configuram em Configurações → <b>Controles de Pausas</b>: o quadro <b>Como começar</b> mostra os passos e marca o que já está feito.',
+    'A escala vale também para plantão noturno (ex.: pausa às 23:30 que termina depois da meia-noite).',
+  ] },
+  { id: 'funcoes', icone: 'usuarios', titulo: 'Funções e acessos', passos: [
+    '<b>Operador</b>: atende as próprias conversas e a fila das suas equipes. Pode ganhar extras com um perfil de permissão.',
+    '<b>Supervisor</b>: acompanha a operação: todas as filas, transferências, painel de supervisão, relatórios e equipe em pausa.',
+    '<b>Gestor</b>: tudo do supervisor e configura a operação: respostas, motivos, equipes, pausas e escala, alertas, horários, feriados, mensagens automáticas, automações e agenda.',
+    '<b>Administrador</b>: acesso total, inclusive usuários e funções, canais e modelos do WhatsApp, custos, privacidade, integração e segurança.',
   ] },
   { id: 'configuracoes', icone: 'ajustes', titulo: 'Configurações', passos: [
     '<b>Minhas preferências</b> (todos): sons, notificações, lembretes com o LigaZap fechado e alerta de pausa.',
@@ -69,6 +77,13 @@ const TOPICOS = [
 
 /** O que mudou, da mais nova para a mais antiga. `versao` precisa ser única e crescente. */
 export const NOVIDADES = [
+  { versao: '2026.12.06-5', data: '06/12/2026', titulo: 'Função Gestor e pausas revisadas', itens: [
+    'Nova função <b>Gestor</b>: configura a operação (respostas, equipes, escala, horários, mensagens e agenda) sem acesso a usuários, canais, custos e segurança. O administrador escolhe a função em Configurações → Usuários.',
+    'O <b>Supervisor</b> agora só acompanha: vê filas, pausas e relatórios, mas não altera as configurações.',
+    'Atendente passou a se chamar <b>Operador</b>. Veja o que cada função faz em Ajuda → Funções e acessos.',
+    '<b>Controles de Pausas</b> com o quadro <b>Como começar</b>, e escala que cruza a meia-noite (plantão noturno).',
+    '<b>Saída por inatividade</b> agora vai até <b>12 horas</b>.',
+  ] },
   { versao: '2026.12.06-4', data: '06/12/2026', titulo: 'Modo sem custo, segurança e ajuda', itens: [
     '<b>Modo sem custo</b> (Configurações → Custos da Meta): nenhuma mensagem cobrada pela Meta sai do LigaZap. Vem ligado.',
     '<b>Situação do sistema</b> para o administrador: número, envios com erro, agendamentos, integração e alertas.',

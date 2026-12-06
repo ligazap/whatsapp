@@ -1,6 +1,6 @@
 /**
  * config/sessao.js
- * Configurações → Saída por inatividade (admin): empresas.sessao_inatividade_min (nulo = desligado, 5 a 480).
+ * Configurações → Saída por inatividade (admin): empresas.sessao_inatividade_min (nulo = desligado, 5 a 720 = 12 h).
  * Quem aplica é o navegador (js/inatividade.js).
  */
 import { toast } from '../utils.js';

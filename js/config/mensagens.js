@@ -1,6 +1,6 @@
 /**
  * config/mensagens.js
- * Configurações → Mensagens automáticas (admin): saudação, transferência, encerramento, alta demanda,
+ * Configurações → Mensagens automáticas (administrador e gestor): saudação, transferência, encerramento, alta demanda,
  * posição na fila, pesquisa NPS e o comportamento "como no WhatsApp" (ticks azuis, assinatura).
  * Os limites conferidos aqui são os mesmos das constraints de `empresas` no schema.sql.
  */

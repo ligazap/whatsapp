@@ -1,6 +1,6 @@
 /**
  * config/horarios.js
- * Configurações → Horário de atendimento (admin): expediente da empresa (dias, início, fim, mensagem de fora do
+ * Configurações → Horário de atendimento (administrador e gestor): expediente da empresa (dias, início, fim, mensagem de fora do
  * expediente) e ajuste por equipe. Valida TUDO antes de gravar, para não salvar metade.
  */
 import { supabase } from '../supabase-client.js';
