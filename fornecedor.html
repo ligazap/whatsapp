@@ -66,7 +66,7 @@
               </div>
               <p id="forn-valor-novo" class="dica"></p>
               <div><label class="rotulo" for="forn-marca">Tela de entrada do convite</label><select id="forn-marca" class="campo campo-sm"></select>
-                <p class="dica">Identidade mostrada no login. Marcas novas são cadastradas em <code>js/marcas.js</code>.</p></div>
+                <p class="dica">Identidade mostrada no login. Crie uma nova em <b>Telas de entrada</b>, abaixo.</p></div>
               <p id="erro-forn" class="erro hidden" role="alert"></p>
               <button class="btn btn-primario btn-sm w-full">Criar empresa e convite</button>
             </form>
@@ -91,6 +91,11 @@
               <div class="flex gap-2"><button class="btn btn-primario btn-sm flex-1" id="btn-forn-plano">Criar plano</button>
                 <button type="button" id="btn-forn-plano-cancelar" class="btn btn-secundario btn-sm hidden">Cancelar</button></div>
             </form>
+          </section>
+          <section class="config-bloco">
+            <div class="config-bloco-topo"><h5>Telas de entrada</h5><p>Textos do login de cada cliente (<code>index.html?empresa=endereço</code>). Muda na hora, sem publicar o site. Só texto, nunca dados de pacientes.</p></div>
+            <div id="forn-marcas-lista" class="space-y-1 mb-3"></div>
+            <button type="button" id="btn-forn-marca-nova" class="btn btn-secundario btn-sm w-full">Nova tela de entrada</button>
           </section>
           <section class="config-bloco">
             <div class="config-bloco-topo"><h5>Últimas ações</h5><p>Registro do que foi feito neste painel.</p></div>
@@ -132,6 +137,41 @@
         <div class="flex justify-end gap-2">
           <button type="button" class="btn btn-secundario" data-fechar-modal>Cancelar</button>
           <button class="btn btn-primario">Salvar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Tela de entrada (marca) -->
+  <div id="modal-forn-marca" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="titulo-forn-marca">
+    <div class="modal-caixa max-w-2xl">
+      <header class="modal-cabecalho">
+        <h3 id="titulo-forn-marca" class="text-base font-semibold">Tela de entrada</h3>
+        <button type="button" class="btn-icone -mr-2 -mt-1" data-fechar-modal title="Fechar"><span data-icone="fechar"></span></button>
+      </header>
+      <form id="form-forn-marca" class="modal-corpo space-y-3" novalidate>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <div><label class="rotulo" for="forn-mc-chave">Endereço</label><input id="forn-mc-chave" class="campo campo-sm font-mono" maxlength="40" required placeholder="hospital-exemplo" autocomplete="off" />
+            <p class="dica" id="forn-mc-url"></p></div>
+          <div><label class="rotulo" for="forn-mc-empresa">Empresa cliente</label><select id="forn-mc-empresa" class="campo campo-sm"></select>
+            <p class="dica">Só para organizar a lista. Não muda quem pode entrar.</p></div>
+        </div>
+        <p class="dica">Campo vazio usa o texto da tela padrão do LigaZap (aparece em cinza). Use só a conversa de exemplo fictícia.</p>
+        <div id="forn-mc-campos" class="space-y-3"></div>
+        <label class="flex items-start gap-2 text-sm cursor-pointer">
+          <input id="forn-mc-ativa" type="checkbox" class="w-4 h-4 mt-0.5" checked />
+          <span><b>Ativa</b><br /><small class="text-suave">Desmarcada, o endereço mostra a tela padrão do LigaZap.</small></span>
+        </label>
+        <p id="erro-forn-marca" class="erro hidden" role="alert"></p>
+        <div class="flex flex-wrap justify-between gap-2">
+          <div class="flex gap-2">
+            <button type="button" id="btn-forn-mc-apagar" class="btn btn-secundario btn-sm text-red-600 hidden">Apagar</button>
+            <button type="button" id="btn-forn-mc-previa" class="btn btn-secundario btn-sm hidden">Ver prévia</button>
+          </div>
+          <div class="flex gap-2">
+            <button type="button" class="btn btn-secundario" data-fechar-modal>Cancelar</button>
+            <button class="btn btn-primario">Salvar</button>
+          </div>
         </div>
       </form>
     </div>

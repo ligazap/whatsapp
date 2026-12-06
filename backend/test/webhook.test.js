@@ -931,3 +931,36 @@ test('agente de pausa: botões "Iniciar pausa agora" e "Adiar 5 min" pelo POST',
   assert.equal(r.status, 401);
   assert.equal(r.body.erro, 'token_revogado');
 });
+
+// ---------------------------------------------------------------- tela de entrada por empresa
+test('tela de entrada: chave inválida é recusada sem consultar o banco', async () => {
+  const { processarMarca } = await import('../webhook.js');
+  let chamou = false;
+  db.rpcRespostas = { marca_publica: () => { chamou = true; return null; } };
+  for (const url of ['/api/marca', '/api/marca?chave=', '/api/marca?chave=a', '/api/marca?chave=padrao',
+    '/api/marca?chave=liga%27--', `/api/marca?chave=${'x'.repeat(41)}`]) {
+    const r = await processarMarca({ method: 'GET', url });
+    assert.equal(r.status, 400, url);
+  }
+  assert.equal(chamou, false);
+});
+
+test('tela de entrada: devolve os textos com cache; inexistente = 404; falha = 503 sem cache', async () => {
+  const { processarMarca } = await import('../webhook.js');
+  let recebido;
+  db.rpcRespostas = { marca_publica: (a) => { recebido = a; return { organizacao: 'Clínica Exemplo' }; } };
+  let r = await processarMarca({ method: 'GET', url: '/api/marca?chave=Clinica-Exemplo' });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body, { chave: 'clinica-exemplo', marca: { organizacao: 'Clínica Exemplo' } });
+  assert.equal(recebido.p_chave, 'clinica-exemplo');
+  assert.match(r.cache, /max-age=300/);
+  db.rpcRespostas = { marca_publica: null };
+  r = await processarMarca({ method: 'GET', url: '/api/marca?chave=sumiu' });
+  assert.equal(r.status, 404);
+  db.rpcRespostas = {};
+  r = await processarMarca({ method: 'GET', url: '/api/marca?chave=liga' });
+  assert.equal(r.status, 503);
+  assert.equal(r.cache, 'no-store');
+  r = await processarMarca({ method: 'POST', url: '/api/marca?chave=liga' });
+  assert.equal(r.status, 405);
+});

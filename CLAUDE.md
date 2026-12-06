@@ -108,8 +108,8 @@ avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy co
 
 ### Testes (rode antes de todo commit que mexa no código)
 ```bash
-tests/sql/run.sh                 # banco: 344 de segurança + 411 de integração (Postgres local do hook)
-cd backend && npm test           # webhook + conector: 79 testes, com Supabase falso e Meta simulada
+tests/sql/run.sh                 # banco: 361 de segurança + 416 de integração (Postgres local do hook)
+cd backend && npm test           # webhook + conector: 81 testes, com Supabase falso e Meta simulada
 ```
 O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem.
 **Mudou classes do Tailwind no HTML/JS?** Rode `npm run css` e versione `css/tailwind.css`: o CI confere
@@ -345,9 +345,14 @@ select jobname, schedule, active from cron.job;
   padrão de objetos futuros fechadas no `schema.sql` (`alter default privileges for role postgres … revoke`) e o backend só
   manda o token da Meta para domínios da Meta ao baixar mídia (`urlDaMeta`) e confere o tamanho real (16 MB).
 - ✅ Tela de entrada por empresa (`js/marcas.js`): textos da tela de login por chave (`index.html?empresa=liga`, lembrada no
-  navegador em `ligazap.marca`; sem chave = marca "padrao" neutra). Fica no site, e não no banco, para manter o `anon` sem
-  acesso a nada. Só `textContent`. Convites levam `&empresa=`: o fornecedor escolhe a tela de entrada; o convite da equipe usa a
-  marca de quem gerou. Empresa nova = novo bloco em `MARCAS` (sem dados reais de pacientes; a conversa de exemplo é fictícia).
+  navegador em `ligazap.marca`; sem chave = marca "padrao" neutra). Só `textContent`. Convites levam `&empresa=`: o fornecedor
+  escolhe a tela de entrada; o convite da equipe usa a marca de quem gerou. **Telas no banco** (dez/2026): `privado.marcas_login`
+  (fora da API; chave, `empresa_id` opcional, `dados` jsonb, `ativa`), gravada pelo Painel do fornecedor → Telas de entrada (RPCs
+  `fornecedor_marcas`/`fornecedor_salvar_marca`/`fornecedor_apagar_marca`; `privado.fn_marca_limpa` guarda só os campos conhecidos,
+  sem caracteres de controle e com tamanho máximo). O login lê por `GET /api/marca?chave=` no backend (RPC `marca_publica`, só
+  service_role; cache de 5 min na CDN; `connect-src` do `index.html` inclui o backend), com cache em `ligazap.marca.dados`; `&previa=1`
+  lê sem cache e não muda a marca lembrada. Campo vazio = texto da "padrao". `MARCAS` embutidas (padrao, liga) valem quando o banco
+  não tem a chave ou o backend não responde. Guia de venda e implantação: `docs/manual/IMPLANTACAO.md`.
 - ✅ Opt-out (`contatos.opt_out_em`/`opt_out_origem`): mensagem inteira "SAIR"/"PARAR"/"STOP"/"descadastrar"/"não quero receber"
   (sem acento/pontuação; "CANCELAR" fica de fora porque costuma ser "cancelar a consulta") marca o contato, responde com
   `empresas.optout_mensagem` e registra em `registros_lgpd` (`opt_out`/`opt_in`); "VOLTAR" desfaz (`privado.fn_processar_optout`,

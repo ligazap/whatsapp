@@ -1415,5 +1415,44 @@ export async function handlerAgentePausa(req, res) {
   res.end(JSON.stringify(r.body));
 }
 
+// ---------------------------------------------------------------------------------------------
+// Tela de entrada por empresa (/api/marca?chave=liga). Público de propósito: são os textos que o
+// login mostra antes de alguém entrar. O banco segue sem acesso anônimo: quem lê é este backend,
+// pela RPC marca_publica (só service_role). Resposta curta, só texto, com cache na CDN da Vercel.
+// ---------------------------------------------------------------------------------------------
+const FORMATO_CHAVE_MARCA = /^[a-z0-9-]{2,40}$/;
+
+export async function processarMarca({ method, url = '' }) {
+  if (method === 'OPTIONS') return { status: 204, body: null, cache: 'public, max-age=86400' };
+  if (method !== 'GET') return { status: 405, body: { erro: 'metodo' }, cache: 'no-store' };
+  let chave = '';
+  try { chave = String(new URL(url, 'http://local').searchParams.get('chave') ?? '').trim().toLowerCase(); } catch { /* url inválida */ }
+  if (!FORMATO_CHAVE_MARCA.test(chave) || chave === 'padrao') {
+    return { status: 400, body: { erro: 'chave_invalida' }, cache: 'public, max-age=3600' };
+  }
+  try {
+    const { data, error } = await db().rpc('marca_publica', { p_chave: chave });
+    if (error) throw new Error(error.message);
+    if (!data || typeof data !== 'object') return { status: 404, body: { erro: 'nao_encontrada' }, cache: 'public, max-age=60, s-maxage=60' };
+    return { status: 200, body: { chave, marca: data }, cache: 'public, max-age=300, s-maxage=300, stale-while-revalidate=86400' };
+  } catch (e) {
+    console.warn('[marca] falhou:', e.message);
+    return { status: 503, body: { erro: 'indisponivel' }, cache: 'no-store' };
+  }
+}
+
+/** Rota da Vercel /api/marca (backend/api/marca.js). */
+export async function handlerMarca(req, res) {
+  const r = await processarMarca({ method: req.method, url: req.url });
+  res.statusCode = r.status;
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cache-Control', r.cache);
+  if (r.body === null) return res.end();
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.end(JSON.stringify(r.body));
+}
+
 // Desliga o parser automático (precisamos do corpo bruto para validar a assinatura)
 export const config = { api: { bodyParser: false } };

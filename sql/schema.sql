@@ -3477,6 +3477,124 @@ begin
   order by r.id desc limit least(greatest(coalesce(p_limite, 100), 1), 500);
 end $$;
 
+-- 4.6d Telas de entrada por empresa (marcas) ------------------------------------------
+-- Textos da tela de login (antes do login). Ficam FORA da API (schema privado): o fornecedor grava
+-- pelas RPCs abaixo e o site lê pelo backend (/api/marca, service_role), então o anon continua sem
+-- acesso a nada. Só textos, nunca HTML; o front aplica com textContent. Sem dados reais de pacientes.
+create table if not exists privado.marcas_login (
+  chave         text primary key check (chave ~ '^[a-z0-9-]{2,40}$' and chave <> 'padrao'),
+  empresa_id    uuid references public.empresas (id) on delete set null,
+  dados         jsonb not null default '{}'::jsonb,
+  ativa         boolean not null default true,
+  criado_em     timestamptz not null default now(),
+  atualizado_em timestamptz not null default now()
+);
+create index if not exists marcas_login_empresa_idx on privado.marcas_login (empresa_id);
+revoke all on privado.marcas_login from public, anon, authenticated;
+
+-- Só os campos conhecidos, sem caracteres de controle e com tamanho máximo
+create or replace function privado.fn_marca_texto(p jsonb, p_max int)
+returns text language sql immutable set search_path = '' as $$
+  select nullif(left(btrim(regexp_replace(case when jsonb_typeof(p) = 'string' then p #>> '{}' else '' end,
+    '[[:cntrl:]]+', ' ', 'g')), p_max), '')
+$$;
+
+create or replace function privado.fn_marca_limpa(p jsonb)
+returns jsonb language plpgsql immutable set search_path = '' as $$
+declare
+  v_campos constant jsonb := '{"nome":40,"organizacao":80,"selo":60,"sobretitulo":90,"titulo":80,"destaque":60,
+    "texto":400,"formulario":160,"emailExemplo":80}';
+  v_chat constant jsonb := '{"canal":60,"equipe":40,"protocolo":12,"cliente1":200,"autor":60,"resposta":240,
+    "cliente2":200,"sistema":100}';
+  r jsonb := '{}'; c jsonb := '{}'; lista jsonb; k text; v text; v2 text; item jsonb;
+begin
+  if jsonb_typeof(p) is distinct from 'object' then
+    raise exception 'Dados da tela de entrada inválidos.' using errcode = '22023';
+  end if;
+  for k in select jsonb_object_keys(v_campos) loop
+    v := privado.fn_marca_texto(p -> k, (v_campos ->> k)::int);
+    if v is not null then r := r || jsonb_build_object(k, v); end if;
+  end loop;
+  if jsonb_typeof(p -> 'chat') = 'object' then
+    for k in select jsonb_object_keys(v_chat) loop
+      v := privado.fn_marca_texto(p -> 'chat' -> k, (v_chat ->> k)::int);
+      if v is not null then c := c || jsonb_build_object(k, v); end if;
+    end loop;
+    if c <> '{}' then r := r || jsonb_build_object('chat', c); end if;
+  end if;
+  if jsonb_typeof(p -> 'cartoes') = 'array' then
+    lista := '[]';
+    for item in select e from jsonb_array_elements(p -> 'cartoes') with ordinality a(e, n) where n <= 2 order by n loop
+      v := privado.fn_marca_texto(item -> 'titulo', 40); v2 := privado.fn_marca_texto(item -> 'texto', 80);
+      if v is not null and v2 is not null then lista := lista || jsonb_build_array(jsonb_build_object('titulo', v, 'texto', v2)); end if;
+    end loop;
+    if jsonb_array_length(lista) > 0 then r := r || jsonb_build_object('cartoes', lista); end if;
+  end if;
+  if jsonb_typeof(p -> 'recursos') = 'array' then
+    lista := '[]';
+    for item in select e from jsonb_array_elements(p -> 'recursos') with ordinality a(e, n) where n <= 3 order by n loop
+      v := privado.fn_marca_texto(item -> 'titulo', 60); v2 := privado.fn_marca_texto(item -> 'texto', 160);
+      if v is not null and v2 is not null then lista := lista || jsonb_build_array(jsonb_build_object('titulo', v, 'texto', v2)); end if;
+    end loop;
+    if jsonb_array_length(lista) > 0 then r := r || jsonb_build_object('recursos', lista); end if;
+  end if;
+  if r ->> 'organizacao' is null then
+    raise exception 'Informe o nome da organização (aparece no topo da tela de entrada).' using errcode = '22023';
+  end if;
+  return r;
+end $$;
+
+create or replace function public.fornecedor_marcas()
+returns table (chave text, empresa_id uuid, empresa_nome text, dados jsonb, ativa boolean, atualizado_em timestamptz)
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  perform privado.fn_exigir_fornecedor();
+  return query
+  select m.chave, m.empresa_id, e.nome, m.dados, m.ativa, m.atualizado_em
+  from privado.marcas_login m left join public.empresas e on e.id = m.empresa_id
+  order by m.chave;
+end $$;
+
+create or replace function public.fornecedor_salvar_marca(p_chave text, p_empresa_id uuid, p_dados jsonb, p_ativa boolean default true)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_chave text := lower(btrim(coalesce(p_chave, '')));
+  v_dados jsonb := privado.fn_marca_limpa(p_dados);
+  v_nova boolean;
+begin
+  perform privado.fn_exigir_fornecedor();
+  if v_chave !~ '^[a-z0-9-]{2,40}$' or v_chave = 'padrao' then
+    raise exception 'Endereço inválido: use de 2 a 40 letras minúsculas, números ou "-" (ex.: hospital-sao-lucas).' using errcode = '22023';
+  end if;
+  if p_empresa_id is not null and not exists (select 1 from public.empresas where id = p_empresa_id) then
+    raise exception 'Empresa não encontrada.' using errcode = '22023';
+  end if;
+  v_nova := not exists (select 1 from privado.marcas_login where chave = v_chave);
+  insert into privado.marcas_login as m (chave, empresa_id, dados, ativa)
+  values (v_chave, p_empresa_id, v_dados, coalesce(p_ativa, true))
+  on conflict (chave) do update
+    set empresa_id = excluded.empresa_id, dados = excluded.dados, ativa = excluded.ativa, atualizado_em = now();
+  perform privado.fn_registrar_fornecedor(case when v_nova then 'criou_marca' else 'alterou_marca' end,
+    p_empresa_id, jsonb_build_object('marca', v_chave));
+  return v_dados;
+end $$;
+
+create or replace function public.fornecedor_apagar_marca(p_chave text)
+returns void language plpgsql security definer set search_path = '' as $$
+declare v_emp uuid;
+begin
+  perform privado.fn_exigir_fornecedor();
+  delete from privado.marcas_login where chave = lower(btrim(coalesce(p_chave, ''))) returning empresa_id into v_emp;
+  if not found then raise exception 'Tela de entrada não encontrada.' using errcode = '22023'; end if;
+  perform privado.fn_registrar_fornecedor('apagou_marca', v_emp, jsonb_build_object('marca', lower(btrim(p_chave))));
+end $$;
+
+-- Leitura pública da tela de entrada: só o backend (service_role) chama, em /api/marca
+create or replace function public.marca_publica(p_chave text)
+returns jsonb language sql stable security definer set search_path = '' as $$
+  select dados from privado.marcas_login where chave = lower(btrim(coalesce(p_chave, ''))) and ativa
+$$;
+
 drop trigger if exists trg_auth_novo_usuario on auth.users;
 create trigger trg_auth_novo_usuario
   after insert on auth.users
@@ -7138,6 +7256,7 @@ grant execute on function
   public.fornecedor_atualizar_empresa(uuid, text, uuid, int, date, boolean), public.fornecedor_convite_admin(uuid, text),
   public.fornecedor_planos(), public.fornecedor_salvar_plano(uuid, text, numeric, numeric, boolean), public.minha_licenca(),
   public.fornecedor_registros(int),
+  public.fornecedor_marcas(), public.fornecedor_salvar_marca(text, uuid, jsonb, boolean), public.fornecedor_apagar_marca(text),
   public.editar_agendamento(uuid, timestamptz, uuid, uuid, uuid[], text, uuid, text[], text, date, int, text, text, text, bigint),
   public.cancelar_agendamento(uuid),
   public.anonimizar_contato(uuid),
@@ -7165,6 +7284,8 @@ revoke all on function public.reservar_alertas_pausa() from public, anon, authen
 grant execute on function public.reservar_alertas_pausa() to service_role;
 revoke all on function public.agente_pausa_estado(text, text), public.agente_pausa_acao(text, text, uuid) from public, anon, authenticated;
 grant execute on function public.agente_pausa_estado(text, text), public.agente_pausa_acao(text, text, uuid) to service_role;
+revoke all on function public.marca_publica(text) from public, anon, authenticated;
+grant execute on function public.marca_publica(text) to service_role;
 -- Conector de API: só o backend lê o segredo e aplica o que veio do sistema do hospital
 revoke all on function public.segredo_integracao(uuid), public.integracao_aplicar_catalogo(uuid, text, jsonb),
   public.integracao_aplicar_ocupados(uuid, timestamptz, timestamptz, jsonb) from public, anon, authenticated;

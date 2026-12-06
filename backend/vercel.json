@@ -6,6 +6,9 @@
     },
     "api/agente-pausa.js": {
       "maxDuration": 10
+    },
+    "api/marca.js": {
+      "maxDuration": 10
     }
   }
 }

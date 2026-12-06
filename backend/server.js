@@ -4,11 +4,12 @@
  * Expõe:  GET/POST /webhook   (Meta + Database Webhook do Supabase)
  *         GET      /health    (health check)
  *         GET/POST /agente-pausa (LigaZap-Alerta-Pausa.exe)
+ *         GET /marca?chave=... (textos da tela de entrada)
  *
  * Local:  cp .env.example .env  &&  npm install  &&  npm run dev
  */
 import Fastify from 'fastify';
-import { processarRequisicao, processarAgentePausa } from './webhook.js';
+import { processarRequisicao, processarAgentePausa, processarMarca } from './webhook.js';
 
 const app = Fastify({ logger: true, bodyLimit: 5 * 1024 * 1024 });
 
@@ -39,6 +40,11 @@ app.post('/agente-pausa', async (req, reply) => {
   const body = typeof req.body === 'string' ? req.body : JSON.stringify(req.body ?? {});
   const r = await processarAgentePausa({ method: 'POST', headers: req.headers, body });
   return reply.code(r.status).header('Cache-Control', 'no-store').send(r.body);
+});
+
+app.get('/marca', async (req, reply) => {
+  const r = await processarMarca({ method: 'GET', url: req.url });
+  return reply.code(r.status).header('Access-Control-Allow-Origin', '*').header('Cache-Control', r.cache).send(r.body);
 });
 
 const porta = Number(process.env.PORT) || 3000;

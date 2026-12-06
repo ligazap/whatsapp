@@ -1065,6 +1065,46 @@ set role authenticated;
 select teste.ok('empresa reativada volta a acessar', privado.fn_empresa_atual() = :'emp_b_forn'::uuid);
 reset role;
 
+-- Telas de entrada (marcas) guardadas no banco, editadas pelo fornecedor
+select set_config('request.jwt.claim.sub', teste.uid('bruno@loja-b.com'), false);
+set role authenticated;
+select teste.falha('cliente não lista as telas de entrada', $$select * from public.fornecedor_marcas()$$, 'restrito ao fornecedor');
+select teste.falha('cliente não grava tela de entrada', $$select public.fornecedor_salvar_marca('loja-b', null, '{"organizacao":"X"}')$$, 'restrito ao fornecedor');
+select teste.falha('ninguém lê as telas de entrada direto na tabela', $$select * from privado.marcas_login$$, 'permission denied');
+select teste.falha('o painel não lê a tela de entrada pública (só o backend)', $$select public.marca_publica('loja-b')$$, 'permission denied');
+reset role;
+set role anon;
+select teste.falha('anônimo não lê a tela de entrada pelo banco', $$select public.marca_publica('loja-b')$$, 'permission denied');
+reset role;
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select teste.falha('endereço da tela de entrada com caractere inválido é recusado', $$select public.fornecedor_salvar_marca('Loja B!', null, '{"organizacao":"X"}')$$, 'Endereço inválido');
+select teste.falha('"padrao" é reservado', $$select public.fornecedor_salvar_marca('padrao', null, '{"organizacao":"X"}')$$, 'Endereço inválido');
+select teste.falha('tela de entrada sem organização é recusada', $$select public.fornecedor_salvar_marca('loja-b', null, '{"titulo":"Oi"}')$$, 'organização');
+select public.fornecedor_salvar_marca(' Loja-B ', :'emp_b_forn',
+  jsonb_build_object('organizacao', '  Loja B' || chr(10) || 'Matriz ', 'titulo', repeat('a', 500), 'campo_estranho', 'x', 'texto', 123,
+    'chat', jsonb_build_object('cliente1', 'Olá', 'script', '<b>x</b>'),
+    'cartoes', '[{"titulo":"A","texto":"a"},{"titulo":"","texto":"b"},{"titulo":"C","texto":"c"}]'::jsonb,
+    'recursos', '[{"titulo":"R1","texto":"r1"},{"titulo":"R2","texto":"r2"},{"titulo":"R3","texto":"r3"},{"titulo":"R4","texto":"r4"}]'::jsonb)) as marca_b \gset
+select teste.ok('tela de entrada guarda só campos conhecidos, sem quebra de linha e com tamanho máximo',
+  (select dados ->> 'organizacao' = 'Loja B Matriz' and char_length(dados ->> 'titulo') = 80 and not dados ? 'campo_estranho'
+     and not dados ? 'texto' and dados -> 'chat' = '{"cliente1":"Olá"}'::jsonb
+     and jsonb_array_length(dados -> 'cartoes') = 1 and jsonb_array_length(dados -> 'recursos') = 3
+     and empresa_nome = 'Loja B' and ativa
+   from public.fornecedor_marcas() where chave = 'loja-b'));
+select teste.passa('fornecedor desativa a tela de entrada', $$select public.fornecedor_salvar_marca('loja-b', null, '{"organizacao":"Loja B"}', false)$$);
+reset role;
+select teste.ok('backend lê só telas de entrada ativas', public.marca_publica('loja-b') is null and public.marca_publica('nao-existe') is null);
+update privado.marcas_login set ativa = true where chave = 'loja-b';
+select teste.ok('backend lê a tela de entrada ativa pela chave', public.marca_publica('LOJA-B') ->> 'organizacao' = 'Loja B');
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select teste.passa('fornecedor apaga a tela de entrada', $$select public.fornecedor_apagar_marca('loja-b')$$);
+select teste.falha('apagar tela de entrada inexistente avisa', $$select public.fornecedor_apagar_marca('loja-b')$$, 'não encontrada');
+select teste.ok('registro do fornecedor guarda criar, alterar e apagar a tela de entrada',
+  (select array_agg(acao order by criado_em) @> array['criou_marca', 'alterou_marca', 'apagou_marca'] from public.fornecedor_registros()));
+reset role;
+
 -- Planos e licenças (valor fixo por empresa + valor por atendente)
 select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
 set role authenticated;

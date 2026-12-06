@@ -6,22 +6,33 @@
 import { login, cadastrar, recuperarSenha, atualizarSenha, redirecionarSeLogado, aoMudarAutenticacao } from './auth.js';
 import { estaConfigurado, NOME_PRODUTO } from './supabase-client.js';
 import { toast } from './utils.js';
-import { MARCAS, chaveMarca } from './marcas.js';
+import { chaveMarca, marcaImediata, carregarMarca } from './marcas.js';
 
 document.getElementById('ano').textContent = new Date().getFullYear();
 document.querySelectorAll('[data-nome-produto]').forEach((el) => { el.textContent = NOME_PRODUTO; });
 
 // Identidade da empresa (?empresa=liga). Só textContent: nada vira HTML.
-const chave = chaveMarca();
-const marca = MARCAS[chave ?? 'padrao'];
-const ler = (caminho) => caminho.split('.').reduce((o, k) => o?.[k], marca);
-document.querySelectorAll('[data-marca]').forEach((el) => {
-  const v = el.dataset.marca === 'rodape' ? (chave ? `${marca.organizacao} · ` : '') : ler(el.dataset.marca);
-  el.textContent = v ?? '';
-});
-document.querySelectorAll('[data-marca-placeholder]').forEach((el) => { el.placeholder = ler(el.dataset.marcaPlaceholder) ?? el.placeholder; });
-document.querySelector('[data-marca-rotulo]')?.setAttribute('aria-label', `${marca.selo} · ${marca.organizacao}`);
-document.title = `Entrar · ${NOME_PRODUTO}${chave ? ` · ${marca.organizacao}` : ''}`;
+// Prévia do Painel do fornecedor (&previa=1): lê sem cache e não muda a marca lembrada.
+const previa = new URLSearchParams(location.search).get('previa') === '1';
+const chave = chaveMarca(location.search, { lembrar: !previa });
+function aplicarMarca(marca) {
+  const ler = (caminho) => caminho.split('.').reduce((o, k) => o?.[k], marca);
+  document.querySelectorAll('[data-marca]').forEach((el) => {
+    const v = el.dataset.marca === 'rodape' ? (chave ? `${marca.organizacao} · ` : '') : ler(el.dataset.marca);
+    el.textContent = v ?? '';
+  });
+  document.querySelectorAll('[data-marca-placeholder]').forEach((el) => { el.placeholder = ler(el.dataset.marcaPlaceholder) ?? el.placeholder; });
+  document.querySelector('[data-marca-rotulo]')?.setAttribute('aria-label', `${marca.selo} · ${marca.organizacao}`);
+  document.title = `Entrar · ${NOME_PRODUTO}${chave ? ` · ${marca.organizacao}` : ''}`;
+}
+const imediata = marcaImediata(chave);
+if (chave && (!imediata.conhecida || previa)) {
+  // Primeira visita com uma marca do banco: espera um pouco para não piscar a tela neutra
+  aplicarMarca((await carregarMarca(chave, { tempo: 2500, fresca: previa, lembrar: !previa })) ?? imediata.marca);
+} else {
+  aplicarMarca(imediata.marca);
+  if (chave) carregarMarca(chave).then((m) => { if (m) aplicarMarca(m); });
+}
 
 const telas = document.querySelectorAll('[data-tela]');
 function irPara(nome) {

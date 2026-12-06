@@ -77,9 +77,12 @@ O LigaZap é vendido por **licença**: **não existe auto-cadastro**. Todo acess
   **valor por atendente**. Na empresa, escolha o plano e quantas **licenças** (atendentes) ela contratou; o valor mensal é
   `valor fixo + valor por atendente × licenças`. Cada usuário ativo usa uma licença: sem licença livre, o banco não ativa
   convites, não reativa usuários e o admin do cliente não gera convites novos. Em branco = sem limite (cobra pelos usuários ativos).
-- **Tela de entrada de cada empresa:** os textos do login ficam em `js/marcas.js` (um bloco por empresa). O endereço
-  `https://ligazap.github.io/whatsapp/?empresa=liga` mostra a identidade da Liga e o navegador lembra a escolha; sem
-  `?empresa=`, aparece a tela neutra do LigaZap. Os convites gerados já incluem a marca.
+- **Tela de entrada de cada empresa:** Painel do fornecedor → **Telas de entrada** (textos guardados no banco, sem publicar o
+  site). O endereço `https://ligazap.github.io/whatsapp/?empresa=<endereço>` mostra a identidade do cliente e o navegador lembra
+  a escolha; sem `?empresa=`, aparece a tela neutra do LigaZap. O login lê os textos pelo backend (`/api/marca`), então o banco
+  continua sem acesso anônimo. As marcas embutidas em `js/marcas.js` (padrão e Liga) valem quando o banco não tem o endereço.
+  Os convites gerados já incluem a marca.
+- **Implantar um cliente novo (Meta, canal, equipe e validação):** [`docs/manual/IMPLANTACAO.md`](docs/manual/IMPLANTACAO.md).
 - **Quem é fornecedor:** uma lista fora da API, que só o dono do banco altera (SQL Editor do Supabase):
   `insert into privado.fornecedores (auth_user_id) select id from auth.users where email = 'voce@exemplo.com';`
   Sem o painel, o mesmo passo de criar empresa é `select privado.fn_criar_empresa_cliente('Nome', 'admin@cliente.com');`.
