@@ -26,6 +26,9 @@ let ctx = null;
 let agentes = [];
 let intervalos = { aviso: 5, repetir: 2, previa: 10 };
 let ultimoAtivo = null;
+// Chaves da empresa (Configurações → Controles de Pausas / Controles de Alertas)
+let controles = { pausas: true, alertas: true };
+let ultimosControles = '';
 
 const valido = (a) => !a.revogado_em && new Date(a.expira_em) > new Date();
 const online = (a) => valido(a) && a.ultimo_uso_em && Date.now() - new Date(a.ultimo_uso_em).getTime() < ONLINE_MS;
@@ -36,6 +39,14 @@ export const agenteAtivo = () => agentes.some(online);
 export const temAgente = () => agentes.some(valido);
 /** Minutos do aviso antes da pausa (previa), antes do fim (aviso) e de repetição do excedido (da empresa; usados pelo .exe). */
 export const intervalosAlerta = () => intervalos;
+/** Pausa pelo LigaZap (pausas) e alerta de pausa no computador (alertas) ligados nesta empresa? */
+export const controlesPausa = () => controles;
+/** Atualiza na hora depois que o gestor muda uma chave (sem esperar a próxima leitura). */
+export function definirControles(novos) {
+  controles = { ...controles, ...novos };
+  ultimosControles = JSON.stringify(controles);
+  ctx?.aoMudar?.();
+}
 
 /**
  * @param {object} o
@@ -57,14 +68,16 @@ export async function carregar() {
   const [ag, em] = await Promise.all([
     supabase.from('agentes_pausa').select('id, nome, criado_em, expira_em, ultimo_uso_em, versao, revogado_em')
       .eq('usuario_id', p.id).order('criado_em', { ascending: false }),
-    supabase.from('empresas').select('alerta_pausa_aviso_min, alerta_pausa_repetir_min, alerta_pausa_previa_min').maybeSingle(),
+    supabase.from('empresas').select('alerta_pausa_aviso_min, alerta_pausa_repetir_min, alerta_pausa_previa_min, pausas_ativas, alertas_pausa_ativos').maybeSingle(),
   ]);
   if (!ag.error) agentes = ag.data ?? [];
   if (!em.error && em.data) {
     intervalos = { aviso: em.data.alerta_pausa_aviso_min ?? 5, repetir: em.data.alerta_pausa_repetir_min ?? 2, previa: em.data.alerta_pausa_previa_min ?? 10 };
+    controles = { pausas: em.data.pausas_ativas !== false, alertas: em.data.alertas_pausa_ativos !== false };
   }
   const ativo = agenteAtivo();
-  if (ativo !== ultimoAtivo) { ultimoAtivo = ativo; ctx.aoMudar?.(); }
+  const chaves = JSON.stringify(controles);
+  if (ativo !== ultimoAtivo || chaves !== ultimosControles) { ultimoAtivo = ativo; ultimosControles = chaves; ctx.aoMudar?.(); }
   if (!$('modal-agente-pausa')?.classList.contains('hidden')) renderizar();
 }
 

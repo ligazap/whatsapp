@@ -62,6 +62,16 @@ namespace LigaZap
                 && ap.Botoes.TrueForAll(delegate (string[] b) { return b[0] != "iniciar"; }));
             Estado fora = Estado.DeJson("{\"em_pausa\":false,\"pausa_desde\":null,\"pausa_limite_min\":null,\"alertas\":[]}", recebido);
             Conferir("fora de pausa", !fora.EmPausa && !fora.Desde.HasValue && !fora.LimiteMin.HasValue);
+            Conferir("servidor antigo (sem as chaves): alertas e pausas ligados", fora.AlertasAtivos && fora.PausasAtivas);
+            Estado semPausas = Estado.DeJson("{\"em_pausa\":true,\"pausas_ativas\":false,\"alertas_ativos\":true,\"alertas\":[" +
+                "{\"chave\":\"escala:e1:2026-12-06\",\"titulo\":\"Horário da sua pausa: Lanche\",\"corpo\":\"Prezado(a)\",\"tag\":\"pausa-escala\"," +
+                "\"quando\":\"2026-12-06T12:00:00+00:00\",\"escala_id\":\"0b7c4a52-8f39-4a43-9a41-7d2f0e6b9c11\"}]}", recebido);
+            Apresentacao sp = Agente.ApresentarAlerta(semPausas.Alertas[0], semPausas);
+            Conferir("pausas desligadas: a escala avisa com Ciente e Adiar, sem Iniciar pausa", !semPausas.EmPausa && !semPausas.PausasAtivas
+                && sp.Botoes[0][0] == "ok" && sp.Botoes[1][0] == "adiar" && sp.Botoes.TrueForAll(delegate (string[] b) { return b[0] != "iniciar"; }));
+            Estado semAlertas = Estado.DeJson("{\"em_pausa\":true,\"pausas_ativas\":true,\"alertas_ativos\":false,\"alertas\":[]}", recebido);
+            Conferir("alertas desligados: não conta a pausa e a bandeja informa", !semAlertas.EmPausa && !semAlertas.AlertasAtivos
+                && Agente.Resumo(semAlertas).Contains("desligados") && Agente.Resumo(semAlertas).Length <= 63);
 
             Console.WriteLine("Regras dos avisos (pausa de 15 min, aviso 5 min antes, repetir a cada 2 min)");
             DateTime t0 = new DateTime(2026, 12, 6, 12, 0, 0, DateTimeKind.Utc);

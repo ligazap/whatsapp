@@ -75,11 +75,13 @@ const WINDOWS = /Windows/.test(navigator.userAgent) && !/Mobile/.test(navigator.
  * @param {() => boolean} o.agenteAtivo       o .exe deu sinal há pouco?
  * @param {() => boolean} o.temAgente         já foi configurado alguma vez?
  * @param {() => void}    o.configurarAgente  abre a janela "Alerta de pausa no computador"
+ * @param {() => boolean} [o.alertasAtivos]  alertas de pausa ligados na empresa (falso = sem faixa)
  */
 export async function verificarPermissoes(o) {
   const el = $('aviso-alertas');
   if (!el) return;
-  const tipo = !WINDOWS || o.agenteAtivo?.() ? null : o.temAgente?.() ? 'agente-off' : 'agente';
+  // Com os alertas de pausa desligados pela empresa, não há aviso de pausa para cobrar
+  const tipo = !WINDOWS || o.agenteAtivo?.() || o.alertasAtivos?.() === false ? null : o.temAgente?.() ? 'agente-off' : 'agente';
   let adiado = 0;
   try { adiado = Number(localStorage.getItem(CHAVE_ADIAR)) || 0; } catch { /* sem armazenamento */ }
   if (!tipo || Date.now() < adiado) { el.classList.add('hidden'); return; }

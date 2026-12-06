@@ -867,6 +867,89 @@ select teste.passa('gestor desfaz a dispensa', format($$select public.dispensar_
 reset role;
 delete from public.pausas_escala where id = :'esc_disp';
 
+-- Chaves da empresa: Controles de Pausas (pausa pelo LigaZap) e Controles de Alertas (alerta do computador)
+set role service_role;
+insert into public.motivos (empresa_id, tipo, nome, duracao_max_min) values (:'emp', 'pausa', 'Pausa Chave', 15) returning id as mot_chave \gset
+insert into public.pausas_escala (empresa_id, usuario_id, motivo_id, horario, dias)
+values (:'emp', :'u_push', :'mot_chave', ((now() at time zone 'America/Fortaleza') - interval '1 minute')::time(0), '{1,2,3,4,5,6,7}')
+returning id as esc_chave \gset
+reset role;
+select teste.ok('pausas e alertas vêm ligados por padrão', (select pausas_ativas and alertas_pausa_ativos from public.empresas where id = :'emp'));
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select (public.gerar_agente_pausa('Computador das chaves') ->> 'token') as tk_chave \gset
+select teste.passa('atendente entra em pausa com as pausas ligadas', format($$select public.definir_pausa(%L)$$, :'mot_chave'));
+reset role;
+update public.usuarios set funcao = 'atendente' where email = 'sergio@loja-a.com';
+select set_config('request.jwt.claim.sub', teste.uid('sergio@loja-a.com'), false);
+set role authenticated;
+select teste.falha('atendente não liga nem desliga as pausas', $$select public.definir_controles_pausa(false, null)$$, 'Apenas administradores e supervisores');
+reset role;
+update public.usuarios set funcao = 'admin' where email = 'sergio@loja-a.com';
+select set_config('request.jwt.claim.sub', teste.uid('bruno@loja-b.com'), false);
+set role authenticated;
+select teste.passa('gestor de outra empresa desliga as pausas da empresa dele', $$select public.definir_controles_pausa(false, false)$$);
+reset role;
+select teste.ok('a chave de outra empresa não muda a empresa A nem a pausa em andamento',
+  (select pausas_ativas and alertas_pausa_ativos from public.empresas where id = :'emp')
+  and (select not status_online from public.usuarios where id = :'u_push'));
+update public.empresas set pausas_ativas = true, alertas_pausa_ativos = true where id <> :'emp';
+select set_config('request.jwt.claim.sub', teste.uid('sergio@loja-a.com'), false);
+set role authenticated;
+select teste.passa('gestor desliga as pausas da empresa', $$select public.definir_controles_pausa(false, null)$$);
+reset role;
+select teste.ok('ao desligar, quem estava em pausa volta a ficar disponível e o histórico guarda o gestor',
+  (select status_online and pausa_desde is null and pausa_motivo_id is null from public.usuarios where id = :'u_push')
+  and (select count(*) = 0 from public.pausas_registro where usuario_id = :'u_push' and fim is null)
+  and (select encerrado_por_nome is not null from public.pausas_registro where usuario_id = :'u_push' order by inicio desc limit 1)
+  and (select alertas_pausa_ativos from public.empresas where id = :'emp'));
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select teste.falha('com as pausas desligadas, ninguém entra em pausa', format($$select public.definir_pausa(%L)$$, :'mot_chave'), 'pausas estão desativadas');
+select teste.passa('voltar a ficar disponível continua liberado', $$select public.definir_pausa(null)$$);
+reset role;
+select teste.ok('pausas desligadas: o alerta do computador ainda avisa o horário da escala',
+  (select count(*) = 1 from privado.fn_alertas_pausa_candidatos() where usuario_id = :'u_push' and escala_id = :'esc_chave' and tag = 'pausa-escala'));
+set role service_role;
+select teste.ok('o computador recebe as chaves (pausas desligadas, alertas ligados) e o aviso da escala',
+  (select (e ->> 'pausas_ativas')::boolean = false and (e ->> 'alertas_ativos')::boolean and not (e ->> 'em_pausa')::boolean
+          and exists (select 1 from jsonb_array_elements(e -> 'alertas') a where (a ->> 'escala_id')::uuid = :'esc_chave')
+   from (select public.agente_pausa_estado(encode(sha256(convert_to(:'tk_chave', 'UTF8')), 'hex')) as e) x));
+select teste.falha('"Iniciar pausa agora" pelo computador é recusado com as pausas desligadas',
+  format($$select public.agente_pausa_acao(%L, 'iniciar', %L)$$, encode(sha256(convert_to(:'tk_chave', 'UTF8')), 'hex'), :'esc_chave'), 'pausas estão desativadas');
+select teste.ok('"Adiar 5 min" continua valendo com as pausas desligadas',
+  (public.agente_pausa_acao(encode(sha256(convert_to(:'tk_chave', 'UTF8')), 'hex'), 'adiar', :'esc_chave') ->> 'ok')::boolean);
+reset role;
+delete from public.pausas_adiamentos where escala_id = :'esc_chave';
+select set_config('request.jwt.claim.sub', teste.uid('sergio@loja-a.com'), false);
+set role authenticated;
+select teste.passa('gestor liga as pausas e desliga os alertas', $$select public.definir_controles_pausa(true, false)$$);
+reset role;
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select teste.passa('com as pausas ligadas de novo, a pausa funciona', format($$select public.definir_pausa(%L)$$, :'mot_chave'));
+reset role;
+insert into public.lembretes (empresa_id, usuario_id, titulo, quando) values (:'emp', :'u_push', 'Lembrete das chaves', now() - interval '1 minute');
+select teste.ok('alertas desligados: sem aviso de escala, prévia ou adiamento, mas o lembrete continua',
+  (select count(*) = 0 from privado.fn_alertas_pausa_candidatos() where usuario_id = :'u_push' and tag like 'pausa-%')
+  and (select count(*) = 1 from privado.fn_alertas_pausa_candidatos() where usuario_id = :'u_push' and titulo = 'Lembrete: Lembrete das chaves'));
+set role service_role;
+select teste.ok('alertas desligados: o computador não conta a pausa e só recebe lembretes',
+  (select not (e ->> 'alertas_ativos')::boolean and (e ->> 'pausas_ativas')::boolean and not (e ->> 'em_pausa')::boolean
+          and not exists (select 1 from jsonb_array_elements(e -> 'alertas') a where a ->> 'tag' <> 'lembrete')
+   from (select public.agente_pausa_estado(encode(sha256(convert_to(:'tk_chave', 'UTF8')), 'hex')) as e) x));
+reset role;
+select set_config('request.jwt.claim.sub', teste.uid('sergio@loja-a.com'), false);
+set role authenticated;
+select teste.passa('nulo mantém a outra chave', $$select public.definir_controles_pausa(null, true)$$);
+reset role;
+select teste.ok('pausas e alertas ligados de novo', (select pausas_ativas and alertas_pausa_ativos from public.empresas where id = :'emp'));
+delete from public.lembretes where titulo = 'Lembrete das chaves';
+delete from public.pausas_registro where motivo_id = :'mot_chave';
+update public.usuarios set status_online = true, pausa_motivo = null, pausa_motivo_id = null, pausa_desde = null, pausa_limite_min = null where id = :'u_push';
+delete from public.pausas_escala where id = :'esc_chave';
+update public.agentes_pausa set revogado_em = now() where usuario_id = :'u_push';
+
 -- Lembretes: cada pessoa só vê os seus; vencido gera aviso (uma vez por horário)
 select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
 set role authenticated;

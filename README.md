@@ -209,8 +209,13 @@ formal, sem depender do navegador. O site não alerta a pausa (mostra só o temp
    Se aparecer "O Windows protegeu o computador": **Mais informações → Executar assim mesmo**.
 
 Avisos: **10 min antes** da pausa da escala (configurável, 0 = desligado), no **horário** dela (com **Iniciar pausa agora** e
-**Adiar 5 min**), N min **antes do fim** e quando o tempo é **excedido** (repete a cada M min). Configurações → Pausas →
-**Avisos da pausa**. Gestores **estendem** (+5/+10/+15 min) ou **encerram** a pausa em andamento em **Equipe em pausa**
+**Adiar 5 min**), N min **antes do fim** e quando o tempo é **excedido** (repete a cada M min). Configurações → **Controles de Alertas**
+(tempos dos avisos, explicação de cada um, instalação e situação do alerta por pessoa).
+
+**Chaves por empresa** (RPC `definir_controles_pausa`, só gestores, padrão ligadas): **Controles de Pausas → Ativar/Desativar**
+liga a pausa pelo LigaZap (desativada: sem botão de pausa, quem estava em pausa volta a ficar disponível e a escala continua
+avisando o horário pelo .exe, com **Ciente** e **Adiar 5 min**); **Controles de Alertas → Ativar/Desativar** liga os avisos de
+pausa do .exe (desativados: o .exe só mostra lembretes). O alerta no computador fica disponível para todas as empresas. Gestores **estendem** (+5/+10/+15 min) ou **encerram** a pausa em andamento em **Equipe em pausa**
 (RPC `controlar_pausa`) e mudam horário e duração na escala; o .exe da pessoa informa a mudança.
 O Web Push (menu do atendente → **Lembretes com o LigaZap fechado**) leva só os lembretes.
 

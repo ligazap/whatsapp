@@ -871,6 +871,12 @@ alter table public.empresas add column if not exists alerta_pausa_repetir_min in
 -- Aviso prévio da pausa da escala: N min antes do horário (0 = sem aviso prévio)
 alter table public.empresas add column if not exists alerta_pausa_previa_min int not null default 10
   check (alerta_pausa_previa_min between 0 and 60);
+-- Chaves por empresa (Configurações → Controles de Pausas / Controles de Alertas):
+--   pausas_ativas        = o atendente pode entrar em pausa pelo LigaZap (desligada: sem botão de pausa e sem pausa em andamento);
+--   alertas_pausa_ativos = o alerta do computador avisa os horários da escala (prévia, horário e adiamento) e conta a pausa.
+-- As duas são independentes: com as pausas desligadas, a escala continua avisando o horário pelo alerta do computador.
+alter table public.empresas add column if not exists pausas_ativas boolean not null default true;
+alter table public.empresas add column if not exists alertas_pausa_ativos boolean not null default true;
 -- Controle do gestor sobre a pausa em andamento (o alerta do computador informa o operador)
 alter table public.pausas_registro add column if not exists ajustado_por_nome text check (char_length(ajustado_por_nome) <= 120);
 alter table public.pausas_registro add column if not exists encerrado_por_nome text check (char_length(encerrado_por_nome) <= 120);
@@ -2639,7 +2645,7 @@ language sql stable set search_path = '' as $$
   from public.pausas_escala e
   join public.usuarios u on u.id = e.usuario_id and u.ativo
   join public.motivos m on m.id = e.motivo_id and m.ativo
-  join public.empresas em on em.id = e.empresa_id and em.ativa and em.alerta_pausa_previa_min > 0
+  join public.empresas em on em.id = e.empresa_id and em.ativa and em.alertas_pausa_ativos and em.alerta_pausa_previa_min > 0
   cross join lateral (select ((now() at time zone em.fuso) + make_interval(mins => em.alerta_pausa_previa_min)) as alvo) t
   cross join lateral (select t.alvo::date + e.horario as ocorre) x
   where extract(isodow from x.ocorre)::smallint = any (e.dias)
@@ -2658,7 +2664,7 @@ language sql stable set search_path = '' as $$
   from public.pausas_escala e
   join public.usuarios u on u.id = e.usuario_id and u.ativo
   join public.motivos m on m.id = e.motivo_id and m.ativo
-  join public.empresas em on em.id = e.empresa_id and em.ativa
+  join public.empresas em on em.id = e.empresa_id and em.ativa and em.alertas_pausa_ativos
   cross join lateral (select (now() at time zone em.fuso) as agora) t
   cross join lateral (select t.agora::date + e.horario as ocorre) x
   where extract(isodow from x.ocorre)::smallint = any (e.dias)
@@ -2677,7 +2683,7 @@ language sql stable set search_path = '' as $$
   join public.pausas_escala e on e.id = a.escala_id
   join public.usuarios u on u.id = a.usuario_id and u.ativo
   join public.motivos m on m.id = e.motivo_id and m.ativo
-  join public.empresas em on em.id = a.empresa_id and em.ativa
+  join public.empresas em on em.id = a.empresa_id and em.ativa and em.alertas_pausa_ativos
   where a.data = (now() at time zone em.fuso)::date
     and now() >= a.ate and now() < a.ate + interval '2 minutes'
     and (u.status_online or u.pausa_motivo_id is distinct from e.motivo_id)
@@ -2788,6 +2794,30 @@ begin
   where id = v_eu.empresa_id;
 end $$;
 
+-- Liga/desliga as pausas e os alertas de pausa da empresa (gestor). Nulo = mantém. Ao desligar as pausas, quem
+-- está em pausa volta a ficar disponível (registrado com o nome do gestor) e os adiamentos de hoje deixam de valer.
+create or replace function public.definir_controles_pausa(p_pausas_ativas boolean default null, p_alertas_ativos boolean default null)
+returns void language plpgsql security definer set search_path = '' as $$
+declare
+  v_eu   public.usuarios := privado.fn_exigir_usuario();
+  v_nome text;
+begin
+  if not privado.fn_is_gestor() then
+    raise exception 'Apenas administradores e supervisores ligam ou desligam pausas e alertas.' using errcode = '42501';
+  end if;
+  update public.empresas set pausas_ativas = coalesce(p_pausas_ativas, pausas_ativas),
+         alertas_pausa_ativos = coalesce(p_alertas_ativos, alertas_pausa_ativos)
+  where id = v_eu.empresa_id;
+  if p_pausas_ativas is false then
+    v_nome := left(coalesce(nullif(btrim(v_eu.codinome), ''), v_eu.nome), 120);
+    update public.pausas_registro set fim = now(), encerrado_por_nome = v_nome
+    where empresa_id = v_eu.empresa_id and fim is null;
+    update public.usuarios set status_online = true, pausa_motivo = null, pausa_desde = null,
+           pausa_motivo_id = null, pausa_limite_min = null
+    where empresa_id = v_eu.empresa_id and pausa_desde is not null;
+  end if;
+end $$;
+
 -- Computador autorizado pelo token (só o hash), com usuário e empresa ativos; nulo se não vale
 create or replace function privado.fn_agente_valido(p_token_hash text)
 returns public.agentes_pausa language sql stable security definer set search_path = '' as $$
@@ -2824,7 +2854,11 @@ begin
     'aviso_antes_min', v_em.alerta_pausa_aviso_min,
     'repetir_min', v_em.alerta_pausa_repetir_min,
     'previa_min', v_em.alerta_pausa_previa_min,
-    'em_pausa', (not v_u.status_online and v_u.pausa_desde is not null),
+    -- Chaves da empresa: com os alertas desligados, o executável não conta a pausa nem avisa a escala (só lembretes);
+    -- com as pausas desligadas, a escala avisa o horário, mas sem "Iniciar pausa agora"
+    'alertas_ativos', v_em.alertas_pausa_ativos,
+    'pausas_ativas', v_em.pausas_ativas,
+    'em_pausa', (v_em.alertas_pausa_ativos and v_em.pausas_ativas and not v_u.status_online and v_u.pausa_desde is not null),
     'pausa_motivo', v_u.pausa_motivo, 'pausa_desde', v_u.pausa_desde, 'pausa_limite_min', v_u.pausa_limite_min,
     -- Ajuste do limite feito pela supervisão na pausa em andamento (o executável informa o operador)
     'pausa_ajustada_por', (select r.ajustado_por_nome from public.pausas_registro r
@@ -3963,6 +3997,9 @@ begin
     update public.usuarios set status_online = true, pausa_motivo = null, pausa_desde = null,
            pausa_motivo_id = null, pausa_limite_min = null where id = v_eu.id;
     return;
+  end if;
+  if not (select pausas_ativas from public.empresas where id = v_eu.empresa_id) then
+    raise exception 'As pausas estão desativadas nesta empresa.' using errcode = '22023';
   end if;
   select * into v_m from public.motivos
   where id = p_motivo_id and empresa_id = v_eu.empresa_id and tipo = 'pausa' and ativo;
@@ -6858,6 +6895,7 @@ grant execute on function
   public.dispensar_pausa(uuid, boolean), public.salvar_transcricao(uuid, text),
   public.postergar_pausa(uuid, integer), public.gerar_agente_pausa(text), public.revogar_agente_pausa(uuid),
   public.definir_alerta_pausa(integer, integer, integer), public.controlar_pausa(uuid, text, integer),
+  public.definir_controles_pausa(boolean, boolean),
   public.fornecedor_eu(), public.fornecedor_empresas(), public.fornecedor_criar_empresa(text, text, uuid, int),
   public.fornecedor_atualizar_empresa(uuid, text, uuid, int, date, boolean), public.fornecedor_convite_admin(uuid, text),
   public.fornecedor_planos(), public.fornecedor_salvar_plano(uuid, text, numeric, numeric, boolean), public.minha_licenca(),

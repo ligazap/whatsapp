@@ -8,14 +8,17 @@
  *     quando excede). O site mostra apenas o tempo no perfil; não abre alerta nem toca som de pausa;
  *   • gestores: "Em pausa" na lista, com quem passou do tempo, alerta quando alguém excede e CONTROLE da
  *     pausa em andamento (estender +5/+10/+15 ou encerrar, RPC controlar_pausa) e da escala (horário e duração);
- *   • ESCALA por atendente (cada um com o seu horário) e linha do tempo do dia com quem ficaria em pausa junto.
+ *   • ESCALA por atendente (cada um com o seu horário) e linha do tempo do dia com quem ficaria em pausa junto;
+ *   • chaves da empresa (RPC definir_controles_pausa): Configurações → Controles de Pausas (pausa pelo LigaZap) e
+ *     Controles de Alertas (alerta do computador: tempos, explicação de cada aviso, instalação e situação por pessoa).
+ *     São independentes: com as pausas desativadas, a escala continua avisando o horário pelo alerta do computador.
  * O histórico fica em pausas_registro (gravado só pelas RPCs definir_pausa e controlar_pausa).
  */
 import { supabase } from './supabase-client.js';
 import { escaparHtml, toast, abrirModal, icone, ic, formatarHora, confirmar, conteudoAvatar } from './utils.js';
 import { mostrarAlerta } from './alertas.js';
 import { limparDestaquePausa } from './atencao.js';
-import { intervalosAlerta, carregar as recarregarAgente } from './agente-pausa.js';
+import { intervalosAlerta, carregar as recarregarAgente, controlesPausa, definirControles, abrirAgentePausa } from './agente-pausa.js';
 
 const ONLINE_AGENTE_MS = 150000;
 const TOLERANCIA_MIN = 10; // a pausa da escala pode começar até 10 min antes (regra do banco)
@@ -53,6 +56,9 @@ export function inicializarPausas(opcoes) {
   $('lista-pausas-config').addEventListener('click', excluirPausa);
   $('chip-pausas').addEventListener('click', abrirMonitor);
   $('form-alerta-pausa').addEventListener('submit', salvarAlertaPausa);
+  $('controle-pausas').addEventListener('click', mudarControle);
+  $('controle-alertas').addEventListener('click', mudarControle);
+  $('btn-config-agente').addEventListener('click', () => abrirAgentePausa());
   setInterval(tique, 1000);
 }
 
@@ -136,8 +142,9 @@ function emPausa() {
 }
 
 export function atualizarMonitor() {
+  if (!ctx) return;
   const chip = $('chip-pausas');
-  if (!ctx.ehGestor()) { chip.classList.add('hidden'); return; }
+  if (!ctx.ehGestor() || !controlesPausa().pausas) { chip.classList.add('hidden'); return; }
   const lista = emPausa();
   const agora = Date.now();
   const excedidos = lista.filter((u) => u.pausa_limite_min && agora - new Date(u.pausa_desde).getTime() > u.pausa_limite_min * 60000);
@@ -243,6 +250,7 @@ async function salvarAlertaPausa(ev) {
   if (b) b.disabled = false;
   if (error) return toast(error.message, 'erro', 6000);
   await recarregarAgente();
+  renderizarTiposAlerta();
   toast('Avisos de pausa salvos. Os alertas dos computadores passam a usar em até 1 minuto.', 'sucesso', 4000);
 }
 
@@ -264,14 +272,118 @@ export async function carregarPausasConfig() {
         <label class="chave-pausa"><input type="checkbox" data-campo-pausa="ativo" ${m.ativo ? 'checked' : ''} ${gestor ? '' : 'disabled'} /><span></span></label>
         ${gestor ? `<button type="button" class="nota-acao text-red-500" data-excluir-pausa="${m.id}" title="Excluir">${icone('fechar', 'w-4 h-4')}</button>` : '<span></span>'}
       </div>`).join('')}` : `<p class="text-sm text-suave">Nenhuma pausa cadastrada. Sem pausas, o botão ${ic('pausa', 'ic-so')} faz uma pausa simples, sem motivo.</p>`;
+  renderizarControle('pausas');
+  await carregarEscala();
+  $('escala-dia').value = String(diaIso());
+  renderizarEscalaConfig();
+}
+
+// ---------------------------------------------------------------- chaves da empresa (Ativar / Desativar)
+const CONTROLES = {
+  pausas: {
+    titulo: 'Pausa no LigaZap',
+    ligado: 'Os atendentes entram em pausa pelo botão <b>Pausar</b>, com motivo, limite de tempo e escala. Gestores acompanham quem está em pausa.',
+    desligado: 'O botão de pausa some do LigaZap e ninguém entra em pausa pelo sistema. A escala abaixo continua valendo para o <b>alerta de pausa no computador</b>, que avisa o horário de cada pessoa (se os alertas estiverem ativados).',
+    desligar: 'Desativar a pausa no LigaZap?\n\nO botão de pausa some para todos e quem estiver em pausa agora volta a ficar disponível (fica registrado no histórico com o seu nome). A escala continua avisando o horário pelo alerta do computador.',
+  },
+  alertas: {
+    titulo: 'Alerta de pausa no computador',
+    ligado: 'O alerta do computador avisa antes da pausa, no horário da escala, perto do fim e quando o tempo é excedido.',
+    desligado: 'O alerta do computador não avisa mais as pausas (antes, no horário, perto do fim nem o excedido). Ele continua mostrando os lembretes pessoais de cada atendente.',
+    desligar: 'Desativar os alertas de pausa?\n\nOs computadores deixam de avisar a pausa (antes, no horário, perto do fim e o excedido) em até 1 minuto. Os lembretes pessoais continuam chegando.',
+  },
+};
+
+function renderizarControle(qual) {
+  const el = $(`controle-${qual}`);
+  const ligado = controlesPausa()[qual];
+  const c = CONTROLES[qual];
+  const gestor = ctx.ehGestor();
+  el.classList.toggle('desligado', !ligado);
+  el.innerHTML = `
+    <span class="controle-icone" aria-hidden="true">${icone(qual === 'pausas' ? 'pausa' : 'computador', 'w-5 h-5')}</span>
+    <div class="flex-1 min-w-0">
+      <div class="flex flex-wrap items-center gap-2"><b>${c.titulo}</b>
+        <span class="controle-situacao">${ligado ? 'Ativado' : 'Desativado'}</span></div>
+      <p>${ligado ? c.ligado : c.desligado}</p>
+    </div>
+    <div class="controle-botoes" role="group" aria-label="${escaparHtml(c.titulo)}">
+      <button type="button" data-ligar="1" class="${ligado ? 'ativo' : ''}" aria-pressed="${ligado}" ${gestor ? '' : 'disabled'}>Ativar</button>
+      <button type="button" data-ligar="0" class="${ligado ? '' : 'ativo'}" aria-pressed="${!ligado}" ${gestor ? '' : 'disabled'}>Desativar</button>
+    </div>`;
+  // Pausas desligadas: o cadastro e a escala continuam editáveis (a escala alimenta o alerta do computador)
+  if (qual === 'alertas') {
+    for (const el2 of $('form-alerta-pausa').elements) el2.disabled = !gestor || !ligado;
+    $('form-alerta-pausa').classList.toggle('opacity-60', !ligado);
+  }
+}
+
+async function mudarControle(ev) {
+  const b = ev.target.closest('[data-ligar]');
+  if (!b || b.disabled || b.classList.contains('ativo')) return;
+  const qual = b.closest('[data-controle]').dataset.controle;
+  const ligar = b.dataset.ligar === '1';
+  if (!ligar && !await confirmar(CONTROLES[qual].desligar, { ok: 'Desativar', perigo: true })) return;
+  b.disabled = true;
+  const { error } = await supabase.rpc('definir_controles_pausa', qual === 'pausas' ? { p_pausas_ativas: ligar } : { p_alertas_ativos: ligar });
+  b.disabled = false;
+  if (error) return toast(error.message, 'erro', 6000);
+  definirControles({ [qual]: ligar });
+  renderizarControle(qual);
+  if (qual === 'alertas') renderizarTiposAlerta();
+  toast(`${CONTROLES[qual].titulo}: ${ligar ? 'ativado' : 'desativado'}.`, 'sucesso', 3000);
+}
+
+// ---------------------------------------------------------------- Configurações → Controles de Alertas
+function renderizarTiposAlerta() {
+  const iv = intervalosAlerta();
+  const ligado = controlesPausa().alertas;
+  const pausas = controlesPausa().pausas;
+  const itens = [
+    ['relogio', 'Aviso prévio', iv.previa > 0 ? `${iv.previa} min antes da pausa da escala: "Sua pausa começa em ${iv.previa} minutos", com contagem regressiva.` : 'Desligado (0 min).', ligado && iv.previa > 0],
+    ['pausa', 'Horário da pausa', `No horário da escala: mensagem formal com o horário de início e fim, ${pausas ? 'com os botões <b>Iniciar pausa agora</b> e <b>Adiar 5 min</b>' : 'com <b>Ciente</b> e <b>Adiar 5 min</b> (as pausas do LigaZap estão desativadas)'}.`, ligado],
+    ['repetir', 'Novo horário', 'Depois de <b>Adiar 5 min</b>, avisa de novo no novo horário e informa quantas vezes a pausa já foi adiada.', ligado],
+    ['play', 'Início da pausa', 'Ao iniciar, informa o motivo, o limite e o horário previsto de retorno.', ligado && pausas],
+    ['alerta', 'Fim próximo', `${iv.aviso} min antes do fim do limite, avisa que a pausa está terminando.`, ligado && pausas],
+    ['alerta', 'Tempo excedido', `Passou do limite: janela vermelha com o tempo excedido, repetida a cada ${iv.repetir} min até a pessoa voltar.`, ligado && pausas],
+    ['usuarios', 'Supervisão', 'Quando um gestor estende ou encerra a pausa (em <b>Equipe em pausa</b>), o computador da pessoa informa a mudança.', ligado && pausas],
+    ['nota', 'Lembretes pessoais', 'Os lembretes criados por cada atendente aparecem no horário marcado. Continuam mesmo com os alertas de pausa desativados.', true],
+  ];
+  $('lista-tipos-alerta').innerHTML = itens.map(([ico, t, txt, on]) => `
+    <li class="${on ? '' : 'inativo'}">
+      <span class="alertas-tipo-icone" aria-hidden="true">${icone(ico, 'w-4 h-4')}</span>
+      <div class="min-w-0"><b>${t}</b>${on ? '' : ' <small>desligado</small>'}<p>${txt}</p></div>
+    </li>`).join('');
+}
+
+function renderizarAlertaEquipe() {
+  const lista = $('lista-alerta-equipe');
+  const pessoas = ctx.usuarios().filter((u) => u.ativo !== false).sort((a, b) => a.nome.localeCompare(b.nome));
+  if (!pessoas.length) { lista.innerHTML = '<p class="text-sm text-suave">Nenhuma pessoa ativa.</p>'; return; }
+  const contagem = { ativo: 0, desligado: 0, sem: 0 };
+  for (const u of pessoas) contagem[situacaoAgente(u.id)]++;
+  lista.innerHTML = `
+    <p class="text-xs text-suave mb-2">${contagem.ativo} com o alerta ativo · ${contagem.desligado} sem sinal · ${contagem.sem} sem o alerta</p>
+    ${pessoas.map((u) => `
+      <div class="alertas-equipe-linha">
+        <span class="avatar avatar-sm" aria-hidden="true">${conteudoAvatar(u.nome, u.avatar_url)}</span>
+        <span class="flex-1 min-w-0 truncate text-sm">${escaparHtml(u.nome)}</span>
+        ${seloAgente(u.id)}
+      </div>`).join('')}`;
+}
+
+export async function carregarAlertasConfig() {
+  const gestor = ctx.ehGestor();
+  await recarregarAgente();
   const iv = intervalosAlerta();
   $('alerta-pausa-aviso').value = iv.aviso;
   $('alerta-pausa-repetir').value = iv.repetir;
   $('alerta-pausa-previa').value = iv.previa;
-  for (const el of $('form-alerta-pausa').elements) el.disabled = !gestor;
-  await carregarEscala();
-  $('escala-dia').value = String(diaIso());
-  renderizarEscalaConfig();
+  renderizarControle('alertas');
+  renderizarTiposAlerta();
+  const blocoEquipe = document.querySelector('[data-so-gestor-alertas]');
+  blocoEquipe.classList.toggle('hidden', !gestor);
+  if (gestor) { await carregarAgentes(); renderizarAlertaEquipe(); }
 }
 
 async function salvarCampo(id, dados) {

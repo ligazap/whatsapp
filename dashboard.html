@@ -1217,7 +1217,11 @@
           </button>
           <button type="button" class="config-item" data-config="pausas">
             <span class="config-item-icone" data-icone="pausa" data-icone-classe="w-5 h-5"></span>
-            <span class="min-w-0"><b>Pausas</b><small>Limites, horários e alertas</small></span>
+            <span class="min-w-0"><b>Controles de Pausas</b><small>Pausa no LigaZap, limites e escala</small></span>
+          </button>
+          <button type="button" class="config-item" data-config="alertas">
+            <span class="config-item-icone" data-icone="computador" data-icone-classe="w-5 h-5"></span>
+            <span class="min-w-0"><b>Controles de Alertas</b><small>Alerta de pausa no computador</small></span>
           </button>
           <p class="config-grupo">Mensagens e automações</p>
           <button type="button" class="config-item" data-config="saudacao" data-so-admin>
@@ -1430,34 +1434,18 @@
 
         <div data-painel-config="pausas" class="config-painel hidden">
           <header class="config-topo">
-            <div><h4>Pausas</h4><p>Motivos que o atendente escolhe ao clicar em <span data-icone="pausa" data-icone-classe="ic ic-so"></span> (ex.: Almoço, Lanche). Defina quanto tempo cada pausa pode durar e em que horário pode ser usada.
+            <div><h4>Controles de Pausas</h4><p>Motivos que o atendente escolhe ao clicar em <span data-icone="pausa" data-icone-classe="ic ic-so"></span> (ex.: Almoço, Lanche). Defina quanto tempo cada pausa pode durar e em que horário pode ser usada.
               Durante a pausa, o atendente não recebe conversas da fila.</p></div>
             <span class="config-quem" title="Quem pode alterar esta seção">Alteram: administrador e supervisor</span>
           </header>
+          <section class="config-bloco">
+            <div id="controle-pausas" class="controle-mestre" data-controle="pausas"></div>
+          </section>
           <section class="config-bloco">
             <div class="config-bloco-topo"><h5>Pausas cadastradas</h5>
               <p>As alterações são salvas ao sair de cada campo. <b>Limite</b> em minutos (vazio = sem limite). <b>Pode usar das… até…</b> limita o horário
                 (ex.: Almoço das 11:00 às 14:00; vazio = qualquer hora). Desmarque <b>Ativa</b> para esconder do menu sem perder o histórico.</p></div>
             <div id="lista-pausas-config" class="space-y-1.5"></div>
-          </section>
-          <section class="config-bloco">
-            <div class="config-bloco-topo"><h5>Avisos da pausa</h5>
-              <p>Os avisos de pausa chegam <b>só pelo alerta de pausa no computador</b> (LigaZap-Alerta-Pausa.exe), que funciona com o navegador
-                fechado: antes da pausa da escala, no horário dela (com <b>Iniciar pausa agora</b> e <b>Adiar 5 min</b>), antes do fim e quando o tempo é excedido.
-                Cada atendente instala o alerta pelo menu do atendente → <b>Alerta de pausa no computador</b>.</p></div>
-            <form id="form-alerta-pausa" class="flex flex-wrap items-end gap-3">
-              <label class="text-sm">Avisar antes da pausa da escala (min)
-                <input id="alerta-pausa-previa" class="campo campo-sm w-24 block mt-1" type="number" min="0" max="60" required
-                  title="0 desliga o aviso antes da pausa" /></label>
-              <label class="text-sm">Avisar antes do fim (min)
-                <input id="alerta-pausa-aviso" class="campo campo-sm w-24 block mt-1" type="number" min="1" max="30" required /></label>
-              <label class="text-sm">Repetir depois do limite a cada (min)
-                <input id="alerta-pausa-repetir" class="campo campo-sm w-24 block mt-1" type="number" min="1" max="15" required /></label>
-              <button type="submit" class="btn btn-primario btn-sm">Salvar</button>
-            </form>
-            <p class="text-xs text-suave mt-2">Cada aviso abre uma janela por cima de tudo, com som e mensagem formal. O aviso antes da pausa vem com 10 minutos
-              por padrão (0 = desligado). Depois do limite, a janela repete até a pessoa voltar. Gestores estendem ou encerram a pausa em
-              <b>Equipe em pausa</b> e mudam horário e duração na escala abaixo.</p>
           </section>
           <section class="config-bloco">
             <div class="config-bloco-topo"><h5>Nova pausa</h5></div>
@@ -1475,8 +1463,8 @@
           </section>
           <section class="config-bloco">
             <div class="config-bloco-topo"><h5>Escala de pausas por atendente</h5>
-              <p>Defina o horário de cada pessoa para cada pausa, para que a equipe não pare toda ao mesmo tempo. Na hora marcada, o atendente recebe um
-                <b>alerta no meio da tela</b>. Com escala, a pausa só pode ser iniciada de 10 minutos antes até o fim do horário marcado
+              <p>Defina o horário de cada pessoa para cada pausa, para que a equipe não pare toda ao mesmo tempo. Na hora marcada, o atendente recebe o
+                <b>alerta de pausa no computador</b> (se os alertas estiverem ativados em Controles de Alertas), mesmo com as pausas do LigaZap desativadas. Com escala, a pausa só pode ser iniciada de 10 minutos antes até o fim do horário marcado
                 (sem escala, vale o horário geral da pausa acima).</p></div>
             <form id="form-escala" class="escala-form">
               <label class="text-xs text-suave">Atendente<select id="escala-usuario" class="campo campo-sm mt-0.5"></select></label>
@@ -1495,16 +1483,55 @@
             <div id="linha-tempo-escala"></div>
             <div id="conflitos-escala" class="mt-2"></div>
           </section>
+        </div>
+
+        <div data-painel-config="alertas" class="config-painel hidden">
+          <header class="config-topo">
+            <div><h4>Controles de Alertas</h4><p>Os avisos de pausa do LigaZap chegam <b>só pelo alerta de pausa no computador</b> (LigaZap-Alerta-Pausa.exe): uma janela por cima
+              de todas as outras, com som e mensagem formal, que funciona com o navegador minimizado ou fechado. Vale para todas as empresas, mesmo com as pausas do LigaZap desligadas.</p></div>
+            <span class="config-quem" title="Quem pode alterar esta seção">Alteram: administrador e supervisor</span>
+          </header>
           <section class="config-bloco">
-            <div class="config-bloco-topo"><h5>Alertas automáticos</h5></div>
-            <ul class="text-sm space-y-1.5 list-disc pl-5 text-suave">
-              <li><b>Na hora da escala:</b> alerta no meio da tela, com som, para o atendente iniciar a pausa (ou lembrar em 5 min).</li>
-              <li><b>Ao iniciar:</b> o atendente recebe um aviso com o limite e o horário de volta.</li>
-              <li><b>5 minutos antes do fim</b> (pausas de 10 min ou mais): aviso de que a pausa está acabando.</li>
-              <li><b>Ao estourar o limite:</b> alerta no meio da tela e, depois, aviso vermelho com som a cada 5 minutos, com botão "Voltar a ficar disponível". O contador no perfil fica vermelho.</li>
-              <li><b>Supervisão:</b> administradores e supervisores veem "<span data-icone="pausa" data-icone-classe="ic"></span>em pausa" na lista e recebem um alerta quando alguém passa do tempo.</li>
-            </ul>
-            <p class="dica">Com as notificações do navegador ligadas (menu do atendente), os alertas aparecem mesmo com o LigaZap minimizado. Com "Alertas de pausa com o LigaZap fechado" ligado, eles chegam até com o LigaZap fechado.</p>
+            <div id="controle-alertas" class="controle-mestre" data-controle="alertas"></div>
+          </section>
+          <section class="config-bloco">
+            <div class="config-bloco-topo"><h5>Quando os avisos chegam</h5>
+              <p>Ajuste os tempos dos avisos. Os computadores passam a usar os novos valores em até 1 minuto.</p></div>
+            <form id="form-alerta-pausa" class="flex flex-wrap items-end gap-3">
+              <label class="text-sm">Avisar antes da pausa da escala (min)
+                <input id="alerta-pausa-previa" class="campo campo-sm w-24 block mt-1" type="number" min="0" max="60" required
+                  title="0 desliga o aviso antes da pausa" /></label>
+              <label class="text-sm">Avisar antes do fim (min)
+                <input id="alerta-pausa-aviso" class="campo campo-sm w-24 block mt-1" type="number" min="1" max="30" required /></label>
+              <label class="text-sm">Repetir depois do limite a cada (min)
+                <input id="alerta-pausa-repetir" class="campo campo-sm w-24 block mt-1" type="number" min="1" max="15" required /></label>
+              <button type="submit" class="btn btn-primario btn-sm">Salvar</button>
+            </form>
+            <p class="text-xs text-suave mt-2">O aviso antes da pausa vem com 10 minutos por padrão (0 = desligado).</p>
+          </section>
+          <section class="config-bloco">
+            <div class="config-bloco-topo"><h5>Os avisos, um a um</h5></div>
+            <ul id="lista-tipos-alerta" class="alertas-tipos"></ul>
+          </section>
+          <section class="config-bloco">
+            <div class="config-bloco-topo"><h5>Instalar em cada computador</h5>
+              <p>Cada atendente instala o alerta no próprio computador (Windows 10 ou 11). Não precisa de administrador do Windows.</p></div>
+            <ol class="alertas-passos">
+              <li>No LigaZap, abra o <b>menu do atendente</b> (sua foto, no canto superior esquerdo) → <b>Alerta de pausa no computador</b>.</li>
+              <li>Clique em <b>Baixar LigaZap-Alerta-Pausa.exe</b> e em <b>Gerar e baixar a configuração</b> (arquivo <code>ligazap-alerta.json</code>). Deixe os dois na mesma pasta.</li>
+              <li>Abra o <b>LigaZap-Alerta-Pausa.exe</b>. Ele se instala sozinho, fica perto do relógio do Windows e abre junto com o computador.</li>
+              <li>Para conferir: botão direito no ícone do LigaZap perto do relógio → <b>Testar o alerta</b>. Em <b>Situação</b> aparecem os avisos ligados pela empresa.</li>
+            </ol>
+            <div class="flex flex-wrap gap-2 mt-3">
+              <button type="button" id="btn-config-agente" class="btn btn-primario btn-sm"><span data-icone="computador" data-icone-classe="ic"></span>Configurar neste computador</button>
+            </div>
+            <p class="dica">O arquivo de configuração tem um código só do alerta: não dá acesso às conversas nem aos pacientes. Para desligar um computador,
+              remova-o na mesma janela. Os lembretes pessoais também chegam pelo alerta.</p>
+          </section>
+          <section class="config-bloco" data-so-gestor-alertas>
+            <div class="config-bloco-topo"><h5>Alerta em cada pessoa da equipe</h5>
+              <p>Quem está sem o alerta (ou com o alerta sem sinal) pode não ser avisado da pausa. O sinal é atualizado a cada minuto.</p></div>
+            <div id="lista-alerta-equipe" class="alertas-equipe"></div>
           </section>
         </div>
 

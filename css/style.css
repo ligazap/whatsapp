@@ -1745,3 +1745,37 @@ textarea.int-json { resize: vertical; }
 .escala-item.escala-editando .btn-primario { color: rgb(var(--texto-no-destaque)); }
 .escala-item.escala-editando .btn-secundario { color: rgb(var(--cor-texto)); }
 .escala-item.escala-editando .btn-secundario:hover { background: rgb(var(--cor-elevado)); color: rgb(var(--cor-texto)); }
+
+/* Configurações → Controles de Pausas / Controles de Alertas: chave Ativar/Desativar da empresa */
+.controle-mestre { display: flex; align-items: center; gap: 14px; padding: 14px 16px; border-radius: 12px;
+  border: 1px solid rgb(var(--cor-destaque) / .35); background: rgb(var(--cor-destaque) / .07); }
+.controle-mestre.desligado { border-color: rgb(var(--cor-borda)); background: rgb(var(--cor-borda) / .25); }
+.controle-mestre p { font-size: .8125rem; color: rgb(var(--cor-suave)); margin-top: 2px; line-height: 1.4; }
+.controle-icone { width: 40px; height: 40px; border-radius: 999px; display: grid; place-items: center; flex-shrink: 0;
+  background: rgb(var(--cor-destaque)); color: #fff; }
+.controle-mestre.desligado .controle-icone { background: rgb(var(--cor-suave) / .5); }
+.controle-situacao { font-size: .6875rem; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; padding: 2px 8px;
+  border-radius: 999px; background: rgb(var(--cor-destaque) / .15); color: rgb(var(--cor-destaque)); }
+.controle-mestre.desligado .controle-situacao { background: rgb(var(--cor-borda)); color: rgb(var(--cor-suave)); }
+.controle-botoes { display: inline-flex; flex-shrink: 0; border: 1px solid rgb(var(--cor-borda)); border-radius: 999px; padding: 2px;
+  background: rgb(var(--cor-painel)); }
+.controle-botoes button { padding: 5px 14px; border-radius: 999px; font-size: .8125rem; font-weight: 500; color: rgb(var(--cor-suave)); }
+.controle-botoes button.ativo[data-ligar="1"] { background: rgb(var(--cor-destaque)); color: #fff; }
+.controle-botoes button.ativo[data-ligar="0"] { background: rgb(var(--cor-perigo)); color: #fff; }
+.controle-botoes button:not(.ativo):not(:disabled):hover { background: rgb(var(--cor-borda) / .5); color: rgb(var(--cor-texto)); }
+.controle-botoes button:disabled { cursor: not-allowed; }
+@media (max-width: 640px) { .controle-mestre { flex-wrap: wrap; } .controle-botoes { margin-left: 54px; } }
+.alertas-tipos { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; }
+.alertas-tipos li { display: flex; gap: 10px; padding: 10px 12px; border: 1px solid rgb(var(--cor-borda)); border-radius: 10px; }
+.alertas-tipos li b { font-size: .8125rem; }
+.alertas-tipos li small { font-size: .6875rem; color: rgb(var(--cor-suave)); text-transform: uppercase; letter-spacing: .03em; }
+.alertas-tipos li p { font-size: .75rem; color: rgb(var(--cor-suave)); margin-top: 2px; line-height: 1.4; }
+.alertas-tipos li.inativo { opacity: .55; }
+.alertas-tipo-icone { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; flex-shrink: 0;
+  background: rgb(var(--cor-destaque) / .12); color: rgb(var(--cor-destaque)); }
+.alertas-passos { counter-reset: passo; display: grid; gap: 8px; }
+.alertas-passos li { counter-increment: passo; position: relative; padding-left: 34px; font-size: .8125rem; line-height: 1.45; min-height: 24px; }
+.alertas-passos li::before { content: counter(passo); position: absolute; left: 0; top: 0; width: 24px; height: 24px; border-radius: 999px;
+  display: grid; place-items: center; font-size: .75rem; font-weight: 600; background: rgb(var(--cor-destaque)); color: #fff; }
+.alertas-equipe-linha { display: flex; align-items: center; gap: 10px; padding: 6px 4px; border-bottom: 1px solid rgb(var(--cor-borda) / .6); }
+.alertas-equipe-linha:last-child { border-bottom: 0; }

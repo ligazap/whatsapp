@@ -108,7 +108,7 @@ avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy co
 
 ### Testes (rode antes de todo commit que mexa no código)
 ```bash
-tests/sql/run.sh                 # banco: 306 de segurança + 371 de integração (Postgres local do hook)
+tests/sql/run.sh                 # banco: 306 de segurança + 390 de integração (Postgres local do hook)
 cd backend && npm test           # webhook + conector: 79 testes, com Supabase falso e Meta simulada
 ```
 O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem.
@@ -555,3 +555,9 @@ select jobname, schedule, active from cron.job;
   minutos)` (grava `pausas_registro.ajustado_por_nome`/`encerrado_por_nome`; o estado do .exe traz `pausa_ajustada_por` e `pausa_encerrada`),
   botões no monitor "Equipe em pausa", edição de horário/duração na escala e selo do alerta no computador por pessoa. Exe 1.1.0: janela
   sem borda com degradê por tipo, contagem ao vivo, barra, borda pulsando no excedido e aviso no canto (`JanelaAviso`) para informações.
+- ✅ **Pausa opcional por empresa** (dez/2026): `empresas.pausas_ativas` e `empresas.alertas_pausa_ativos` (padrão ligadas), RPC
+  `definir_controles_pausa(pausas, alertas)` (gestor; nulo mantém; desligar as pausas encerra as em andamento com o nome do gestor).
+  Pausas desligadas: `fn_definir_pausa` recusa entrar em pausa, o painel esconde o botão e o "em pausa"; a escala segue avisando pelo
+  .exe (sem "Iniciar pausa agora"). Alertas desligados: `fn_alertas_pausa_candidatos` só devolve lembretes e `agente_pausa_estado`
+  manda `em_pausa = false`. Configurações em duas seções: **Controles de Pausas** (`pausas`) e **Controles de Alertas** (`alertas`:
+  tempos, cada aviso, instalação e alerta por pessoa), cada uma com Ativar/Desativar. Exe 1.2.0 lê `alertas_ativos`/`pausas_ativas`.

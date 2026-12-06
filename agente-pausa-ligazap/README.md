@@ -16,9 +16,13 @@ minimizada, com o navegador fechado ou com as notificações do navegador bloque
 | Lembretes vencidos | Janela azul, uma vez por lembrete |
 | Pessoa voltou da pausa | A janela fecha sozinha |
 
-Todas as mensagens são formais ("Prezado(a) Ana, …"). P, N e M são da empresa: Configurações → Pausas → **Avisos da pausa**
+Todas as mensagens são formais ("Prezado(a) Ana, …"). P, N e M são da empresa: Configurações → **Controles de Alertas** → **Quando os avisos chegam**
 (só gestores, RPC `definir_alerta_pausa(aviso, repetir, previa)`; P = 0 desliga o aviso prévio). Pausa com limite menor ou
 igual a N não recebe o aviso antes do fim, só o do limite.
+
+Chaves da empresa (1.2.0): o estado traz `alertas_ativos` e `pausas_ativas`. Alertas desativados = o .exe não conta a pausa
+nem avisa a escala, só lembretes (a bandeja e **Situação** informam). Pausas desativadas = o horário da escala chega com
+**Ciente** e **Adiar 5 min**, sem **Iniciar pausa agora**.
 
 ## Como funciona
 
@@ -103,7 +107,7 @@ Ao mudar o comportamento, suba `Versao` em `src/AlertaPausa.cs`: ela aparece no 
 
 ## Testar na prática (Windows)
 
-Antes: Configurações → Pausas → Avisos da pausa com **2** min antes da pausa, **1** min antes do fim e repetir a cada
+Antes: Configurações → Controles de Alertas com **2** min antes da pausa, **1** min antes do fim e repetir a cada
 **1** min, e uma pausa de teste com limite de **2** min. Na escala, ponha essa pausa para você daqui a 3 minutos.
 
 1. **Instalar:** no painel, menu do atendente → Alerta de pausa no computador → baixe o .exe e gere a

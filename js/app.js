@@ -16,9 +16,9 @@ import {
 } from './conversa-extras.js';
 import { notificar, ativas as notificacoesAtivas, alternar as alternarNotificacoes, suportado as notificacoesSuportadas } from './notificacoes.js';
 import {
-  inicializarPausas, htmlMenuPausas, avisarFim, atualizarMonitor, carregarPausasConfig, dentroDaJanela,
+  inicializarPausas, htmlMenuPausas, avisarFim, atualizarMonitor, carregarPausasConfig, carregarAlertasConfig, dentroDaJanela,
 } from './pausas.js';
-import { inicializarAgentePausa, abrirAgentePausa, agenteAtivo, temAgente } from './agente-pausa.js';
+import { inicializarAgentePausa, abrirAgentePausa, agenteAtivo, temAgente, controlesPausa } from './agente-pausa.js';
 import { definirAgentePausa } from './alertas.js';
 import { inicializarAnotacoes, carregarAnotacoes } from './anotacoes.js';
 import { inicializarAgendamentos, abrirAgendar, abrirAgendadas } from './agendamentos.js';
@@ -225,6 +225,15 @@ function atualizarStatusUI(online) {
   }
   $('btn-pausa').title = online ? 'Pausar (ficar indisponível)' : 'Voltar a ficar disponível';
   $('btn-pausa').innerHTML = icone(online ? 'pausa' : 'play');
+  aplicarControlesPausa();
+}
+
+/** Pausas desativadas pela empresa: sem botão de pausa (quem ainda está em pausa vê o botão para voltar). */
+function aplicarControlesPausa() {
+  const semPausa = !controlesPausa().pausas && estado.perfil?.status_online !== false;
+  $('btn-pausa').classList.toggle('hidden', semPausa);
+  if (semPausa) $('menu-pausa').classList.add('hidden');
+  atualizarMonitor();
 }
 
 // ---------------------------------------------------------------------------
@@ -1247,6 +1256,7 @@ async function carregarMotivos() {
 async function abrirMenuPausa(ev) {
   ev?.stopPropagation();
   if (!estado.perfil.status_online) return voltarDaPausa();
+  if (!controlesPausa().pausas) return toast('As pausas estão desativadas nesta empresa.', 'info', 4000);
   await carregarMotivos();
   const motivos = estado.motivos.filter((m) => m.tipo === 'pausa' && m.ativo);
   if (!motivos.length) return alternarDisponibilidade(); // sem motivos cadastrados: pausa simples
@@ -1920,6 +1930,7 @@ function vincularEventos() {
       canais: carregarCadastrosUmaVez,
       privacidade: carregarCadastrosUmaVez,
       pausas: () => carregarPausasConfig(),
+      alertas: () => carregarAlertasConfig(),
       horarios: () => carregarHorarios(),
       saudacao: () => carregarMensagensAutomaticas(),
     },
@@ -1951,6 +1962,7 @@ function vincularEventos() {
     agenteAtivo,
     temAgente,
     configurarAgente: abrirAgentePausa,
+    alertasAtivos: () => controlesPausa().alertas,
     pushSuportado: push.suportado(),
     pushAtivo: () => push.ativo(),
     ativar: async () => {
@@ -1962,7 +1974,10 @@ function vincularEventos() {
   inicializarAtencao(permissoesAlerta);
   // Alerta de pausa no computador (.exe): com ele ativo, o painel não toca nem abre notificação dos lembretes (ele mostra)
   definirAgentePausa(agenteAtivo);
-  inicializarAgentePausa({ perfil: () => estado.perfil, aoMudar: () => verificarPermissoes(permissoesAlerta) });
+  inicializarAgentePausa({
+    perfil: () => estado.perfil,
+    aoMudar: () => { aplicarControlesPausa(); verificarPermissoes(permissoesAlerta); },
+  });
   $('opcao-instalar').addEventListener('click', async () => {
     fecharMenus();
     if (await push.instalar()) toast('LigaZap instalado: ele aparece no menu Iniciar e na área de trabalho.', 'sucesso', 5000);
