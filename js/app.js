@@ -1893,7 +1893,9 @@ function vincularEventos() {
     perfil: () => estado.perfil,
     mensagens: () => estado.mensagens,
     atual,
+    atendimentos: () => estado.atendimentos.values(),
     aoTranscrever: (m) => upsertMensagem(m),
+    aoSalvarAnotacao: (a) => { if (atual()?.contato_id && atual().contato_id === a.contato_id) carregarAnotacoes(a.contato_id); },
   });
   $('form-convite').addEventListener('submit', enviarConvite);
   inicializarPainelConfig({

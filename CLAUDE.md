@@ -442,13 +442,18 @@ select jobname, schedule, active from cron.job;
   quem está logado; empresa forçada), urgência normal/alta/urgente (selo com bandeira), paciente opcional, concluir/adiar/editar.
   Na hora: alerta central com o som da pausa + notificação; com o LigaZap fechado, push (entra em `reservar_alertas_pausa`, tag
   `lembrete`, chave muda ao adiar). Contador na barra lateral e "Tarefas de hoje" na tela inicial.
-- ✅ Transcrição de áudio GRATUITA (aba com microfone, `js/transcricao.js` + `js/transcricao-worker.js` + `js/captura-worklet.js`):
-  Whisper (`onnx-community/whisper-{tiny|base|small}`) via Transformers.js 3.7.1 no próprio navegador (WebGPU ou WASM); o modelo
-  vem do huggingface.co uma vez e fica em cache; o áudio não sai do computador. Ativar/Desativar por usuário (localStorage).
-  Ligação no computador: microfone ("Você") + áudio do computador via `getDisplayMedia` ("Outra pessoa"); separa fala por energia,
-  descarta trechos de 25 s sem pausa (música/ruído) e o texto com marcas de música e as frases inventadas pelo Whisper
-  (`limparTexto`). Áudios do WhatsApp da conversa aberta: transcritos e gravados por `salvar_transcricao` em
-  `mensagens.transcricao` (aparece embaixo do áudio para a equipe). Neste ambiente de testes o huggingface.co é bloqueado.
+- ✅ Transcrição de ligações (aba com microfone, dez/2026, para o CallWe): **sem captura de tela** (nada de `getDisplayMedia`), só a
+  entrada de áudio permitida no navegador (microfone/headset ou "Mixagem estéreo"/cabo virtual que receba o som da chamada).
+  `js/transcricao.js` (tela, sessão da ligação em `sessionStorage`, salvar) + dois motores com a mesma interface
+  (`iniciar/pausar/parar`, callbacks `aoEstado/aoParcial/aoFinal/aoFalha`): `js/transcricao-fala.js` = Web Speech API pt-BR
+  contínua com parciais, reinício automático no `onend`, espera crescente em erro de rede, vigia de sessão presa e parcial
+  consolidado ao cair (no Chrome o áudio vai ao serviço do Google, e a tela avisa); `js/transcricao-local.js` = Whisper via
+  `js/transcricao-worker.js` + `js/captura-worklet.js` (privado; texto a cada pausa; reamostra se o navegador não abrir 16 kHz).
+  4 erros de rede seguidos, serviço bloqueado ou navegador sem `SpeechRecognition` → troca para o local na mesma ligação, com
+  marco na transcrição. Entrada de áudio escolhível e "captar o som do computador" (desliga o cancelamento de eco).
+  "Salvar no atendimento" grava em `anotacoes` (partes de até 2000 caracteres; só as falas novas desde o último salvamento).
+  Áudios do WhatsApp continuam no Whisper (chave `ligazap.transcricao`, RPC `salvar_transcricao` em `mensagens.transcricao`).
+  Neste ambiente de testes o huggingface.co é bloqueado.
 - ✅ Agenda de consultas e assistente virtual **gratuito, por regras** (para o hospital): `especialidades` (com `orientacoes`),
   `convenios`, `profissionais` (+ `profissional_convenios`; nenhum = aceita todos), `agenda_grade` (dia 0–6, início, fim,
   duração; fuso da empresa), `agenda_bloqueios` (sem profissional = todos) e `consultas` (status agendada/confirmada/cancelada/

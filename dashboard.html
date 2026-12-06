@@ -42,7 +42,7 @@
       <button class="rail-btn" data-view="agenda" title="Agenda de consultas"><span data-icone="calendario"></span></button>
       <button class="rail-btn relative" data-view="lembretes" title="Lembretes"><span data-icone="alarme"></span>
         <span id="rail-lembretes-badge" class="rail-badge hidden">0</span></button>
-      <button class="rail-btn relative" data-view="transcricao" title="Transcrição de áudio"><span data-icone="microfone"></span>
+      <button class="rail-btn relative" data-view="transcricao" title="Transcrição de ligações"><span data-icone="microfone"></span>
         <span id="rail-transcricao-ponto" class="rail-ponto hidden" title="Transcrição ativa"></span></button>
       <button class="rail-btn" data-view="configuracoes" title="Configurações"><span data-icone="ajustes"></span></button>
       <div class="flex-1"></div>
@@ -401,53 +401,86 @@
       </div>
     </section>
 
-    <!-- ================= Módulo Transcrição de áudio ================= -->
+    <!-- ================= Módulo Transcrição (ligações do CallWe e áudios do WhatsApp) ================= -->
     <section id="view-transcricao" class="hidden flex-1 min-w-0 flex flex-col min-h-0 bg-app">
       <header class="modulo-topo">
         <div class="min-w-0 flex-1">
-          <h2 class="text-lg font-semibold">Transcrição de áudio</h2>
-          <p class="text-xs text-suave">Gratuita e feita no seu computador: o áudio não sai daqui. Transcreve as ligações e os áudios do WhatsApp.</p>
+          <h2 class="text-lg font-semibold">Transcrição de ligações</h2>
+          <p class="text-xs text-suave">Para ligações do CallWe: gratuita, em tempo real e sem compartilhar a tela.</p>
         </div>
-        <label class="trans-chave">
-          <input id="trans-ativo" type="checkbox" class="sr-only" />
-          <span class="trans-chave-trilho"><span></span></span>
-          <span class="text-sm font-semibold">Transcrição ativada</span>
-        </label>
       </header>
       <div id="trans-corpo" class="trans-grade">
         <aside class="trans-lado">
-          <section class="trans-cartao">
-            <h3><span data-icone="telefone" data-icone-classe="w-4 h-4"></span>Ligação no computador</h3>
-            <p class="text-xs text-suave">Transcreve o que é dito na ligação enquanto ela acontece. Continua com o LigaZap minimizado (não feche a aba).</p>
-            <label class="flex items-start gap-2 text-sm cursor-pointer">
-              <input id="trans-sistema" type="checkbox" class="w-4 h-4 mt-0.5" checked />
-              <span>Incluir o áudio do computador (a voz de quem liga)<br />
-                <small class="text-suave">O navegador pede para escolher o que compartilhar: prefira só a guia ou o aplicativo da ligação e marque "Compartilhar áudio". Músicas e vídeos de outras guias ficam de fora.</small></span>
-            </label>
-            <button type="button" id="trans-ligacao" class="btn btn-primario w-full justify-center"></button>
-            <p id="trans-ao-vivo" class="trans-ao-vivo hidden"><span></span>Captando e transcrevendo…</p>
+          <section class="trans-cartao" aria-labelledby="trans-titulo-ligacao">
+            <h3 id="trans-titulo-ligacao"><span data-icone="telefone" data-icone-classe="w-4 h-4"></span>Ligação</h3>
+            <div id="trans-status" class="trans-status" data-tipo="" role="status" aria-live="polite">
+              <span class="trans-status-ponto" aria-hidden="true"></span>
+              <div class="min-w-0 flex-1">
+                <b id="trans-status-titulo">Pronto para ouvir</b>
+                <small id="trans-status-dica"></small>
+              </div>
+              <div class="trans-status-tempo"><span id="trans-duracao">00:00</span><small id="trans-motor-atual"></small></div>
+            </div>
+            <div class="flex gap-2">
+              <button type="button" id="trans-principal" class="btn btn-primario flex-1 justify-center"></button>
+              <button type="button" id="trans-encerrar" class="btn btn-secundario" title="Encerra a escuta desta ligação" disabled>Encerrar</button>
+            </div>
+            <div class="trans-vincular">
+              <label class="rotulo" for="trans-atendimento">Vincular ao atendimento</label>
+              <div class="flex gap-2">
+                <select id="trans-atendimento" class="campo campo-sm flex-1 min-w-0"></select>
+                <button type="button" id="trans-salvar" class="btn btn-secundario btn-sm" disabled><span data-icone="nota" data-icone-classe="w-4 h-4"></span>Salvar</button>
+              </div>
+              <p id="trans-salvo" class="trans-salvo"></p>
+              <p class="dica mt-0">Salva o texto nas anotações do atendimento (do paciente), visíveis para a equipe da empresa.</p>
+            </div>
           </section>
+
+          <section class="trans-cartao">
+            <h3><span data-icone="microfone" data-icone-classe="w-4 h-4"></span>Entrada de áudio</h3>
+            <p class="trans-orientacao">A captura usa só a entrada de áudio permitida no navegador; <b>não há compartilhamento de tela</b>. Funciona quando a voz da chamada chega a essa entrada: viva-voz perto do microfone, ou uma entrada que receba o som do CallWe (ex.: "Mixagem estéreo" ou cabo de áudio virtual).</p>
+            <select id="trans-entrada" class="campo campo-sm" aria-label="Entrada de áudio"></select>
+            <p id="trans-entrada-dica" class="dica mt-0 hidden">Os nomes das entradas aparecem depois que você permitir o microfone.</p>
+            <label class="flex items-start gap-2 text-sm cursor-pointer">
+              <input id="trans-eco" type="checkbox" class="w-4 h-4 mt-0.5" />
+              <span>Captar também o som que sai do computador<br /><small class="text-suave">Desliga o cancelamento de eco. Use se a voz de quem liga não aparecer (CallWe tocando no alto-falante ou no próprio navegador).</small></span>
+            </label>
+          </section>
+
+          <section class="trans-cartao">
+            <h3><span data-icone="ajustes" data-icone-classe="w-4 h-4"></span>Modo de transcrição</h3>
+            <select id="trans-motor" class="campo campo-sm" aria-label="Modo de transcrição"></select>
+            <p id="trans-privacidade" class="trans-privacidade"></p>
+            <div id="trans-modelo-bloco" class="flex flex-col gap-2">
+              <label class="rotulo" for="trans-modelo">Qualidade do modo no computador</label>
+              <select id="trans-modelo" class="campo campo-sm"></select>
+              <p id="trans-estado" class="trans-estado"></p>
+            </div>
+          </section>
+
           <section class="trans-cartao">
             <h3><span data-icone="mensagem" data-icone-classe="w-4 h-4"></span>Áudios do WhatsApp</h3>
-            <p class="text-xs text-suave">Com a transcrição ativada, os áudios das conversas que você abrir são transcritos sozinhos. O texto aparece embaixo do áudio, para toda a equipe.</p>
-          </section>
-          <section class="trans-cartao">
-            <h3><span data-icone="ajustes" data-icone-classe="w-4 h-4"></span>Qualidade</h3>
-            <select id="trans-modelo" class="campo campo-sm" aria-label="Modelo de voz"></select>
-            <p id="trans-estado" class="trans-estado"></p>
-            <p class="text-[11px] text-suave">Usa o Whisper, de código aberto. O modelo é baixado uma vez e fica guardado neste navegador. Funciona melhor no Chrome ou no Edge atualizados.</p>
+            <label class="trans-chave">
+              <input id="trans-ativo" type="checkbox" class="sr-only" />
+              <span class="trans-chave-trilho"><span></span></span>
+              <span class="text-sm">Transcrever os áudios das conversas que eu abrir</span>
+            </label>
+            <p class="text-xs text-suave">Feito neste computador (Whisper). O texto aparece embaixo do áudio, para toda a equipe.</p>
           </section>
         </aside>
-        <section class="trans-texto">
+
+        <section class="trans-texto" aria-labelledby="trans-titulo-texto">
           <div class="trans-texto-topo">
-            <b>Transcrição da ligação</b>
-            <span id="trans-processando" class="text-xs text-suave hidden"><span class="spinner spinner-sm"></span> transcrevendo…</span>
+            <div class="min-w-0"><b id="trans-titulo-texto">Transcrição da ligação</b> <span id="trans-meta" class="text-xs text-suave"></span></div>
             <span class="flex-1"></span>
             <button type="button" id="trans-copiar" class="btn btn-secundario btn-sm"><span data-icone="copiar" data-icone-classe="w-4 h-4"></span>Copiar</button>
             <button type="button" id="trans-baixar" class="btn btn-secundario btn-sm"><span data-icone="arquivo" data-icone-classe="w-4 h-4"></span>Baixar .txt</button>
             <button type="button" id="trans-limpar" class="btn btn-secundario btn-sm">Limpar</button>
           </div>
-          <div id="trans-linhas" class="trans-linhas" aria-live="polite"></div>
+          <div class="trans-rolagem">
+            <div id="trans-linhas" class="trans-linhas" aria-live="polite"></div>
+            <p id="trans-parcial" class="trans-parcial hidden" aria-hidden="true"></p>
+          </div>
         </section>
       </div>
     </section>
