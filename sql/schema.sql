@@ -2659,7 +2659,8 @@ language sql stable set search_path = '' as $$
          'Prezado(a) ' || coalesce(nullif(btrim(u.codinome), ''), u.nome) || ', chegou o horário da sua pausa programada ('
            || m.nome || '), das ' || to_char(e.horario, 'HH24:MI') || ' às '
            || to_char(e.horario + make_interval(mins => coalesce(e.duracao_min, m.duracao_max_min, 60)), 'HH24:MI')
-           || '. Por gentileza, finalize o atendimento em andamento e inicie a pausa.',
+           || case when em.pausas_ativas then '. Por gentileza, finalize o atendimento em andamento e inicie a pausa.'
+                   else '. Por gentileza, conclua o atendimento em andamento antes de se ausentar. Se necessário, adie por 5 minutos.' end,
          'pausa-escala', x.ocorre at time zone em.fuso, e.id
   from public.pausas_escala e
   join public.usuarios u on u.id = e.usuario_id and u.ativo
@@ -2677,7 +2678,8 @@ language sql stable set search_path = '' as $$
          'Novo horário da sua pausa: ' || m.nome,
          'Prezado(a) ' || coalesce(nullif(btrim(u.codinome), ''), u.nome) || ', o novo horário da sua pausa (' || m.nome
            || ') foi atingido. A pausa já foi adiada ' || a.vezes || ' vez' || case when a.vezes > 1 then 'es' else '' end
-           || '. Por gentileza, inicie a pausa ou registre um novo adiamento.',
+           || case when em.pausas_ativas then '. Por gentileza, inicie a pausa ou registre um novo adiamento.'
+                   else '. Por gentileza, conclua o atendimento em andamento antes de se ausentar ou registre um novo adiamento.' end,
          'pausa-escala', a.ate, e.id
   from public.pausas_adiamentos a
   join public.pausas_escala e on e.id = a.escala_id
@@ -2828,6 +2830,13 @@ returns public.agentes_pausa language sql stable security definer set search_pat
     and a.token_hash = p_token_hash and a.revogado_em is null and a.expira_em > now();
 $$;
 
+-- Versão "a.b.c" do executável menor que a mínima (sem versão ou fora do formato = não pede atualização)
+create or replace function privado.fn_versao_antiga(p_versao text, p_minima text)
+returns boolean language sql immutable set search_path = '' as $$
+  select coalesce(p_versao, '') ~ '^\d{1,4}\.\d{1,4}\.\d{1,4}$'
+     and string_to_array(p_versao, '.')::int[] < string_to_array(p_minima, '.')::int[];
+$$;
+
 -- Estado da pausa para o LigaZap-Alerta-Pausa.exe. Só o backend chama (service_role), com o SHA-256 do token.
 -- Token revogado, vencido, de usuário desativado ou de empresa suspensa = null (o backend responde 401).
 -- O executável calcula "faltam N min" e o estouro com o próprio relógio, corrigido por "agora".
@@ -2868,11 +2877,23 @@ begin
                         from public.pausas_registro r
                         where r.usuario_id = v_u.id and r.encerrado_por_nome is not null and r.fim > now() - interval '10 minutes'
                         order by r.fim desc limit 1),
-    -- Aviso prévio, horário da escala, pausa adiada e lembretes: o executável mostra cada chave uma vez
-    'alertas', coalesce((select jsonb_agg(jsonb_build_object('chave', c.chave, 'titulo', c.titulo, 'corpo', c.corpo, 'tag', c.tag,
-                                                             'quando', c.quando, 'escala_id', c.escala_id) order by c.quando)
-                         from privado.fn_alertas_pausa_candidatos() c
-                         where c.usuario_id = v_u.id and c.tag in ('pausa-previa', 'pausa-escala', 'lembrete')), '[]'::jsonb));
+    -- Aviso prévio, horário da escala, pausa adiada e lembretes: o executável mostra cada chave uma vez.
+    -- Pausas desligadas: a escala vai em "escala_adiar" (e não em "escala_id"), então nenhuma versão do executável
+    -- oferece "Iniciar pausa agora"; a 1.3.0 ou mais nova usa esse campo para "Adiar 5 minutos".
+    'alertas', coalesce((select jsonb_agg(x.a order by x.quando) from (
+                           select jsonb_build_object('chave', c.chave, 'titulo', c.titulo, 'corpo', c.corpo, 'tag', c.tag, 'quando', c.quando,
+                                                     'escala_id', case when v_em.pausas_ativas then c.escala_id end,
+                                                     'escala_adiar', c.escala_id) as a, c.quando
+                           from privado.fn_alertas_pausa_candidatos() c
+                           where c.usuario_id = v_u.id and c.tag in ('pausa-previa', 'pausa-escala', 'lembrete')
+                           union all
+                           -- Executável antigo: pede a atualização uma vez por dia (aparece como lembrete em qualquer versão)
+                           select jsonb_build_object('chave', 'atualizar:1.3.0:' || (now() at time zone v_em.fuso)::date, 'tag', 'lembrete',
+                                    'titulo', 'Atualize o alerta de pausa',
+                                    'corpo', 'Há uma nova versão do alerta de pausa. No LigaZap, abra o menu do atendente → Alerta de pausa '
+                                             || 'no computador, baixe o programa novamente e abra o arquivo baixado.',
+                                    'quando', now()), now()
+                           where privado.fn_versao_antiga(p_versao, '1.3.0')) x), '[]'::jsonb));
 end $$;
 
 -- Botões da janela do executável: "Iniciar pausa agora" e "Adiar 5 min" na pausa da escala da própria pessoa.
@@ -3999,7 +4020,7 @@ begin
     return;
   end if;
   if not (select pausas_ativas from public.empresas where id = v_eu.empresa_id) then
-    raise exception 'As pausas estão desativadas nesta empresa.' using errcode = '22023';
+    raise exception 'As pausas estão desativadas nesta empresa. O alerta apenas informa o horário da sua pausa.' using errcode = '22023';
   end if;
   select * into v_m from public.motivos
   where id = p_motivo_id and empresa_id = v_eu.empresa_id and tipo = 'pausa' and ativo;

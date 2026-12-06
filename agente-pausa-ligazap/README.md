@@ -7,7 +7,7 @@ minimizada, com o navegador fechado ou com as notificações do navegador bloque
 | Quando | O que aparece |
 |---|---|
 | P min antes da pausa da escala (padrão 10) | Janela "Sua pausa começa em 10 minutos" com contagem regressiva, uma vez |
-| Horário da pausa da escala (ou o novo horário, se adiada) | Janela com **Iniciar pausa agora**, **Adiar 5 min** e **Abrir o LigaZap** |
+| Horário da pausa da escala (ou o novo horário, se adiada) | Janela com **Iniciar pausa agora** e **Adiar 5 minutos** (pausas desativadas: **Estou ciente** e **Adiar 5 minutos**) |
 | Início da pausa | Aviso no canto da tela (some sozinho) com o horário de retorno |
 | Faltam N min (padrão 5) | Janela laranja com contagem e barra, uma vez |
 | Limite da pausa | Janela vermelha com a borda pulsando, contagem do excedido, som e a barra de tarefas piscando |
@@ -22,7 +22,9 @@ igual a N não recebe o aviso antes do fim, só o do limite.
 
 Chaves da empresa (1.2.0): o estado traz `alertas_ativos` e `pausas_ativas`. Alertas desativados = o .exe não conta a pausa
 nem avisa a escala, só lembretes (a bandeja e **Situação** informam). Pausas desativadas = o horário da escala chega com
-**Ciente** e **Adiar 5 min**, sem **Iniciar pausa agora**.
+**Estou ciente** e **Adiar 5 minutos**, sem **Iniciar pausa agora** (o servidor manda a escala em `escala_adiar`, então nem as
+versões antigas oferecem iniciar). Executável abaixo da 1.3.0 recebe, uma vez por dia, o aviso "Atualize o alerta de pausa".
+Padrão dos botões (1.3.0): a ação principal vem primeiro, em destaque; avisos informativos usam **Estou ciente**.
 
 ## Como funciona
 

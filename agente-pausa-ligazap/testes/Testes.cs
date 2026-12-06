@@ -55,7 +55,7 @@ namespace LigaZap
             Conferir("lê o aviso prévio e o ajuste da supervisão", s.PreviaMin == 10 && s.AjustadaPor == "Sérgio");
             Conferir("lê a pausa encerrada pela supervisão", s.EncerradaPor == "Sérgio" && s.EncerradaMotivo == "Café" && s.EncerradaEm.HasValue);
             Apresentacao ae = Agente.ApresentarAlerta(s.Alertas[0], s);
-            Conferir("horário da escala: botões Iniciar pausa agora e Adiar 5 min", ae.Tipo == "escala" && ae.Botoes.Count == 3
+            Conferir("horário da escala: botões Iniciar pausa agora e Adiar 5 minutos", ae.Tipo == "escala" && ae.Botoes.Count == 2
                 && ae.Botoes[0][0] == "iniciar" && ae.Botoes[1][0] == "adiar" && ae.EscalaId != null && ae.Alvo.HasValue);
             Apresentacao ap = Agente.ApresentarAlerta(s.Alertas[1], s);
             Conferir("aviso prévio: contagem de 10 min sem botões de ação", ap.Tipo == "previa" && ap.Botoes[0][0] == "ok"
@@ -65,10 +65,14 @@ namespace LigaZap
             Conferir("servidor antigo (sem as chaves): alertas e pausas ligados", fora.AlertasAtivos && fora.PausasAtivas);
             Estado semPausas = Estado.DeJson("{\"em_pausa\":true,\"pausas_ativas\":false,\"alertas_ativos\":true,\"alertas\":[" +
                 "{\"chave\":\"escala:e1:2026-12-06\",\"titulo\":\"Horário da sua pausa: Lanche\",\"corpo\":\"Prezado(a)\",\"tag\":\"pausa-escala\"," +
-                "\"quando\":\"2026-12-06T12:00:00+00:00\",\"escala_id\":\"0b7c4a52-8f39-4a43-9a41-7d2f0e6b9c11\"}]}", recebido);
+                "\"quando\":\"2026-12-06T12:00:00+00:00\",\"escala_id\":null,\"escala_adiar\":\"0b7c4a52-8f39-4a43-9a41-7d2f0e6b9c11\"}]}", recebido);
             Apresentacao sp = Agente.ApresentarAlerta(semPausas.Alertas[0], semPausas);
-            Conferir("pausas desligadas: a escala avisa com Ciente e Adiar, sem Iniciar pausa", !semPausas.EmPausa && !semPausas.PausasAtivas
-                && sp.Botoes[0][0] == "ok" && sp.Botoes[1][0] == "adiar" && sp.Botoes.TrueForAll(delegate (string[] b) { return b[0] != "iniciar"; }));
+            Conferir("pausas desligadas: só Estou ciente e Adiar 5 minutos (escala vinda em escala_adiar)", !semPausas.EmPausa && !semPausas.PausasAtivas
+                && sp.Botoes.Count == 2 && sp.Botoes[0][0] == "ok" && sp.Botoes[0][1] == "Estou ciente" && sp.Botoes[1][0] == "adiar"
+                && sp.Botoes[1][1] == "Adiar 5 minutos" && sp.EscalaId != null && sp.Botoes.TrueForAll(delegate (string[] b) { return b[0] != "iniciar"; }));
+            AlertaHorario atualizar = new AlertaHorario { Chave = "atualizar:1.3.0:2026-12-06", Tag = "lembrete", Titulo = "Atualize o alerta de pausa", Corpo = "x" };
+            Apresentacao au = Agente.ApresentarAlerta(atualizar, s);
+            Conferir("pedido de atualização: selo próprio e Estou ciente em destaque", au.Selo == "ATUALIZAÇÃO DISPONÍVEL" && au.Botoes[0][1] == "Estou ciente");
             Estado semAlertas = Estado.DeJson("{\"em_pausa\":true,\"pausas_ativas\":true,\"alertas_ativos\":false,\"alertas\":[]}", recebido);
             Conferir("alertas desligados: não conta a pausa e a bandeja informa", !semAlertas.EmPausa && !semAlertas.AlertasAtivos
                 && Agente.Resumo(semAlertas).Contains("desligados") && Agente.Resumo(semAlertas).Length <= 63);

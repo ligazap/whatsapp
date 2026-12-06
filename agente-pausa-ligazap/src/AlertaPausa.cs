@@ -2,7 +2,7 @@
 //
 // Roda na bandeja do Windows (perto do relógio) e consulta o LigaZap a cada 20 s. É o ÚNICO aviso de pausa do
 // LigaZap: avisa 10 min antes da pausa da escala (configurável), no horário dela (com "Iniciar pausa agora" e
-// "Adiar 5 min"), perto do fim e quando o tempo é excedido, sempre POR CIMA DE TUDO e com som próprio, sem
+// "Adiar 5 minutos"), perto do fim e quando o tempo é excedido, sempre POR CIMA DE TUDO e com som próprio, sem
 // depender do navegador. Também informa quando a supervisão estende ou encerra a pausa.
 //
 // Leve de propósito: um único arquivo C# 5, compilado pelo csc.exe que já vem no Windows (.NET Framework 4),
@@ -35,14 +35,14 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("LigaZap - Alerta de pausa")]
 [assembly: AssemblyDescription("Alerta de pausa do LigaZap na área de trabalho")]
 [assembly: AssemblyProduct("LigaZap")]
-[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.3.0.0")]
 [assembly: AssemblyFileVersion("1.1.0.0")]
 
 namespace LigaZap
 {
     static class Programa
     {
-        public const string Versao = "1.2.0";
+        public const string Versao = "1.3.0";
         public const string NomeExe = "LigaZap-Alerta-Pausa.exe";
 
         [STAThread]
@@ -388,7 +388,8 @@ namespace LigaZap
                     h.Chave = Json.Str(a, "chave"); h.Titulo = Json.Str(a, "titulo") ?? "LigaZap";
                     h.Corpo = Json.Str(a, "corpo") ?? ""; h.Tag = Json.Str(a, "tag") ?? "";
                     h.Quando = Json.Data(a, "quando");
-                    string esc = Json.Str(a, "escala_id");
+                    // Pausas desligadas: o servidor manda a escala só em "escala_adiar" (sem "Iniciar pausa agora")
+                    string esc = Json.Str(a, "escala_id") ?? Json.Str(a, "escala_adiar");
                     h.EscalaId = esc != null && FormatoUuid.IsMatch(esc) ? esc : null;
                     e.Alertas.Add(h);
                 }
@@ -455,6 +456,8 @@ namespace LigaZap
         int falhasSeguidas;
         bool consultando, revogado;
         DateTime revogadoAvisoUtc = DateTime.MinValue;
+        AlertaHorario ultimoAlerta;      // último aviso de escala/prévia mostrado (para refazer os botões)
+        bool pausasAtivasAntes = true;
 
         readonly RegrasPausa regras = new RegrasPausa();      // anti-spam: cada aviso tem a sua hora
         readonly HashSet<string> mostrados = new HashSet<string>();
@@ -629,10 +632,15 @@ namespace LigaZap
                     proximaConsultaUtc = DateTime.UtcNow.AddSeconds(ConsultaSeg);
                     AtualizarCabecalho();
                     Dica(Resumo(estado));
+                    // Pausas ligadas/desligadas com a janela da escala aberta: refaz os botões sem tocar o som de novo
+                    if (estado.PausasAtivas != pausasAtivasAntes && janela != null && !janela.IsDisposed && janela.Categoria == "escala" && ultimoAlerta != null)
+                        janela.Mostrar(ApresentarAlerta(ultimoAlerta, estado), false);
+                    pausasAtivasAntes = estado.PausasAtivas;
                     foreach (AlertaHorario a in estado.Alertas)
                     {
                         if (mostrados.Contains(a.Chave)) continue;
                         mostrados.Add(a.Chave);
+                        if (a.Tag != "lembrete") ultimoAlerta = a;
                         Mostrar(a.Tag == "lembrete" ? "lembrete" : "escala", ApresentarAlerta(a, estado));
                     }
                     if (mostrados.Count > 500) mostrados.Clear();
@@ -670,6 +678,9 @@ namespace LigaZap
             if (falhasSeguidas == 1 || falhasSeguidas % 10 == 0) Log.Escrever("falha na consulta (" + status + "): " + erro);
         }
 
+        // Padrão dos botões: a ação principal vem primeiro (em destaque); "Estou ciente" fecha o aviso
+        public const string BotaoCiente = "Estou ciente", BotaoAdiar = "Adiar 5 minutos";
+
         /// Texto curto do ícone da bandeja
         public static string Resumo(Estado e)
         {
@@ -689,22 +700,30 @@ namespace LigaZap
                 if (a.Quando.HasValue) p.Base = a.Quando.Value.AddMinutes(-Math.Max(1, e != null ? e.PreviaMin : 10));
                 p.RotuloAntes = "para o início da sua pausa";
                 p.RotuloDepois = "desde o horário programado";
-                p.Botao("ok", "Ciente").Botao("abrir", "Abrir o LigaZap");
+                p.Botao("ok", BotaoCiente).Botao("abrir", "Abrir o LigaZap");
             }
             else if (a.Tag == "pausa-escala")
             {
                 p.Tipo = "escala"; p.Selo = a.Chave != null && a.Chave.StartsWith("adiado:") ? "NOVO HORÁRIO DE PAUSA" : "HORÁRIO DE PAUSA";
                 p.Alvo = a.Quando; p.ContaExcedido = true;
                 p.RotuloDepois = "desde o horário programado";
-                // Com as pausas do LigaZap desligadas, a escala só avisa o horário (não há pausa para iniciar no sistema)
-                if (a.EscalaId != null && (e == null || e.PausasAtivas)) p.Botao("iniciar", "Iniciar pausa agora").Botao("adiar", "Adiar 5 min");
-                else if (a.EscalaId != null) p.Botao("ok", "Ciente").Botao("adiar", "Adiar 5 min");
-                p.Botao("abrir", "Abrir o LigaZap");
+                // Com as pausas do LigaZap desligadas, a escala só avisa o horário (não há pausa para iniciar no sistema):
+                // apenas "Estou ciente" e "Adiar 5 minutos"
+                if (e == null || e.PausasAtivas)
+                {
+                    if (a.EscalaId != null) p.Botao("iniciar", "Iniciar pausa agora").Botao("adiar", BotaoAdiar);
+                    else p.Botao("ok", BotaoCiente);
+                }
+                else
+                {
+                    p.Botao("ok", BotaoCiente);
+                    if (a.EscalaId != null) p.Botao("adiar", BotaoAdiar);
+                }
             }
             else
             {
-                p.Tipo = "lembrete"; p.Selo = "LEMBRETE";
-                p.Botao("abrir", "Abrir o LigaZap").Botao("ok", "Ciente");
+                p.Tipo = "lembrete"; p.Selo = a.Chave != null && a.Chave.StartsWith("atualizar:") ? "ATUALIZAÇÃO DISPONÍVEL" : "LEMBRETE";
+                p.Botao("ok", BotaoCiente).Botao("abrir", "Abrir o LigaZap");
             }
             return p;
         }
@@ -725,14 +744,14 @@ namespace LigaZap
                     {
                         Tipo = "aviso", Selo = "FIM DA PAUSA SE APROXIMA", Titulo = d.Titulo, Texto = d.Texto,
                         Alvo = d.Fim, Base = d.Desde, RotuloAntes = "para o fim da sua pausa", RotuloDepois = "além do horário previsto",
-                    }.Botao("abrir", "Abrir o LigaZap").Botao("ok", "Ciente"));
+                    }.Botao("ok", BotaoCiente).Botao("abrir", "Abrir o LigaZap"));
                     break;
                 case AcaoAlerta.Estouro:
                     Mostrar("pausa", new Apresentacao                     // abre (ou traz de volta) com som
                     {
                         Tipo = "perigo", Selo = "PAUSA EXCEDIDA", Titulo = d.Titulo, Texto = d.Texto,
                         Alvo = d.Fim, Base = d.Desde, ContaExcedido = true, RotuloDepois = "além do horário previsto de retorno",
-                    }.Botao("abrir", "Retornar ao LigaZap").Botao("ok", "Ciente"));
+                    }.Botao("abrir", "Retornar ao LigaZap").Botao("ok", BotaoCiente));
                     Dica("LigaZap: " + d.Titulo.ToLowerInvariant());
                     break;
                 case AcaoAlerta.AtualizarEstouro:
@@ -821,6 +840,14 @@ namespace LigaZap
                 }
                 if (!alvo.IsDisposed) alvo.Ocupado(false, null);
                 if (status == 401) { proximaConsultaUtc = DateTime.MinValue; }
+                if (acao == "iniciar" && status == 422 && msg != null && msg.Contains("desativadas"))
+                {
+                    // As pausas foram desligadas depois que a janela abriu: troca para "Estou ciente" / "Adiar 5 minutos"
+                    if (estado != null) estado.PausasAtivas = false;
+                    if (!alvo.IsDisposed && ultimoAlerta != null) alvo.Mostrar(ApresentarAlerta(ultimoAlerta, estado), false);
+                    Avisar(new Apresentacao { Tipo = "info", Selo = "PAUSAS NO LIGAZAP", Titulo = "Pausa não registrada no sistema", Texto = msg });
+                    return;
+                }
                 Avisar(new Apresentacao
                 {
                     Tipo = "perigo", Selo = "NÃO CONCLUÍDO",
@@ -843,7 +870,7 @@ namespace LigaZap
                         "10 minutos antes, no horário programado, perto do fim e se o tempo for excedido, sempre na frente das outras janelas e com som.",
                 Alvo = AgoraServidor().AddMinutes(10), Base = AgoraServidor(),
                 RotuloAntes = "para o início da sua pausa (exemplo)",
-            }.Botao("ok", "Ciente").Botao("abrir", "Abrir o LigaZap"));
+            }.Botao("ok", BotaoCiente).Botao("abrir", "Abrir o LigaZap"));
         }
 
         void MostrarSituacao()

@@ -108,7 +108,7 @@ avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy co
 
 ### Testes (rode antes de todo commit que mexa no código)
 ```bash
-tests/sql/run.sh                 # banco: 306 de segurança + 390 de integração (Postgres local do hook)
+tests/sql/run.sh                 # banco: 306 de segurança + 392 de integração (Postgres local do hook)
 cd backend && npm test           # webhook + conector: 79 testes, com Supabase falso e Meta simulada
 ```
 O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem.
@@ -561,3 +561,7 @@ select jobname, schedule, active from cron.job;
   .exe (sem "Iniciar pausa agora"). Alertas desligados: `fn_alertas_pausa_candidatos` só devolve lembretes e `agente_pausa_estado`
   manda `em_pausa = false`. Configurações em duas seções: **Controles de Pausas** (`pausas`) e **Controles de Alertas** (`alertas`:
   tempos, cada aviso, instalação e alerta por pessoa), cada uma com Ativar/Desativar. Exe 1.2.0 lê `alertas_ativos`/`pausas_ativas`.
+  Pausas desligadas: `agente_pausa_estado` manda a escala em `escala_adiar` (não em `escala_id`), então nenhuma versão oferece
+  "Iniciar pausa agora"; textos da escala sem "inicie a pausa". Exe 1.3.0: botões padronizados ("Estou ciente", "Adiar 5 minutos";
+  ação principal primeiro); `privado.fn_versao_antiga(versao, '1.3.0')` faz o estado pedir a atualização 1x por dia (tag lembrete);
+  Controles de Alertas marca "versão antiga" por pessoa. Ao lançar versão nova do .exe, suba a mínima no SQL e em `js/pausas.js`.

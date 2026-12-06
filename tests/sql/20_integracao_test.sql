@@ -911,16 +911,27 @@ reset role;
 select teste.ok('pausas desligadas: o alerta do computador ainda avisa o horário da escala',
   (select count(*) = 1 from privado.fn_alertas_pausa_candidatos() where usuario_id = :'u_push' and escala_id = :'esc_chave' and tag = 'pausa-escala'));
 set role service_role;
-select teste.ok('o computador recebe as chaves (pausas desligadas, alertas ligados) e o aviso da escala',
+select teste.ok('o computador recebe as chaves (pausas desligadas, alertas ligados) e o aviso da escala só para adiar',
   (select (e ->> 'pausas_ativas')::boolean = false and (e ->> 'alertas_ativos')::boolean and not (e ->> 'em_pausa')::boolean
-          and exists (select 1 from jsonb_array_elements(e -> 'alertas') a where (a ->> 'escala_id')::uuid = :'esc_chave')
+          and exists (select 1 from jsonb_array_elements(e -> 'alertas') a
+                      where (a ->> 'escala_adiar')::uuid = :'esc_chave' and a ->> 'escala_id' is null
+                        and a ->> 'corpo' like '%conclua o atendimento em andamento antes de se ausentar%'
+                        and a ->> 'corpo' not like '%inicie a pausa%')
    from (select public.agente_pausa_estado(encode(sha256(convert_to(:'tk_chave', 'UTF8')), 'hex')) as e) x));
+select teste.ok('executável antigo recebe o pedido de atualização (uma vez por dia); o novo e o sem versão, não',
+  (select exists (select 1 from jsonb_array_elements(e -> 'alertas') a where a ->> 'chave' like 'atualizar:1.3.0:%' and a ->> 'tag' = 'lembrete')
+   from (select public.agente_pausa_estado(encode(sha256(convert_to(:'tk_chave', 'UTF8')), 'hex'), '1.1.0') as e) x)
+  and (select not exists (select 1 from jsonb_array_elements(e -> 'alertas') a where a ->> 'chave' like 'atualizar:%')
+   from (select public.agente_pausa_estado(encode(sha256(convert_to(:'tk_chave', 'UTF8')), 'hex'), '1.3.0') as e) x));
 select teste.falha('"Iniciar pausa agora" pelo computador é recusado com as pausas desligadas',
   format($$select public.agente_pausa_acao(%L, 'iniciar', %L)$$, encode(sha256(convert_to(:'tk_chave', 'UTF8')), 'hex'), :'esc_chave'), 'pausas estão desativadas');
 select teste.ok('"Adiar 5 min" continua valendo com as pausas desligadas',
   (public.agente_pausa_acao(encode(sha256(convert_to(:'tk_chave', 'UTF8')), 'hex'), 'adiar', :'esc_chave') ->> 'ok')::boolean);
 reset role;
 delete from public.pausas_adiamentos where escala_id = :'esc_chave';
+select teste.ok('comparação de versões do executável',
+  not privado.fn_versao_antiga(null, '1.3.0') and not privado.fn_versao_antiga('beta', '1.3.0')
+  and privado.fn_versao_antiga('1.2.9', '1.3.0') and not privado.fn_versao_antiga('1.10.0', '1.3.0'));
 select set_config('request.jwt.claim.sub', teste.uid('sergio@loja-a.com'), false);
 set role authenticated;
 select teste.passa('gestor liga as pausas e desliga os alertas', $$select public.definir_controles_pausa(true, false)$$);
