@@ -46,7 +46,7 @@ também ficam em português.
 - `sql/integracao.sql`: `fn_avisar_backend`, trigger de envio e agendamentos do pg_cron.
 - `sql/seed.sql`: dados de teste de UMA empresa (apaga os dados dessa empresa; nunca rode em cliente real).
 - `backend/webhook.js`: núcleo (`processarRequisicao`, `varrerMensagens`); `api/webhook.js` = Vercel; `server.js` = Fastify.
-- `js/app.js` (painel), `js/pausas.js`, `js/anotacoes.js`, `js/alertas.js`, `js/notificacoes.js`, `js/login.js`, `js/auth.js`, `js/realtime.js`, `js/modal-atendimento.js`, `js/supabase-client.js`, `js/agenda.js` + `js/config/agenda.js` (agenda e assistente).
+- `js/app.js` (painel), `js/pausas.js`, `js/anotacoes.js`, `js/alertas.js`, `js/notificacoes.js`, `js/login.js`, `js/auth.js`, `js/realtime.js`, `js/modal-atendimento.js`, `js/supabase-client.js`, `js/agenda.js` + `js/config/agenda.js` (agenda e assistente), `js/config/painel.js` (janela de Configurações) + `js/config/comum.js` (padrão de salvar e erros).
 - `docs/INTEGRACAO-AGENDA.md`: contrato da agenda para a TI do hospital (caixa de saída `agenda_eventos`, `externo_id`, troca por IA).
 
 ---
@@ -507,3 +507,12 @@ select jobname, schedule, active from cron.job;
   só chama o backend se `privado.fn_ha_integracao_pendente()`; `testar_integracao`/`sincronizar_integracao` no `integracao.sql`.
   Backend recusa http, IP interno (DNS resolvido antes), redirecionamento, > 1 MB; diário `integracao_registros` (30 dias) sem
   corpo nem dados do paciente. Contrato: `docs/INTEGRACAO-AGENDA.md` seção 4A.
+- ✅ Configurações reorganizadas (dez/2026, só front): a janela saiu do `app.js` para `js/config/painel.js` (abrir, trocar de
+  seção, carregar sob demanda com `aria-busy`, permissões do menu e títulos de grupo escondidos quando vazios). Menu em 7 grupos:
+  Empresa · Atendimento · Equipe e pessoas · Mensagens e automações · WhatsApp · Agenda · Segurança. `js/config/comum.js` = padrão
+  de toda seção: `salvarEmpresa` (UPDATE em `empresas` com `.select('id')`; 0 linhas = barrado pela RLS → avisa em vez de dizer
+  "salvo"), `avisarErro`/`mensagemErro` (códigos do Postgres em português), `comEspera`/`aoClicar`/`aoEnviar` (trava duplo clique),
+  `vazio`, `intervaloValido`, `inteiroEntre`. Seções novas: `atendimento.js` (motivos e variáveis com ordem por setas, desativar
+  como ação principal e apagar com aviso; etiquetas com troca de cor), `mensagens.js` e `horarios.js` (validam TUDO antes de
+  gravar). Seção nova = item `.config-item[data-config]` + painel `[data-painel-config]` + carregador em `MODULOS` (painel.js) ou
+  em `secoes` (app.js); `data-so-admin` no item = só administrador.

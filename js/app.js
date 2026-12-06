@@ -21,8 +21,10 @@ import {
 import { inicializarAnotacoes, carregarAnotacoes } from './anotacoes.js';
 import { inicializarAgendamentos, abrirAgendar, abrirAgendadas } from './agendamentos.js';
 import { inicializarCadastros, carregarCadastros, carregarConvites } from './config-cadastros.js';
-import { inicializarAlteracoes, inicializarBusca, podeSair, limpar as limparAlteracoes } from './config/alteracoes.js';
-import { inicializarTextos, atualizarTextos } from './config/textos.js';
+import { inicializarPainelConfig, abrirConfig, irPara as irParaConfig, invalidarSecoes } from './config/painel.js';
+import { inicializarConfigAtendimento, renderizarMotivos, renderizarVariaveis, renderizarEtiquetas } from './config/atendimento.js';
+import { inicializarConfigMensagens, carregarMensagensAutomaticas } from './config/mensagens.js';
+import { inicializarConfigHorarios, carregarHorarios } from './config/horarios.js';
 import { inicializarRelatorios, mostrarRelatorios } from './relatorios.js';
 import { inicializarContatos, mostrarContatos, abrirFicha } from './contatos.js';
 import { inicializarLembretes, mostrarLembretes } from './lembretes.js';
@@ -1210,144 +1212,22 @@ function iniciarPresenca() {
 }
 
 // ---------------------------------------------------------------------------
-// Convites (admin): gera um link de cadastro que entra direto na empresa
+// Configurações: a janela fica em js/config/painel.js e cada seção no seu módulo
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// Configurações (admin: tudo; supervisor: respostas rápidas)
-// ---------------------------------------------------------------------------
-// Cada seção carrega só quando é aberta (uma vez por abertura da janela). As seções novas
-// ficam em js/config/ e são baixadas sob demanda.
-let secoesCarregadas = new Set();
-let cadastrosPromessa = null;
-const carregarCadastrosUmaVez = () => (cadastrosPromessa ??= carregarCadastros());
 const ctxConfig = {
   perfil: () => estado.perfil,
   aoMudarEmpresa: (dados) => { if (estado.perfil.empresa) Object.assign(estado.perfil.empresa, dados); renderizarPerfil(); },
   departamentos: () => estado.departamentos,
   canais: () => estado.canais,
-  irPara: (secao) => trocarAbaConfig(secao),
+  irPara: (secao) => irParaConfig(secao),
   aoMudar: async () => {
-    await Promise.all([carregarDepartamentos(), carregarCanais(), carregarMotivos(), carregarCampos(), carregarRespostas()]);
-    secoesCarregadas.clear(); // as outras seções relêem ao abrir
-    secoesCarregadas.add('primeiros');
+    await Promise.all([carregarDepartamentos(), carregarCanais(), carregarMotivos(), carregarCampos(), carregarRespostas(), carregarEtiquetas()]);
+    cadastrosPromessa = null;
+    invalidarSecoes(['primeiros']); // as outras seções relêem ao abrir
   },
 };
-const CARREGAR_CONFIG = {
-  respostas: () => carregarRespostas(),
-  etiquetas: () => renderizarEtiquetasConfig(),
-  motivos: () => carregarMotivos().then(renderizarMotivosConfig),
-  variaveis: () => carregarCampos().then(renderizarCamposConfig),
-  equipe: carregarCadastrosUmaVez,
-  equipes: carregarCadastrosUmaVez,
-  canais: carregarCadastrosUmaVez,
-  privacidade: carregarCadastrosUmaVez,
-  pausas: () => carregarPausasConfig(),
-  horarios: () => carregarHorariosConfig(),
-  saudacao: () => carregarSaudacaoConfig(),
-  automacoes: () => import('./config/automacoes.js').then((m) => m.carregar(ctxConfig)),
-  primeiros: () => import('./config/primeiros-passos.js').then((m) => m.carregar(ctxConfig)),
-  modelos: () => import('./config/modelos.js').then((m) => m.carregar(ctxConfig)),
-  empresa: () => import('./config/empresa.js').then((m) => m.carregar(ctxConfig)),
-  feriados: () => import('./config/feriados.js').then((m) => m.carregar(ctxConfig)),
-  historico: () => import('./config/historico.js').then((m) => m.carregar(ctxConfig)),
-  agenda: () => import('./config/agenda.js').then((m) => m.carregar(ctxConfig)),
-  integracao: () => import('./config/integracao.js').then((m) => m.carregar(ctxConfig)),
-};
-
-async function carregarSecaoConfig(aba) {
-  if (secoesCarregadas.has(aba)) return;
-  secoesCarregadas.add(aba);
-  try {
-    await CARREGAR_CONFIG[aba]?.();
-    atualizarTextos();     // prévias "como o paciente recebe"
-    limparAlteracoes(aba); // valores recém-carregados não contam como alteração
-  } catch (e) {
-    secoesCarregadas.delete(aba);
-    console.error(e);
-    toast('Não foi possível carregar esta seção. Tente de novo.', 'erro');
-  }
-}
-
-const secaoConfigAtual = () => document.querySelector('.config-nav [data-config].ativa')?.dataset.config;
-
-async function trocarAbaConfig(aba) {
-  const atual = secaoConfigAtual();
-  if (atual && atual !== aba && !(await podeSair(atual))) return;
-  document.querySelectorAll('[data-config]').forEach((b) => b.classList.toggle('ativa', b.dataset.config === aba));
-  document.querySelectorAll('[data-painel-config]').forEach((p) => p.classList.toggle('hidden', p.dataset.painelConfig !== aba));
-  document.querySelector('.config-conteudo')?.scrollTo({ top: 0 });
-  carregarSecaoConfig(aba);
-}
-
-let limparBuscaConfig = () => {};
-async function abrirConfig(aba) {
-  const admin = estado.perfil.funcao === 'admin';
-  document.querySelectorAll('[data-so-admin]').forEach((b) => b.classList.toggle('hidden', !admin));
-  // Atendente com "gerenciar respostas" entra nas Configurações só para as respostas rápidas
-  if (!ehGestor()) {
-    document.querySelectorAll('.config-nav .config-item').forEach((b) => b.classList.toggle('hidden', b.dataset.config !== 'respostas'));
-    document.querySelectorAll('.config-nav .config-grupo').forEach((g) => g.classList.add('hidden'));
-  }
-  $('form-convite').reset();
-  $('convite-resultado').classList.add('hidden');
-  $('erro-convite').classList.add('hidden');
-  secoesCarregadas = new Set();
-  cadastrosPromessa = null;
-  limparAlteracoes();
-  limparBuscaConfig();
-  document.querySelectorAll('.config-nav [data-config]').forEach((b) => b.classList.remove('ativa'));
-  let inicial = admin ? (aba ?? 'empresa') : 'respostas';
-  if (admin && !aba) {
-    const { empresaPronta } = await import('./config/primeiros-passos.js');
-    if (!(await empresaPronta(ctxConfig))) inicial = 'primeiros'; // empresa nova: começa pela lista do que falta
-  }
-  trocarAbaConfig(inicial);
-  abrirModal($('modal-convite'));
-}
-
-async function carregarSaudacaoConfig() {
-  const { data } = await supabase.from('empresas')
-    .select('saudacao_automatica, mensagem_transferencia, mensagem_encerramento, alta_demanda_limite, alta_demanda_mensagem, fila_mensagem, fila_intervalo_min, nps_ativo, nps_pergunta, nps_agradecimento, assinar_mensagens, confirmar_leitura').eq('id', estado.perfil.empresa_id).maybeSingle();
-  $('saudacao-texto').value = data?.saudacao_automatica ?? '';
-  $('transferencia-texto').value = data?.mensagem_transferencia ?? '';
-  $('encerramento-texto').value = data?.mensagem_encerramento ?? '';
-  $('alta-demanda-limite').value = data?.alta_demanda_limite ?? '';
-  $('alta-demanda-texto').value = data?.alta_demanda_mensagem ?? '';
-  $('fila-texto').value = data?.fila_mensagem ?? '';
-  $('fila-intervalo').value = data?.fila_intervalo_min ?? 10;
-  $('nps-ativo').checked = Boolean(data?.nps_ativo);
-  $('assinar-mensagens').checked = Boolean(data?.assinar_mensagens);
-  $('confirmar-leitura').checked = data?.confirmar_leitura !== false;
-  $('nps-pergunta').value = data?.nps_pergunta ?? '';
-  $('nps-agradecimento').value = data?.nps_agradecimento ?? '';
-}
-
-async function salvarSaudacao() {
-  const texto = $('saudacao-texto').value.trim();
-  const fila = $('fila-texto').value.trim();
-  const intervalo = Math.min(240, Math.max(1, Number($('fila-intervalo').value) || 10));
-  if (fila && !fila.includes('{{posicao}}')) return toast('A mensagem da fila precisa ter {{posicao}}.', 'aviso');
-  const limiteDemanda = $('alta-demanda-limite').value ? Number($('alta-demanda-limite').value) : null;
-  if (limiteDemanda !== null && !(limiteDemanda >= 2 && limiteDemanda <= 500)) return toast('Alta demanda: escolha de 2 a 500 pessoas na fila.', 'aviso');
-  if (limiteDemanda !== null && !$('alta-demanda-texto').value.trim()) return toast('Escreva o aviso de alta demanda (ou deixe o número vazio para desligar).', 'aviso');
-  const { error } = await supabase.from('empresas')
-    .update({
-      saudacao_automatica: texto || null, fila_mensagem: fila || null, fila_intervalo_min: intervalo,
-      mensagem_transferencia: $('transferencia-texto').value.trim() || null,
-      mensagem_encerramento: $('encerramento-texto').value.trim() || null,
-      alta_demanda_limite: limiteDemanda,
-      alta_demanda_mensagem: $('alta-demanda-texto').value.trim() || null,
-      nps_ativo: $('nps-ativo').checked,
-      assinar_mensagens: $('assinar-mensagens').checked,
-      confirmar_leitura: $('confirmar-leitura').checked,
-      ...($('nps-pergunta').value.trim() ? { nps_pergunta: $('nps-pergunta').value.trim() } : {}),
-      nps_agradecimento: $('nps-agradecimento').value.trim() || null,
-    })
-    .eq('id', estado.perfil.empresa_id);
-  if (error) return toast(error.message, 'erro');
-  limparAlteracoes('saudacao');
-  toast('Mensagens automáticas salvas.', 'sucesso');
-}
+let cadastrosPromessa = null;
+const carregarCadastrosUmaVez = () => (cadastrosPromessa ??= carregarCadastros());
 
 // ---------------------------------------------------------------------------
 // Motivos (tabulação e pausa)
@@ -1356,129 +1236,6 @@ async function carregarMotivos() {
   const { data, error } = await supabase.from('motivos')
     .select('id, tipo, nome, ordem, ativo, pesquisa_nps, duracao_max_min, horario_inicio, horario_fim').order('ordem').order('nome');
   estado.motivos = error ? [] : data;
-}
-
-function renderizarMotivosConfig() {
-  const gestor = ehGestor();
-  for (const tipo of ['encerramento']) { // as pausas têm seção própria (Configurações → Pausas)
-    const lista = estado.motivos.filter((m) => m.tipo === tipo);
-    $(`lista-motivos-${tipo}`).innerHTML = lista.length
-      ? lista.map((m) => `<div class="motivo-config"><span class="flex-1">${escaparHtml(m.nome)}</span>
-          ${tipo === 'encerramento' ? `<button type="button" class="text-xs mr-3 ${m.pesquisa_nps ? 'text-destaque' : 'text-suave'}" data-nps-motivo="${m.id}"
-             ${gestor ? '' : 'disabled'} title="Enviar pesquisa de satisfação ao finalizar com este motivo">${m.pesquisa_nps ? `${ic('estrela')}envia pesquisa` : `${ic('estrela', 'opacity-40')}sem pesquisa`}</button>` : ''}
-          ${gestor ? `<button type="button" class="text-xs text-red-500" data-apagar-motivo="${m.id}">apagar</button>` : ''}</div>`).join('')
-      : '<p class="text-xs text-suave px-2">Nenhum motivo.</p>';
-  }
-  $('form-motivo').classList.toggle('hidden', !gestor);
-}
-
-async function criarMotivo(ev) {
-  ev.preventDefault();
-  const tipo = $('motivo-tipo').value;
-  const ordem = estado.motivos.filter((m) => m.tipo === tipo).length + 1;
-  const { error } = await supabase.from('motivos').insert({ tipo, nome: $('motivo-nome').value.trim(), ordem });
-  if (error) return toast(error.code === '23505' ? 'Esse motivo já existe.' : error.message, 'erro');
-  $('motivo-nome').value = '';
-  await carregarMotivos();
-  renderizarMotivosConfig();
-}
-
-async function apagarMotivo(ev) {
-  const nps = ev.target.closest('[data-nps-motivo]');
-  if (nps) {
-    const m = estado.motivos.find((x) => x.id === nps.dataset.npsMotivo);
-    const { error } = await supabase.from('motivos').update({ pesquisa_nps: !m.pesquisa_nps }).eq('id', m.id);
-    if (error) return toast(error.message, 'erro');
-    await carregarMotivos();
-    return renderizarMotivosConfig();
-  }
-  const b = ev.target.closest('[data-apagar-motivo]');
-  if (!b) return;
-  const m = estado.motivos.find((x) => x.id === b.dataset.apagarMotivo);
-  if (!await confirmar(`Apagar o motivo "${m.nome}"?`)) return;
-  const { error } = await supabase.from('motivos').delete().eq('id', m.id);
-  if (error) return toast(error.message, 'erro');
-  await carregarMotivos();
-  renderizarMotivosConfig();
-}
-
-// ---------------------------------------------------------------------------
-// Configurações: Variáveis e Horários
-// ---------------------------------------------------------------------------
-function renderizarCamposConfig() {
-  const gestor = ehGestor();
-  $('lista-campos-config').innerHTML = estado.campos.length
-    ? estado.campos.map((c) => `<div class="motivo-config"><span>${ic('etiqueta', 'ic-tom')}${escaparHtml(c.rotulo)}</span>
-        ${gestor ? `<button type="button" class="text-xs text-red-500" data-apagar-campo="${c.id}">apagar</button>` : ''}</div>`).join('')
-    : '<p class="text-xs text-suave px-2">Nenhuma variável personalizada.</p>';
-  $('form-campo').classList.toggle('hidden', !gestor);
-}
-
-async function criarCampo(ev) {
-  ev.preventDefault();
-  const { error } = await supabase.from('campos_personalizados').insert({ rotulo: $('campo-rotulo').value.trim(), ordem: estado.campos.length + 1 });
-  if (error) return toast(error.code === '23505' ? 'Essa variável já existe.' : error.message, 'erro');
-  $('campo-rotulo').value = '';
-  await carregarCampos();
-  renderizarCamposConfig();
-  renderizarInfoTicket();
-}
-
-async function apagarCampo(ev) {
-  const b = ev.target.closest('[data-apagar-campo]');
-  if (!b) return;
-  const c = estado.campos.find((x) => x.id === b.dataset.apagarCampo);
-  if (!await confirmar(`Apagar a variável "${c.rotulo}"? Os valores já preenchidos deixam de aparecer.`)) return;
-  const { error } = await supabase.from('campos_personalizados').delete().eq('id', c.id);
-  if (error) return toast(error.message, 'erro');
-  await carregarCampos();
-  renderizarCamposConfig();
-  renderizarInfoTicket();
-}
-
-const DIAS = [[1, 'Seg'], [2, 'Ter'], [3, 'Qua'], [4, 'Qui'], [5, 'Sex'], [6, 'Sáb'], [7, 'Dom']];
-const hhmm = (t) => (t ? String(t).slice(0, 5) : '');
-
-async function carregarHorariosConfig() {
-  const [emp, deps] = await Promise.all([
-    supabase.from('empresas').select('horario_inicio, horario_fim, dias_semana, mensagem_fora_expediente').eq('id', estado.perfil.empresa_id).maybeSingle(),
-    supabase.from('departamentos').select('id, nome, horario_inicio, horario_fim').order('nome'),
-  ]);
-  const e = emp.data ?? {};
-  $('hor-inicio').value = hhmm(e.horario_inicio);
-  $('hor-fim').value = hhmm(e.horario_fim);
-  $('hor-mensagem').value = e.mensagem_fora_expediente ?? '';
-  const dias = new Set(e.dias_semana ?? [1, 2, 3, 4, 5]);
-  $('hor-dias').innerHTML = DIAS.map(([n, r]) => `<span class="dia-semana ${dias.has(n) ? 'ativo' : ''}" data-dia="${n}">${r}</span>`).join('');
-  $('hor-equipes').innerHTML = (deps.data ?? []).map((d) => `
-    <div class="flex items-center gap-2 text-sm" data-hor-equipe="${d.id}">
-      <span class="flex-1 truncate">${escaparHtml(d.nome)}</span>
-      <input type="time" class="campo campo-sm w-28" data-hor="inicio" value="${hhmm(d.horario_inicio)}" />
-      <span>às</span>
-      <input type="time" class="campo campo-sm w-28" data-hor="fim" value="${hhmm(d.horario_fim)}" />
-    </div>`).join('') || '<p class="text-xs text-suave">Nenhuma equipe cadastrada.</p>';
-}
-
-async function salvarHorarios() {
-  const ini = $('hor-inicio').value || null;
-  const fim = $('hor-fim').value || null;
-  if ((ini && !fim) || (!ini && fim) || (ini && fim && ini >= fim)) return toast('Informe início e fim, com o início antes do fim.', 'aviso');
-  const msg = $('hor-mensagem').value.trim();
-  const dias = [...document.querySelectorAll('#hor-dias .ativo')].map((el) => Number(el.dataset.dia));
-  const erros = [];
-  const r = await supabase.from('empresas').update({
-    horario_inicio: ini, horario_fim: fim, dias_semana: dias, mensagem_fora_expediente: msg || null,
-  }).eq('id', estado.perfil.empresa_id);
-  if (r.error) erros.push(r.error.message);
-  for (const linha of document.querySelectorAll('[data-hor-equipe]')) {
-    const i = linha.querySelector('[data-hor="inicio"]').value || null;
-    const f = linha.querySelector('[data-hor="fim"]').value || null;
-    if ((i && !f) || (!i && f) || (i && f && i >= f)) { erros.push(`${linha.textContent.trim().split('\n')[0]}: horário incompleto`); continue; }
-    const rr = await supabase.from('departamentos').update({ horario_inicio: i, horario_fim: f }).eq('id', linha.dataset.horEquipe);
-    if (rr.error) erros.push(rr.error.message);
-  }
-  if (!erros.length) limparAlteracoes('horarios');
-  toast(erros.length ? `Alguns horários não foram salvos: ${erros[0]}` : 'Horários salvos.', erros.length ? 'erro' : 'sucesso');
 }
 
 // ---------------------------------------------------------------------------
@@ -1614,40 +1371,6 @@ function trocarView(v) {
 function abrirEdicaoContato() {
   const a = atual();
   if (a?.contato) abrirFicha({ ...a.contato, id: a.contato_id });
-}
-
-// ---------------------------------------------------------------------------
-// Etiquetas (Configurações; admin e supervisor)
-// ---------------------------------------------------------------------------
-function renderizarEtiquetasConfig() {
-  $('lista-etiquetas-config').innerHTML = estado.etiquetas.length
-    ? estado.etiquetas.map((e) => `<button type="button" class="etiqueta etiqueta-opcao marcada" data-apagar-etiqueta="${e.id}"
-        title="Apagar" style="--etq-cor:${escaparHtml(e.cor_identificacao)}">${escaparHtml(e.nome)} ✕</button>`).join('')
-    : '<p class="text-sm text-suave">Nenhuma etiqueta ainda.</p>';
-  $('form-etiqueta').classList.toggle('hidden', !ehGestor());
-}
-
-async function criarEtiqueta(ev) {
-  ev.preventDefault();
-  const { error } = await supabase.from('etiquetas').insert({
-    nome: $('etiqueta-nome').value.trim(), cor_identificacao: $('etiqueta-cor').value,
-  });
-  if (error) return toast(error.code === '23505' ? 'Já existe uma etiqueta com esse nome.' : error.message, 'erro');
-  $('etiqueta-nome').value = '';
-  await carregarEtiquetas();
-  renderizarEtiquetasConfig();
-}
-
-async function apagarEtiqueta(ev) {
-  const b = ev.target.closest('[data-apagar-etiqueta]');
-  if (!b || !ehGestor()) return;
-  const e = estado.etiquetas.find((x) => x.id === b.dataset.apagarEtiqueta);
-  if (!await confirmar(`Apagar a etiqueta "${e.nome}"? Ela sai de todos os contatos.`)) return;
-  const { error } = await supabase.from('etiquetas').delete().eq('id', e.id);
-  if (error) return toast(error.message, 'erro');
-  await carregarEtiquetas();
-  renderizarEtiquetasConfig();
-  renderizarLista();
 }
 
 // ---------------------------------------------------------------------------
@@ -2173,12 +1896,38 @@ function vincularEventos() {
     aoTranscrever: (m) => upsertMensagem(m),
   });
   $('form-convite').addEventListener('submit', enviarConvite);
-  document.querySelectorAll('[data-config]').forEach((b) => b.addEventListener('click', () => trocarAbaConfig(b.dataset.config)));
-  inicializarTextos({ perfil: () => estado.perfil });
-  inicializarAlteracoes();
-  limparBuscaConfig = inicializarBusca(trocarAbaConfig) ?? limparBuscaConfig;
-  $('modal-convite').antesDeFechar = () => podeSair();
-  $('btn-salvar-saudacao').addEventListener('click', salvarSaudacao);
+  inicializarPainelConfig({
+    perfil: () => estado.perfil,
+    ehGestor,
+    ctxSecoes: ctxConfig,
+    aoAbrir: () => {
+      cadastrosPromessa = null;
+      $('form-convite').reset();
+      $('convite-resultado').classList.add('hidden');
+      $('erro-convite').classList.add('hidden');
+    },
+    secoes: {
+      respostas: () => carregarRespostas(),
+      etiquetas: () => carregarEtiquetas().then(renderizarEtiquetas),
+      motivos: () => carregarMotivos().then(renderizarMotivos),
+      variaveis: () => carregarCampos().then(renderizarVariaveis),
+      equipe: carregarCadastrosUmaVez,
+      equipes: carregarCadastrosUmaVez,
+      canais: carregarCadastrosUmaVez,
+      privacidade: carregarCadastrosUmaVez,
+      pausas: () => carregarPausasConfig(),
+      horarios: () => carregarHorarios(),
+      saudacao: () => carregarMensagensAutomaticas(),
+    },
+  });
+  inicializarConfigAtendimento({
+    ehGestor,
+    motivos: () => estado.motivos, recarregarMotivos: carregarMotivos,
+    campos: () => estado.campos, recarregarCampos: carregarCampos, aoMudarCampos: () => renderizarInfoTicket(),
+    etiquetas: () => estado.etiquetas, recarregarEtiquetas: carregarEtiquetas, aoMudarEtiquetas: () => renderizarLista(),
+  });
+  inicializarConfigMensagens({ perfil: () => estado.perfil });
+  inicializarConfigHorarios({ perfil: () => estado.perfil });
   $('btn-modelo').addEventListener('click', abrirModalModelo);
   $('btn-historico').addEventListener('click', abrirHistorico);
   $('chat-mensagens').addEventListener('click', cliqueNasMensagens);
@@ -2187,18 +1936,7 @@ function vincularEventos() {
   $('btn-pausa').addEventListener('click', abrirMenuPausa);
   $('menu-pausa').addEventListener('click', entrarEmPausa);
   $('lista-tabulacao').addEventListener('click', tabular);
-  $('form-motivo').addEventListener('submit', criarMotivo);
-  $('form-campo').addEventListener('submit', criarCampo);
-  $('lista-campos-config').addEventListener('click', apagarCampo);
-  $('btn-salvar-horarios').addEventListener('click', salvarHorarios);
-  $('hor-dias').addEventListener('click', (ev) => {
-    const dia = ev.target.closest('[data-dia]');
-    if (!dia) return;
-    dia.classList.toggle('ativo');
-    dia.dispatchEvent(new Event('input', { bubbles: true })); // conta como alteração não salva
-  });
   $('det-variaveis').addEventListener('click', cliqueVariaveis);
-  $('lista-motivos-encerramento').addEventListener('click', apagarMotivo);
   $('btn-status').addEventListener('click', alternarMenuPerfil);
   $('perfil-abrir-menu').addEventListener('click', alternarMenuPerfil);
   $('opcao-som').addEventListener('click', alternarSom);
@@ -2254,8 +1992,6 @@ function vincularEventos() {
     if (a?.contato) abrirModalConsulta(null, { contato: { ...a.contato, id: a.contato_id }, atendimentoId: a.id });
   });
   $('menu-contexto').addEventListener('click', executarAcaoMenu);
-  $('form-etiqueta').addEventListener('submit', criarEtiqueta);
-  $('lista-etiquetas-config').addEventListener('click', apagarEtiqueta);
   document.addEventListener('click', (ev) => {
     if (!ev.target.closest('#menu-contexto, [data-menu]')) $('menu-contexto').classList.add('hidden');
     if (!ev.target.closest('#menu-perfil, #btn-status, #perfil-abrir-menu')) $('menu-perfil').classList.add('hidden');

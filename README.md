@@ -32,7 +32,7 @@ ligazap/
 │   ├── relatorios.js        # Relatórios (TME, TMA, NPS, CSV)
 │   ├── agenda.js            # Agenda de consultas (dia, status, nova consulta e remarcação)
 │   ├── config-cadastros.js  # Configurações: usuários, equipes, canais, privacidade
-│   ├── config/              # Seções sob demanda: primeiros passos, pacotes, empresa, agenda e assistente, feriados, automações, modelos, histórico, prévia de textos, aviso de não salvo e busca
+│   ├── config/              # Configurações: janela e permissões (painel.js), peças comuns (comum.js), atendimento (motivos, variáveis, etiquetas), mensagens automáticas, horários e as seções sob demanda (primeiros passos, pacotes, empresa, agenda, integração, feriados, automações, modelos, histórico, prévia de textos, aviso de não salvo e busca)
 │   ├── pausas.js            # Pausas, escala por atendente e alertas
 │   ├── anotacoes.js         # Anotações do paciente (tipos, fixar, lembrete)
 │   ├── agendamentos.js      # Mensagens agendadas (repetição, ritmo, arquivo, edição)

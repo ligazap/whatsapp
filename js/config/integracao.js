@@ -7,6 +7,7 @@
 import { supabase } from '../supabase-client.js';
 import { toast, escaparHtml, confirmar, perguntar, formatarDataHora, ic } from '../utils.js';
 import { limpar } from './alteracoes.js';
+import { aoClicar } from './comum.js';
 
 const $ = (id) => document.getElementById(id);
 let pronto = false;
@@ -211,9 +212,7 @@ async function testar() {
   const { error } = await supabase.rpc('testar_integracao', { p_operacao: op });
   if (error) return toast(error.message, 'erro');
   renderizarTeste({ situacao: 'aguardando' });
-  $('int-testar').disabled = true;
   await aguardar((d) => d.teste?.situacao !== 'aguardando');
-  $('int-testar').disabled = false;
   limpar('integracao');
 }
 
@@ -249,11 +248,11 @@ function formatar() {
 export async function carregar() {
   if (!pronto) {
     $('int-auth').addEventListener('change', mostrarAuth);
-    $('btn-salvar-integracao').addEventListener('click', salvar);
-    $('int-segredo').addEventListener('click', definirSegredo);
-    $('int-segredo-remover').addEventListener('click', removerSegredo);
-    $('int-testar').addEventListener('click', testar);
-    $('int-sincronizar').addEventListener('click', sincronizar);
+    aoClicar('btn-salvar-integracao', salvar);
+    aoClicar('int-segredo', definirSegredo, null);
+    aoClicar('int-segredo-remover', removerSegredo, null);
+    aoClicar('int-testar', testar, 'Testando…');
+    aoClicar('int-sincronizar', sincronizar, 'Sincronizando…');
     $('int-exemplo').addEventListener('click', inserirExemplo);
     $('int-formatar').addEventListener('click', formatar);
     $('int-ajuda').innerHTML = `<table class="int-tabela"><thead><tr><th>Operação</th><th>Quando</th><th>Parâmetros {{…}}</th></tr></thead><tbody>${

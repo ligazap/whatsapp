@@ -6,6 +6,7 @@
 import { supabase } from '../supabase-client.js';
 import { toast } from '../utils.js';
 import { limpar } from './alteracoes.js';
+import { aoClicar, salvarEmpresa } from './comum.js';
 
 export const FUSOS = [
   ['America/Fortaleza', 'Nordeste: CE, RN, PB, PI e MA (UTC−3)'],
@@ -42,10 +43,7 @@ function mostrarHoraLocal() {
 async function salvar() {
   const nome = $('empresa-nome').value.trim();
   if (!nome) return toast('Informe o nome da empresa.', 'aviso');
-  const { error } = await supabase.from('empresas')
-    .update({ nome, fuso: $('empresa-fuso').value })
-    .eq('id', ctx.perfil().empresa_id);
-  if (error) return toast(error.message, 'erro');
+  if (!(await salvarEmpresa(ctx.perfil().empresa_id, { nome, fuso: $('empresa-fuso').value }))) return;
   limpar('empresa');
   toast('Dados da empresa salvos.', 'sucesso');
   ctx.aoMudarEmpresa?.({ nome });
@@ -56,7 +54,7 @@ export async function carregar(opcoes) {
   if (!pronto) {
     $('empresa-fuso').innerHTML = FUSOS.map(([v, r]) => `<option value="${v}">${r}</option>`).join('');
     $('empresa-fuso').addEventListener('change', mostrarHoraLocal);
-    $('btn-salvar-empresa').addEventListener('click', salvar);
+    aoClicar('btn-salvar-empresa', salvar);
     pronto = true;
   }
   const { data, error } = await supabase.from('empresas')

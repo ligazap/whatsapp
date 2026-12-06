@@ -9,6 +9,7 @@
 import { supabase } from '../supabase-client.js';
 import { escaparHtml, toast, confirmar, perguntar, ic } from '../utils.js';
 import { limpar } from './alteracoes.js';
+import { aoClicar, salvarEmpresa } from './comum.js';
 
 const $ = (id) => document.getElementById(id);
 let ctx = null;
@@ -307,11 +308,7 @@ async function salvarAssistente() {
   if (dados.assistente_ativo && dados.assistente_modo === 'agenda' && !d.grade.length) {
     if (!(await confirmar('Ligar sem agenda montada?\n\nNenhum profissional tem horários. O assistente vai passar todos os pedidos de agendamento para a equipe.', { ok: 'Ligar mesmo assim' }))) return;
   }
-  const botao = $('btn-salvar-assistente');
-  botao.disabled = true;
-  const { error } = await supabase.from('empresas').update(dados).eq('id', ctx.perfil().empresa_id);
-  botao.disabled = false;
-  if (error) return toast(error.message, 'erro');
+  if (!(await salvarEmpresa(ctx.perfil().empresa_id, dados))) return;
   limpar('agenda');
   toast(dados.assistente_ativo ? 'Assistente ligado. Ele atende as conversas novas.' : 'Assistente salvo (desligado).', 'sucesso');
 }
@@ -418,10 +415,10 @@ async function salvarLembrete() {
   if ($('lem-ativo').checked && !m) return toast('Escolha um modelo aprovado para ligar o lembrete.', 'aviso');
   if (!$('lem-hora').value) return toast('Escolha o horário de envio.', 'aviso');
   const variaveis = m ? Array.from({ length: m.qtd_parametros }, (_, i) => document.querySelector(`[data-lem-var="${i}"]`)?.value ?? 'nome') : variaveisLembrete;
-  const { error } = await supabase.from('empresas').update({
+  const ok = await salvarEmpresa(ctx.perfil().empresa_id, {
     lembrete_ativo: $('lem-ativo').checked, lembrete_hora: $('lem-hora').value, lembrete_modelo_id: m?.id ?? null, lembrete_variaveis: variaveis,
-  }).eq('id', ctx.perfil().empresa_id);
-  if (error) return toast(error.message, 'erro');
+  });
+  if (!ok) return;
   variaveisLembrete = variaveis;
   limpar('agenda');
   toast($('lem-ativo').checked ? `Lembrete ligado: sai todo dia às ${$('lem-hora').value} para as consultas do dia seguinte.` : 'Lembrete salvo (desligado).', 'sucesso');
@@ -449,7 +446,7 @@ export async function carregar(opcoesCtx) {
     const painel = document.querySelector('[data-painel-config="agenda"]');
     painel.addEventListener('click', cliqueCadastros);
     painel.addEventListener('change', mudancaCadastros);
-    $('btn-salvar-assistente').addEventListener('click', salvarAssistente);
+    aoClicar('btn-salvar-assistente', salvarAssistente);
     $('form-sim').addEventListener('submit', enviarSim);
     $('sim-recomecar').addEventListener('click', recomecarSim);
     $('sim-mensagens').addEventListener('click', (ev) => {
@@ -457,7 +454,7 @@ export async function carregar(opcoesCtx) {
       if (b) enviarSim(null, b.querySelector('b').textContent, b.dataset.simOpcao);
     });
     $('lem-modelo').addEventListener('change', renderizarVariaveisLembrete);
-    $('btn-salvar-lembrete').addEventListener('click', salvarLembrete);
+    aoClicar('btn-salvar-lembrete', salvarLembrete);
     $('lem-criar-modelo').addEventListener('click', criarModeloLembrete);
     $('form-especialidade').addEventListener('submit', async (ev) => {
       ev.preventDefault();

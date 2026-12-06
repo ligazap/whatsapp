@@ -7,6 +7,7 @@
 import { supabase } from '../supabase-client.js';
 import { escaparHtml, toast, confirmar } from '../utils.js';
 import { limpar } from './alteracoes.js';
+import { aoClicar, salvarEmpresa } from './comum.js';
 
 const $ = (id) => document.getElementById(id);
 let ctx = null;
@@ -157,8 +158,7 @@ async function apagar(ev) {
 
 async function salvarMensagem() {
   const texto = $('feriado-mensagem').value.trim();
-  const { error } = await supabase.from('empresas').update({ mensagem_feriado: texto || null }).eq('id', ctx.perfil().empresa_id);
-  if (error) return toast(error.message, 'erro');
+  if (!(await salvarEmpresa(ctx.perfil().empresa_id, { mensagem_feriado: texto || null }))) return;
   limpar('feriados');
   toast(texto ? 'Mensagem de feriado salva.' : 'Mensagem de feriado desligada: vale a de fora do expediente.', 'sucesso');
 }
@@ -174,7 +174,7 @@ export async function carregar(opcoes) {
     $('btn-adicionar-sugestoes').addEventListener('click', adicionarSugestoes);
     $('form-feriado').addEventListener('submit', adicionar);
     $('lista-feriados').addEventListener('click', apagar);
-    $('btn-salvar-feriado-msg').addEventListener('click', salvarMensagem);
+    aoClicar('btn-salvar-feriado-msg', salvarMensagem);
     pronto = true;
   }
   const [, emp] = await Promise.all([

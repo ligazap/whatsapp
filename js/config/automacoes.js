@@ -10,6 +10,7 @@
 import { supabase } from '../supabase-client.js';
 import { escaparHtml, toast } from '../utils.js';
 import { limpar, marcar } from './alteracoes.js';
+import { aoClicar, avisarErro, salvarEmpresa } from './comum.js';
 
 const $ = (id) => document.getElementById(id);
 let ctx = null;
@@ -52,10 +53,10 @@ async function salvar() {
   const validas = opcoes.filter((o) => o.rotulo.trim() || o.departamento_id);
   if (validas.some((o) => !o.rotulo.trim() || !o.departamento_id)) return toast('Cada opção do menu precisa de um nome e de uma equipe.', 'aviso');
   if ($('auto-menu-ativo').checked && !validas.length) return toast('Adicione pelo menos uma opção ao menu de boas-vindas.', 'aviso');
-  const botao = $('btn-salvar-automacoes');
-  botao.disabled = true;
-  const [emp, menu] = await Promise.all([
-    supabase.from('empresas').update({
+  // Primeiro o menu (a RPC valida as opções); só depois os campos da empresa, para não salvar metade
+  const menu = await supabase.rpc('salvar_menu_opcoes', { p_opcoes: validas.map((o) => ({ rotulo: o.rotulo.trim(), departamento_id: o.departamento_id, resposta: o.resposta?.trim() || null })) });
+  if (avisarErro(menu.error)) return;
+  const ok = await salvarEmpresa(ctx.perfil().empresa_id, {
       inatividade_min: inatAtivo ? minutos : null,
       inatividade_mensagem: $('auto-inat-msg').value.trim() || null,
       inatividade_motivo_id: $('auto-inat-motivo').value || null,
@@ -65,12 +66,8 @@ async function salvar() {
       alerta_espera_min: $('auto-alerta').value ? Number($('auto-alerta').value) : null,
       optout_mensagem: $('auto-optout-msg').value.trim() || null,
       optin_mensagem: $('auto-optin-msg').value.trim() || null,
-    }).eq('id', ctx.perfil().empresa_id),
-    supabase.rpc('salvar_menu_opcoes', { p_opcoes: validas.map((o) => ({ rotulo: o.rotulo.trim(), departamento_id: o.departamento_id, resposta: o.resposta?.trim() || null })) }),
-  ]);
-  botao.disabled = false;
-  const erro = emp.error ?? menu.error;
-  if (erro) return toast(erro.message, 'erro');
+  });
+  if (!ok) return;
   limpar('automacoes');
   ctx.aoMudarEmpresa?.({ alerta_espera_min: $('auto-alerta').value ? Number($('auto-alerta').value) : null });
   toast('Automações salvas.', 'sucesso');
@@ -105,7 +102,7 @@ export async function carregar(opcoesCtx) {
     $('auto-menu-msg').addEventListener('input', atualizarPrevia);
     $('auto-inat-ativo').addEventListener('change', atualizarBlocos);
     $('auto-menu-ativo').addEventListener('change', atualizarBlocos);
-    $('btn-salvar-automacoes').addEventListener('click', salvar);
+    aoClicar('btn-salvar-automacoes', salvar);
     pronto = true;
   }
   const [emp, mot, menu] = await Promise.all([

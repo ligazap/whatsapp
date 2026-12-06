@@ -8,6 +8,7 @@
  */
 import { supabase } from './supabase-client.js';
 import { escaparHtml, toast, formatarDataHora, confirmar, ic, fotoQuadrada } from './utils.js';
+import { aoClicar, salvarEmpresa } from './config/comum.js';
 
 const $ = (id) => document.getElementById(id);
 const FUNCOES = { atendente: 'Atendente', supervisor: 'Supervisor', admin: 'Administrador' };
@@ -32,7 +33,7 @@ export function inicializarCadastros(opcoes) {
   $('form-canal').addEventListener('submit', criarCanal);
   $('lista-canais-config').addEventListener('click', cliqueCanais);
   $('lista-canais-config').addEventListener('change', mudarCanal);
-  $('btn-salvar-retencao').addEventListener('click', salvarRetencao);
+  aoClicar('btn-salvar-retencao', salvarRetencao);
   $('form-perfil-acesso').addEventListener('submit', salvarPerfil);
   $('btn-perfil-cancelar').addEventListener('click', limparPerfil);
   $('lista-perfis').addEventListener('click', cliquePerfis);
@@ -592,8 +593,7 @@ async function carregarPrivacidade() {
 
 async function salvarRetencao() {
   const valor = $('retencao-dias').value ? Number($('retencao-dias').value) : null;
-  if (valor && !await confirmar(`Apagar o texto e os arquivos das conversas encerradas há mais de ${valor} dias, todos os dias? O que já passou do prazo será apagado na próxima madrugada e não pode ser recuperado.`)) return;
-  const { error } = await supabase.from('empresas').update({ retencao_dias: valor }).eq('id', ctx.perfil().empresa_id);
-  if (error) return toast(error.message, 'erro');
+  if (valor && !await confirmar(`Ativar o prazo de guarda de ${valor} dias?\n\nTodos os dias, o texto e os arquivos das conversas encerradas há mais de ${valor} dias serão apagados. O que já passou do prazo some na próxima madrugada e não pode ser recuperado.`, { ok: 'Ativar prazo', perigo: true })) return;
+  if (!(await salvarEmpresa(ctx.perfil().empresa_id, { retencao_dias: valor }))) return;
   toast(valor ? 'Prazo de guarda ativado.' : 'Prazo de guarda desligado: as conversas ficam guardadas.', 'sucesso', 3000);
 }
