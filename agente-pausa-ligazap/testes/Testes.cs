@@ -17,7 +17,7 @@ namespace LigaZap
         static Estado Pausa(DateTime desde, int? limite, int aviso, int repetir)
         {
             Estado e = new Estado();
-            e.EmPausa = true; e.Motivo = "Almoço"; e.Desde = desde; e.LimiteMin = limite;
+            e.EmPausa = true; e.Motivo = "Almoço"; e.Operador = "Ana"; e.Desde = desde; e.LimiteMin = limite;
             e.AvisoAntesMin = aviso; e.RepetirMin = repetir;
             return e;
         }
@@ -40,12 +40,26 @@ namespace LigaZap
             DateTime recebido = new DateTime(2026, 12, 6, 12, 0, 0, DateTimeKind.Utc);
             Estado s = Estado.DeJson("{\"agora\":\"2026-12-06T12:00:30+00:00\",\"em_pausa\":true,\"pausa_motivo\":\"Lanche\"," +
                 "\"pausa_desde\":\"2026-12-06T11:50:00.123456+00:00\",\"pausa_limite_min\":15,\"aviso_antes_min\":3,\"repetir_min\":1," +
-                "\"alertas\":[{\"chave\":\"escala:1\",\"titulo\":\"Hora da sua pausa: Café\",\"corpo\":\"x\",\"tag\":\"pausa-escala\"}]}", recebido);
+                "\"previa_min\":10,\"pausa_ajustada_por\":\"Sérgio\",\"pausa_encerrada\":{\"por\":\"Sérgio\",\"em\":\"2026-12-06T11:40:00+00:00\",\"motivo\":\"Café\"}," +
+                "\"alertas\":[{\"chave\":\"escala:1\",\"titulo\":\"Horário da sua pausa: Café\",\"corpo\":\"x\",\"tag\":\"pausa-escala\"," +
+                "\"quando\":\"2026-12-06T12:10:00+00:00\",\"escala_id\":\"11111111-2222-4333-8444-555555555555\"}," +
+                "{\"chave\":\"previa:2\",\"titulo\":\"t\",\"corpo\":\"c\",\"tag\":\"pausa-previa\",\"escala_id\":\"nao-e-uuid\"}]}", recebido);
             Conferir("lê pausa, motivo e limite", s.EmPausa && s.Motivo == "Lanche" && s.LimiteMin == 15);
             Conferir("lê o início da pausa em UTC", s.Desde.HasValue && s.Desde.Value.Hour == 11 && s.Desde.Value.Minute == 50 && s.Desde.Value.Kind == DateTimeKind.Utc);
             Conferir("corrige o relógio do computador pelo do servidor (+30 s)", Math.Abs(s.Diferenca.TotalSeconds - 30) < 0.01);
             Conferir("lê os intervalos da empresa", s.AvisoAntesMin == 3 && s.RepetirMin == 1);
-            Conferir("lê os avisos de horário", s.Alertas.Count == 1 && s.Alertas[0].Tag == "pausa-escala");
+            Conferir("lê os avisos de horário", s.Alertas.Count == 2 && s.Alertas[0].Tag == "pausa-escala");
+            Conferir("lê o horário e a escala do aviso", s.Alertas[0].Quando == new DateTime(2026, 12, 6, 12, 10, 0, DateTimeKind.Utc)
+                && s.Alertas[0].EscalaId == "11111111-2222-4333-8444-555555555555");
+            Conferir("escala fora do formato é ignorada (nunca vai num POST)", s.Alertas[1].EscalaId == null);
+            Conferir("lê o aviso prévio e o ajuste da supervisão", s.PreviaMin == 10 && s.AjustadaPor == "Sérgio");
+            Conferir("lê a pausa encerrada pela supervisão", s.EncerradaPor == "Sérgio" && s.EncerradaMotivo == "Café" && s.EncerradaEm.HasValue);
+            Apresentacao ae = Agente.ApresentarAlerta(s.Alertas[0], s);
+            Conferir("horário da escala: botões Iniciar pausa agora e Adiar 5 min", ae.Tipo == "escala" && ae.Botoes.Count == 3
+                && ae.Botoes[0][0] == "iniciar" && ae.Botoes[1][0] == "adiar" && ae.EscalaId != null && ae.Alvo.HasValue);
+            Apresentacao ap = Agente.ApresentarAlerta(s.Alertas[1], s);
+            Conferir("aviso prévio: contagem de 10 min sem botões de ação", ap.Tipo == "previa" && ap.Botoes[0][0] == "ok"
+                && ap.Botoes.TrueForAll(delegate (string[] b) { return b[0] != "iniciar"; }));
             Estado fora = Estado.DeJson("{\"em_pausa\":false,\"pausa_desde\":null,\"pausa_limite_min\":null,\"alertas\":[]}", recebido);
             Conferir("fora de pausa", !fora.EmPausa && !fora.Desde.HasValue && !fora.LimiteMin.HasValue);
 
@@ -54,14 +68,17 @@ namespace LigaZap
             RegrasPausa r = new RegrasPausa();
             Estado p = Pausa(t0, 15, 5, 2);
             Func<double, AcaoAlerta> em = delegate (double min) { DateTime t = t0.AddMinutes(min); return r.Decidir(p, t, t, "").Acao; };
-            Conferir("início: balão", em(0.2) == AcaoAlerta.Inicio);
+            Conferir("início: aviso no canto da tela", em(0.2) == AcaoAlerta.Inicio);
             Conferir("no meio da pausa: nada", em(1) == AcaoAlerta.Nada && em(9.9) == AcaoAlerta.Nada);
             Conferir("faltando 5 min: janela de aviso uma vez", em(10.05) == AcaoAlerta.AvisoFim && em(10.5) == AcaoAlerta.Nada && em(14.9) == AcaoAlerta.Nada);
             Conferir("no limite: janela de estouro com som", em(15) == AcaoAlerta.Estouro);
             Conferir("antes de 2 min: só atualiza o contador (sem som)", em(15.5) == AcaoAlerta.AtualizarEstouro && em(16.9) == AcaoAlerta.AtualizarEstouro);
             Conferir("a cada 2 min: repete com som", em(17) == AcaoAlerta.Estouro && em(18) == AcaoAlerta.AtualizarEstouro && em(19) == AcaoAlerta.Estouro);
             Decisao d = r.Decidir(p, t0.AddMinutes(22.5), t0.AddMinutes(22.5), "");
-            Conferir("texto mostra há quanto tempo passou", d.Titulo == "Pausa excedida há 7 min");
+            Conferir("título formal mostra quanto passou", d.Titulo == "Pausa excedida em 7 minutos");
+            Conferir("mensagem formal de retorno", d.Texto.StartsWith("Prezado(a) Ana, o tempo previsto para a sua pausa (Almoço) encerrou-se às ")
+                && d.Texto.Contains("Solicitamos o retorno imediato ao LigaZap."));
+            Conferir("contagem e barra recebem início e fim da pausa", d.Desde == t0 && d.Fim == t0.AddMinutes(15));
             Conferir("voltou da pausa: fecha a janela", r.Decidir(null, t0.AddMinutes(23), t0.AddMinutes(23), "").Acao == AcaoAlerta.Encerrou);
             Conferir("depois disso, nada", r.Decidir(null, t0.AddMinutes(24), t0.AddMinutes(24), "").Acao == AcaoAlerta.Nada);
 
@@ -90,6 +107,30 @@ namespace LigaZap
             r6.Decidir(semRede, t0, t0, "");
             Conferir("sem internet: o estouro sai na hora pelo relógio deste computador e avisa da conexão",
                 r6.Decidir(semRede, t0.AddMinutes(15.1), t0.AddMinutes(15.1), " SEM CONEXAO").Texto.EndsWith(" SEM CONEXAO"));
+
+            Console.WriteLine("Controle da supervisão");
+            RegrasPausa r7 = new RegrasPausa();
+            Estado g1 = Pausa(t0, 15, 5, 2);
+            r7.Decidir(g1, t0.AddMinutes(16), t0.AddMinutes(16), "");
+            Estado g2 = Pausa(t0, 25, 5, 2); g2.AjustadaPor = "Sérgio";
+            Decisao dg = r7.Decidir(g2, t0.AddMinutes(16.2), t0.AddMinutes(16.2), "");
+            Conferir("supervisão estendeu: informa com o novo horário de retorno", dg.Acao == AcaoAlerta.Ajustada
+                && dg.Titulo == "Pausa estendida pela supervisão" && dg.Texto.Contains("a supervisão (Sérgio) ajustou sua pausa (Almoço) para 25 minutos"));
+            Conferir("depois de estendida: sem estouro até o novo limite", r7.Decidir(g2, t0.AddMinutes(17), t0.AddMinutes(17), "").Acao == AcaoAlerta.Nada);
+            Conferir("e o aviso de fim volta a valer com o novo limite", r7.Decidir(g2, t0.AddMinutes(20.5), t0.AddMinutes(20.5), "").Acao == AcaoAlerta.AvisoFim);
+            Estado g3 = new Estado(); g3.Operador = "Ana"; g3.EncerradaEm = t0.AddMinutes(21); g3.EncerradaPor = "Sérgio"; g3.EncerradaMotivo = "Almoço";
+            Decisao dx = r7.Decidir(g3, t0.AddMinutes(21.2), t0.AddMinutes(21.2), "");
+            Conferir("supervisão encerrou: informa e fecha a janela", dx.Acao == AcaoAlerta.EncerradaSupervisao
+                && dx.Texto.Contains("foi encerrada pela supervisão (Sérgio)") && dx.Texto.EndsWith("Você está disponível para novos atendimentos no LigaZap."));
+            RegrasPausa r8 = new RegrasPausa();
+            r8.Decidir(Pausa(t0, 15, 5, 2), t0, t0, "");
+            Estado antiga = new Estado(); antiga.EncerradaEm = t0.AddMinutes(-30);
+            Conferir("encerramento de uma pausa anterior não confunde", r8.Decidir(antiga, t0.AddMinutes(5), t0.AddMinutes(5), "").Acao == AcaoAlerta.Encerrou);
+            Decisao di = new RegrasPausa().Decidir(Pausa(t0, 15, 5, 2), t0.AddMinutes(0.1), t0, "");
+            Conferir("início: mensagem formal com o retorno previsto", di.Acao == AcaoAlerta.Inicio
+                && di.Texto.StartsWith("Prezado(a) Ana, sua pausa (Almoço) foi registrada às ") && di.Texto.Contains("Durante a pausa, você não receberá novos atendimentos."));
+            Conferir("contagem formatada", Desenho.Duracao(TimeSpan.FromSeconds(605)) == "10:05" && Desenho.Duracao(TimeSpan.FromSeconds(3725)) == "1:02:05"
+                && Desenho.Duracao(TimeSpan.FromSeconds(-3)) == "00:00");
 
             Console.WriteLine();
             Console.WriteLine(ok + " ok, " + falhas + " falha(s)");

@@ -71,7 +71,7 @@
         <p class="secao-titulo mb-1 flex items-center gap-2">Opções do atendente <span id="menu-funcao" class="menu-funcao"></span></p>
         <button type="button" class="menu-item" id="opcao-som"><span data-icone="sino" data-icone-classe="w-4 h-4"></span><span id="texto-som">Desativar sons de mensagens</span></button>
         <button type="button" class="menu-item" id="opcao-agente-pausa"><span data-icone="computador" data-icone-classe="w-4 h-4"></span>Alerta de pausa no computador</button>
-        <button type="button" class="menu-item" id="opcao-push"><span data-icone="sino" data-icone-classe="w-4 h-4"></span><span id="texto-push">Alertas de pausa com o LigaZap fechado</span></button>
+        <button type="button" class="menu-item" id="opcao-push"><span data-icone="sino" data-icone-classe="w-4 h-4"></span><span id="texto-push">Lembretes com o LigaZap fechado</span></button>
         <button type="button" class="menu-item hidden" id="opcao-instalar"><span data-icone="mais" data-icone-classe="w-4 h-4"></span>Instalar o LigaZap no computador</button>
         <button type="button" class="menu-item" id="opcao-notificacoes"><span data-icone="sino" data-icone-classe="w-4 h-4"></span><span id="texto-notificacoes">Ativar notificações de mensagens</span></button>
         <button type="button" class="menu-item" id="opcao-perfil"><span data-icone="nota" data-icone-classe="w-4 h-4"></span>Editar perfil</button>
@@ -891,7 +891,7 @@
     <div class="modal-caixa max-w-xl">
       <header class="modal-cabecalho">
         <div><h3 id="titulo-agente-pausa" class="text-base font-semibold"><span data-icone="computador" data-icone-classe="ic ic-tom"></span>Alerta de pausa no computador</h3>
-          <p class="text-xs text-suave mt-0.5">Um programa pequeno para Windows que avisa do fim da pausa por cima de tudo, com som, mesmo com o navegador fechado.</p></div>
+          <p class="text-xs text-suave mt-0.5">Programa pequeno para Windows e o único aviso de pausa do LigaZap: antes e no horário da pausa, perto do fim e se exceder, por cima de tudo, com som, mesmo com o navegador fechado.</p></div>
         <button type="button" class="btn-icone -mr-2 -mt-1" data-fechar-modal title="Fechar"><span data-icone="fechar"></span></button>
       </header>
       <div class="modal-corpo space-y-4 max-h-[72vh] overflow-y-auto">
@@ -917,7 +917,7 @@
     <div class="modal-caixa max-w-2xl">
       <header class="modal-cabecalho">
         <div><h3 id="titulo-monitor" class="text-base font-semibold"><span data-icone="pausa" data-icone-classe="ic ic-tom"></span>Equipe em pausa</h3>
-          <p class="text-xs text-suave mt-0.5">Atualização automática. Em vermelho, quem passou do limite da pausa.</p></div>
+          <p class="text-xs text-suave mt-0.5">Atualização automática. Em vermelho, quem passou do limite. Estenda ou encerre a pausa de cada pessoa: o alerta no computador dela informa a mudança.</p></div>
         <button type="button" class="btn-icone -mr-2 -mt-1" data-fechar-modal title="Fechar"><span data-icone="fechar"></span></button>
       </header>
       <div class="modal-corpo space-y-4 max-h-[70vh] overflow-y-auto">
@@ -1441,17 +1441,23 @@
             <div id="lista-pausas-config" class="space-y-1.5"></div>
           </section>
           <section class="config-bloco">
-            <div class="config-bloco-topo"><h5>Aviso de fim da pausa</h5>
-              <p>Valem para o <b>alerta de pausa no computador</b> (LigaZap-Alerta-Pausa.exe, que avisa com o navegador fechado) e para o aviso no painel.
+            <div class="config-bloco-topo"><h5>Avisos da pausa</h5>
+              <p>Os avisos de pausa chegam <b>só pelo alerta de pausa no computador</b> (LigaZap-Alerta-Pausa.exe), que funciona com o navegador
+                fechado: antes da pausa da escala, no horário dela (com <b>Iniciar pausa agora</b> e <b>Adiar 5 min</b>), antes do fim e quando o tempo é excedido.
                 Cada atendente instala o alerta pelo menu do atendente → <b>Alerta de pausa no computador</b>.</p></div>
             <form id="form-alerta-pausa" class="flex flex-wrap items-end gap-3">
+              <label class="text-sm">Avisar antes da pausa da escala (min)
+                <input id="alerta-pausa-previa" class="campo campo-sm w-24 block mt-1" type="number" min="0" max="60" required
+                  title="0 desliga o aviso antes da pausa" /></label>
               <label class="text-sm">Avisar antes do fim (min)
                 <input id="alerta-pausa-aviso" class="campo campo-sm w-24 block mt-1" type="number" min="1" max="30" required /></label>
               <label class="text-sm">Repetir depois do limite a cada (min)
                 <input id="alerta-pausa-repetir" class="campo campo-sm w-24 block mt-1" type="number" min="1" max="15" required /></label>
               <button type="submit" class="btn btn-primario btn-sm">Salvar</button>
             </form>
-            <p class="text-xs text-suave mt-2">O alerta abre uma janela por cima de tudo, com som, no aviso antes do fim e no limite; depois repete até a pessoa voltar da pausa.</p>
+            <p class="text-xs text-suave mt-2">Cada aviso abre uma janela por cima de tudo, com som e mensagem formal. O aviso antes da pausa vem com 10 minutos
+              por padrão (0 = desligado). Depois do limite, a janela repete até a pessoa voltar. Gestores estendem ou encerram a pausa em
+              <b>Equipe em pausa</b> e mudam horário e duração na escala abaixo.</p>
           </section>
           <section class="config-bloco">
             <div class="config-bloco-topo"><h5>Nova pausa</h5></div>

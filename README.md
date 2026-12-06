@@ -33,7 +33,7 @@ ligazap/
 │   ├── agenda.js            # Agenda de consultas (dia, status, nova consulta e remarcação)
 │   ├── config-cadastros.js  # Configurações: usuários, equipes, canais, privacidade
 │   ├── config/              # Configurações: janela e permissões (painel.js), peças comuns (comum.js), atendimento (motivos, variáveis, etiquetas), mensagens automáticas, horários e as seções sob demanda (primeiros passos, pacotes, empresa, agenda, integração, feriados, automações, modelos, histórico, prévia de textos, aviso de não salvo e busca)
-│   ├── pausas.js            # Pausas, escala por atendente e alertas
+│   ├── pausas.js            # Pausas, escala por atendente e controle do gestor
 │   ├── anotacoes.js         # Anotações do paciente (tipos, fixar, lembrete)
 │   ├── agendamentos.js      # Mensagens agendadas (repetição, ritmo, arquivo, edição)
 │   ├── agendamentos-csv.js  # Importação de contatos por planilha CSV
@@ -132,7 +132,7 @@ O LigaZap é vendido por **licença**: **não existe auto-cadastro**. Todo acess
    | `META_VERIFY_TOKEN` | um texto aleatório que você inventa (repete no painel da Meta) |
    | `META_APP_SECRET` | Meta → App Settings → Basic → App Secret |
    | `SUPABASE_WEBHOOK_SECRET` | um texto longo e aleatório (repete no Vault, passo 6) |
-   | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | par de chaves dos alertas de pausa com o site fechado (`npx web-push generate-vapid-keys`). A pública também vai em `js/push.js`; a privada só aqui |
+   | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | par de chaves dos lembretes com o site fechado (Web Push) (`npx web-push generate-vapid-keys`). A pública também vai em `js/push.js`; a privada só aqui |
 
    Para gerar valores aleatórios: `openssl rand -hex 32`.
 4. **Deploy**. A URL do webhook será `https://SEU-PROJETO.vercel.app/api/webhook`.
@@ -200,18 +200,19 @@ Pela regra da Meta, a empresa só pode mandar **texto livre** até 24 h depois d
 O LigaZap envia modelos com texto e variáveis no corpo ({{1}}, {{2}}…), cabeçalho de texto fixo, rodapé e botões fixos. Modelos com imagem, vídeo ou documento no cabeçalho, botões com variável ou variáveis nomeadas aparecem como não suportados.
 
 ### 8. Alerta de pausa no computador (cada atendente, uma vez por computador Windows)
-O aviso do fim da pausa é do **LigaZap-Alerta-Pausa.exe** (pasta [`agente-pausa-ligazap/`](agente-pausa-ligazap/README.md)):
-um programa de cerca de 120 KB que fica perto do relógio do Windows e abre uma janela por cima de tudo, com som, sem
-depender do navegador. Funciona com a aba minimizada, com o navegador fechado e com as notificações bloqueadas.
+Os avisos de pausa do LigaZap são **só** do **LigaZap-Alerta-Pausa.exe** (pasta [`agente-pausa-ligazap/`](agente-pausa-ligazap/README.md)):
+um programa de cerca de 150 KB que fica perto do relógio do Windows e abre uma janela por cima de tudo, com som e mensagem
+formal, sem depender do navegador. O site não alerta a pausa (mostra só o tempo no perfil).
 1. No painel: menu do atendente → **Alerta de pausa no computador** → **Baixar LigaZap-Alerta-Pausa.exe**.
 2. Na mesma janela: **Gerar e baixar a configuração** (arquivo `ligazap-alerta.json`, com um token só do alerta).
 3. Abra o .exe. Ele importa a configuração (cifrada pelo Windows), apaga o arquivo e passa a ligar com o Windows.
    Se aparecer "O Windows protegeu o computador": **Mais informações → Executar assim mesmo**.
 
-Intervalos (avisar N min antes e repetir o estouro a cada M min): Configurações → Pausas → **Aviso de fim da pausa**.
-Enquanto o .exe está ativo, o painel mostra os avisos de pausa só na tela (sem som em dobro) e o Web Push da pausa não sai.
-Sem ele (Mac, Linux, celular), continuam os avisos do navegador: notificação, título piscando e menu do atendente →
-**Alertas de pausa com o LigaZap fechado** (Web Push, com o navegador aberto em segundo plano).
+Avisos: **10 min antes** da pausa da escala (configurável, 0 = desligado), no **horário** dela (com **Iniciar pausa agora** e
+**Adiar 5 min**), N min **antes do fim** e quando o tempo é **excedido** (repete a cada M min). Configurações → Pausas →
+**Avisos da pausa**. Gestores **estendem** (+5/+10/+15 min) ou **encerram** a pausa em andamento em **Equipe em pausa**
+(RPC `controlar_pausa`) e mudam horário e duração na escala; o .exe da pessoa informa a mudança.
+O Web Push (menu do atendente → **Lembretes com o LigaZap fechado**) leva só os lembretes.
 
 ---
 

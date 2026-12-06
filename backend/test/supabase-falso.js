@@ -148,7 +148,8 @@ export function criarSupabaseFalso(inicial = {}) {
     // Respostas fixas que o teste define (ex.: reservar_alertas_pausa)
     if (falso.rpcRespostas && nome in falso.rpcRespostas) {
       const r = falso.rpcRespostas[nome];
-      return { data: typeof r === 'function' ? r(args) : r, error: null };
+      if (typeof r !== 'function') return { data: r, error: null };
+      try { return { data: r(args), error: null }; } catch (e) { return { data: null, error: { message: e.message, code: e.code } }; }
     }
     return { data: null, error: { message: `RPC desconhecida no Supabase falso: ${nome}` } };
   };

@@ -902,3 +902,32 @@ test('agente de pausa: token revogado = 401; falha do banco = 503; método errad
   r = await processarAgentePausa({ method: 'DELETE', headers });
   assert.equal(r.status, 405);
 });
+
+test('agente de pausa: botões "Iniciar pausa agora" e "Adiar 5 min" pelo POST', async () => {
+  const { processarAgentePausa } = await import('../webhook.js');
+  const token = `lzp_${'ab'.repeat(32)}`;
+  const headers = { authorization: `Bearer ${token}` };
+  const escala = '11111111-2222-4333-8444-555555555555';
+  let recebido;
+  db.rpcRespostas = { agente_pausa_acao: (a) => { recebido = a; return { ok: true, mensagem: 'Pausa adiada por 5 minutos.' }; } };
+  let r = await processarAgentePausa({ method: 'POST', headers, body: JSON.stringify({ acao: 'adiar', escala_id: escala }) });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.ok, true);
+  assert.deepEqual(recebido, { p_token_hash: crypto.createHash('sha256').update(token).digest('hex'), p_acao: 'adiar', p_escala_id: escala });
+  // Pedido malformado não chega ao banco
+  recebido = undefined;
+  for (const body of ['', 'x', JSON.stringify({ acao: 'apagar', escala_id: escala }), JSON.stringify({ acao: 'iniciar', escala_id: '1 or 1=1' })]) {
+    r = await processarAgentePausa({ method: 'POST', headers, body });
+    assert.equal(r.status, 400);
+  }
+  assert.equal(recebido, undefined);
+  // Regra do banco = 422 com a mensagem; token revogado = 401
+  db.rpcRespostas = { agente_pausa_acao: () => { throw Object.assign(new Error('Pausa fora do horário permitido.'), { code: '22023' }); } };
+  r = await processarAgentePausa({ method: 'POST', headers, body: JSON.stringify({ acao: 'iniciar', escala_id: escala }) });
+  assert.equal(r.status, 422);
+  assert.equal(r.body.mensagem, 'Pausa fora do horário permitido.');
+  db.rpcRespostas = { agente_pausa_acao: null };
+  r = await processarAgentePausa({ method: 'POST', headers, body: JSON.stringify({ acao: 'iniciar', escala_id: escala }) });
+  assert.equal(r.status, 401);
+  assert.equal(r.body.erro, 'token_revogado');
+});

@@ -4,11 +4,11 @@
  * Windows, fora do navegador, e por isso funciona com a aba minimizada, o navegador fechado ou as
  * notificações do navegador bloqueadas.
  *
- * Aqui ficam:
+ * É o ÚNICO aviso de pausa do LigaZap (o site não alerta mais a pausa). Aqui ficam:
  *   • a janela "Alerta de pausa no computador" (menu do atendente): baixar o .exe, gerar a configuração
  *     deste computador (arquivo ligazap-alerta.json com um token só do alerta), lista de computadores e remover;
- *   • o estado "o alerta está ativo?" (último contato < 2,5 min), usado pelo painel para não tocar em dobro
- *     e pela faixa de aviso quando ninguém está avisando a pessoa.
+ *   • o estado "o alerta está ativo?" (último contato < 2,5 min), usado pela faixa de aviso quando ninguém está
+ *     avisando a pessoa e para os lembretes não tocarem em dobro.
  *
  * Segurança: o token sai do banco UMA vez (gerar_agente_pausa) e vai direto para o arquivo baixado; nunca
  * aparece na tela nem fica no navegador. O banco guarda só o hash (sha256). O token só lê o estado da pausa
@@ -24,7 +24,7 @@ const ARQUIVO_EXE = 'agente/LigaZap-Alerta-Pausa.exe';
 
 let ctx = null;
 let agentes = [];
-let intervalos = { aviso: 5, repetir: 2 };
+let intervalos = { aviso: 5, repetir: 2, previa: 10 };
 let ultimoAtivo = null;
 
 const valido = (a) => !a.revogado_em && new Date(a.expira_em) > new Date();
@@ -34,7 +34,7 @@ const online = (a) => valido(a) && a.ultimo_uso_em && Date.now() - new Date(a.ul
 export const agenteAtivo = () => agentes.some(online);
 /** A pessoa já gerou configuração (mesmo que o alerta esteja desligado agora)? */
 export const temAgente = () => agentes.some(valido);
-/** Minutos de antecedência do aviso e de repetição do estouro (da empresa; o .exe usa os mesmos). */
+/** Minutos do aviso antes da pausa (previa), antes do fim (aviso) e de repetição do excedido (da empresa; usados pelo .exe). */
 export const intervalosAlerta = () => intervalos;
 
 /**
@@ -57,10 +57,12 @@ export async function carregar() {
   const [ag, em] = await Promise.all([
     supabase.from('agentes_pausa').select('id, nome, criado_em, expira_em, ultimo_uso_em, versao, revogado_em')
       .eq('usuario_id', p.id).order('criado_em', { ascending: false }),
-    supabase.from('empresas').select('alerta_pausa_aviso_min, alerta_pausa_repetir_min').maybeSingle(),
+    supabase.from('empresas').select('alerta_pausa_aviso_min, alerta_pausa_repetir_min, alerta_pausa_previa_min').maybeSingle(),
   ]);
   if (!ag.error) agentes = ag.data ?? [];
-  if (!em.error && em.data) intervalos = { aviso: em.data.alerta_pausa_aviso_min ?? 5, repetir: em.data.alerta_pausa_repetir_min ?? 2 };
+  if (!em.error && em.data) {
+    intervalos = { aviso: em.data.alerta_pausa_aviso_min ?? 5, repetir: em.data.alerta_pausa_repetir_min ?? 2, previa: em.data.alerta_pausa_previa_min ?? 10 };
+  }
   const ativo = agenteAtivo();
   if (ativo !== ultimoAtivo) { ultimoAtivo = ativo; ctx.aoMudar?.(); }
   if (!$('modal-agente-pausa')?.classList.contains('hidden')) renderizar();
@@ -91,9 +93,9 @@ function renderizar() {
     ativo ? 'Alerta de pausa ativo neste usuário'
       : tem ? 'Alerta de pausa configurado, mas desligado'
         : 'Alerta de pausa ainda não configurado'}</b><p>${
-    ativo ? 'O LigaZap-Alerta-Pausa está rodando e avisa você do fim da pausa mesmo com o navegador fechado.'
+    ativo ? 'O LigaZap-Alerta-Pausa está rodando: ele avisa antes e no horário da sua pausa, perto do fim e se o tempo for excedido, mesmo com o navegador fechado.'
       : tem ? 'Nenhum computador seu deu sinal nos últimos minutos. Abra o "LigaZap-Alerta-Pausa" no menu Iniciar ou reinicie o computador (ele liga sozinho com o Windows).'
-        : 'Sem ele, o aviso de pausa depende do navegador aberto e das notificações liberadas. Siga os 3 passos abaixo (uma vez por computador).'}</p></div>`;
+        : 'Os avisos de pausa do LigaZap chegam só por ele: sem o alerta instalado, você não é avisado da pausa. Siga os 3 passos abaixo (uma vez por computador).'}</p></div>`;
   const lista = agentes.filter(valido);
   $('lista-agentes-pausa').innerHTML = lista.length ? lista.map((a) => `
     <div class="agente-linha">

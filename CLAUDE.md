@@ -108,8 +108,8 @@ avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy co
 
 ### Testes (rode antes de todo commit que mexa no código)
 ```bash
-tests/sql/run.sh                 # banco: 306 de segurança + 352 de integração (Postgres local do hook)
-cd backend && npm test           # webhook + conector: 78 testes, com Supabase falso e Meta simulada
+tests/sql/run.sh                 # banco: 306 de segurança + 371 de integração (Postgres local do hook)
+cd backend && npm test           # webhook + conector: 79 testes, com Supabase falso e Meta simulada
 ```
 O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem.
 **Mudou classes do Tailwind no HTML/JS?** Rode `npm run css` e versione `css/tailwind.css`: o CI confere
@@ -545,3 +545,13 @@ select jobname, schedule, active from cron.job;
   como ação principal e apagar com aviso; etiquetas com troca de cor), `mensagens.js` e `horarios.js` (validam TUDO antes de
   gravar). Seção nova = item `.config-item[data-config]` + painel `[data-painel-config]` + carregador em `MODULOS` (painel.js) ou
   em `secoes` (app.js); `data-so-admin` no item = só administrador.
+- ✅ **Pausa só pelo .exe** (dez/2026): o site não alerta mais a pausa (sem janela, som, título piscando nem Web Push de pausa;
+  o push leva só lembretes; a faixa `#aviso-alertas` só aparece no Windows sem o .exe ativo). Aviso prévio
+  `empresas.alerta_pausa_previa_min` (padrão 10, 0 = desligado; `definir_alerta_pausa(aviso, repetir, previa)`). Candidatos em
+  `privado.fn_alertas_pausa_candidatos()` = prévia, horário da escala, adiado e lembrete, com `quando` e `escala_id` e textos formais
+  ("Prezado(a) …"); início, fim e excedido são contados pelo .exe. Botões do .exe "Iniciar pausa agora"/"Adiar 5 min" →
+  `POST /api/agente-pausa` {acao, escala_id} → RPC `agente_pausa_acao` (só service_role; núcleos `privado.fn_definir_pausa` e
+  `privado.fn_postergar_pausa`; token validado por `privado.fn_agente_valido`). Gestor: RPC `controlar_pausa(usuario, 'estender'|'encerrar',
+  minutos)` (grava `pausas_registro.ajustado_por_nome`/`encerrado_por_nome`; o estado do .exe traz `pausa_ajustada_por` e `pausa_encerrada`),
+  botões no monitor "Equipe em pausa", edição de horário/duração na escala e selo do alerta no computador por pessoa. Exe 1.1.0: janela
+  sem borda com degradê por tipo, contagem ao vivo, barra, borda pulsando no excedido e aviso no canto (`JanelaAviso`) para informações.

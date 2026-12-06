@@ -2,33 +2,34 @@
  * pausas.js
  * Sistema de pausas do atendente:
  *   • Configurações → Pausas (admin e supervisor): criar, editar, ativar/desativar e excluir, com
- *     duração limite e janela de horário em que a pausa pode ser usada;
+ *     duração limite e janela de horário em que a pausa pode ser usada; aviso prévio e de fim;
  *   • menu de pausa: mostra o limite e bloqueia pausas fora da janela (o banco também confere);
- *   • alertas: ao iniciar, quando faltam N minutos e quando o limite estoura (repete a cada M min; N e M da
- *     empresa, os mesmos do LigaZap-Alerta-Pausa.exe). Com o alerta do computador ativo, ele toca e abre a
- *     janela; o painel só mostra o aviso na tela, sem som (alertas.js);
- *   • gestores: "Em pausa" na lista, com quem passou do tempo, histórico do dia e alerta quando alguém excede;
- *   • ESCALA por atendente (cada um com o seu horário): alerta no meio da tela na hora da pausa de cada um,
- *     e a linha do tempo do dia mostra quando duas pessoas da mesma equipe ficariam em pausa juntas.
- * O histórico fica em pausas_registro (gravado só pela RPC definir_pausa).
+ *   • AVISOS da pausa: só pelo LigaZap-Alerta-Pausa.exe (10 min antes, no horário da escala, perto do fim e
+ *     quando excede). O site mostra apenas o tempo no perfil; não abre alerta nem toca som de pausa;
+ *   • gestores: "Em pausa" na lista, com quem passou do tempo, alerta quando alguém excede e CONTROLE da
+ *     pausa em andamento (estender +5/+10/+15 ou encerrar, RPC controlar_pausa) e da escala (horário e duração);
+ *   • ESCALA por atendente (cada um com o seu horário) e linha do tempo do dia com quem ficaria em pausa junto.
+ * O histórico fica em pausas_registro (gravado só pelas RPCs definir_pausa e controlar_pausa).
  */
 import { supabase } from './supabase-client.js';
 import { escaparHtml, toast, abrirModal, icone, ic, formatarHora, confirmar, conteudoAvatar } from './utils.js';
-import { mostrarAlerta, fecharAlerta, mostrarAlertaCentral } from './alertas.js';
+import { mostrarAlerta } from './alertas.js';
 import { limparDestaquePausa } from './atencao.js';
 import { intervalosAlerta, carregar as recarregarAgente } from './agente-pausa.js';
+
+const ONLINE_AGENTE_MS = 150000;
+const TOLERANCIA_MIN = 10; // a pausa da escala pode começar até 10 min antes (regra do banco)
 
 const $ = (id) => document.getElementById(id);
 let ctx = null;
 let pausasCfg = [];
 let escala = [];          // pausas_escala da empresa (com nome do usuário e da pausa)
 let equipesDe = new Map(); // usuario_id → Set(departamento_id)
-const adiados = new Map(); // "<escala>|<dia>" → horário (ms) para alertar de novo
-const TOLERANCIA_MIN = 10;
 const DIAS = ['', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
 const avisados = new Set(); // "<usuario>|<inicio>|<marco>": cada alerta sai uma vez
 let dispensas = new Set();   // escalas dispensadas hoje por um gestor (não alertam)
-let dispensasEm = 0;
+let agentes = new Map();     // usuario_id → último sinal do alerta no computador (gestor)
+let editandoEscala = null;   // id da escala em edição (gestor)
 
 /**
  * @param {object} opcoes
@@ -43,10 +44,10 @@ export function inicializarPausas(opcoes) {
   $('form-escala').addEventListener('submit', adicionarEscala);
   $('form-escala').addEventListener('click', (ev) => ev.target.closest('[data-dia-escala]')?.classList.toggle('ativo'));
   $('lista-escala').addEventListener('click', removerEscala);
+  $('monitor-agora').addEventListener('click', controlarPausa);
   $('escala-dia').addEventListener('change', renderizarLinhaDoTempo);
   carregarEscala();
   setInterval(carregarEscala, 5 * 60000);
-  setInterval(verificarEscala, 15000);
   $('form-pausa').addEventListener('submit', criarPausa);
   $('lista-pausas-config').addEventListener('change', mudarPausa);
   $('lista-pausas-config').addEventListener('click', excluirPausa);
@@ -100,27 +101,10 @@ export function htmlMenuPausas(motivos) {
   }).join('');
 }
 
-/** Chamado logo depois de entrar na pausa. */
-export function avisarInicio(m) {
-  mostrarAlerta({
-    som: 'pausa',
-    id: 'pausa-propria',
-    tipo: 'info',
-    titulo: `Pausa iniciada: ${m.nome}`,
-    texto: m.duracao_max_min
-      ? `Limite de ${m.duracao_max_min} minuto${m.duracao_max_min > 1 ? 's' : ''} (até as ${formatarHora(new Date(Date.now() + m.duracao_max_min * 60000).toISOString())}). Você não recebe conversas da fila enquanto estiver em pausa.`
-      : 'Você não recebe conversas da fila enquanto estiver em pausa.',
-    acao: { rotulo: 'Voltar a ficar disponível', fn: () => ctx.voltarDaPausa() },
-    tagDesktop: 'pausa-inicio',
-  });
-}
-
+/** Voltou da pausa: tira o destaque do botão. (Os avisos da pausa são do alerta no computador.) */
 export function avisarFim() {
   limparDestaquePausa();
   $('btn-pausa')?.classList.remove('pausa-alerta');
-  fecharAlerta('pausa-propria');
-  fecharAlerta('pausa-excedida');
-  fecharAlerta('pausa-quase');
 }
 
 // ---------------------------------------------------------------- relógio (1 s)
@@ -135,51 +119,12 @@ function tique() {
     status.innerHTML = `${ic('pausa')}${escaparHtml(p.pausa_motivo ?? 'Em pausa')} · <span class="${excedido ? 'pausa-excedida' : ''}">${
       limite == null ? relogio(decorrido) : excedido ? `+${relogio(decorrido - limite)} excedido` : `faltam ${relogio(limite - decorrido)}`}</span>`;
     status.classList.toggle('pausa-estourada', excedido);
-    $('btn-pausa')?.classList.toggle('pausa-alerta', excedido); // botão de voltar pulsando enquanto passa do tempo
-    if (limite != null) verificarMarcos(p, decorrido, limite);
+    $('btn-pausa')?.classList.toggle('pausa-alerta', excedido); // botão de voltar em destaque enquanto passa do tempo
   } else {
     status.classList.remove('pausa-estourada');
     $('btn-pausa')?.classList.remove('pausa-alerta');
   }
   if (ctx.ehGestor() && Date.now() % 15000 < 1000) atualizarMonitor();
-}
-
-function verificarMarcos(p, decorrido, limite) {
-  const chave = (marco) => `${p.id}|${p.pausa_desde}|${marco}`;
-  const { aviso: AVISO_ANTES_MIN, repetir: REPETIR_EXCEDIDO_MIN } = intervalosAlerta();
-  // Avisa antes só se a pausa for maior que a antecedência (a mesma regra do .exe)
-  if (limite > AVISO_ANTES_MIN * 60000 && limite - decorrido <= AVISO_ANTES_MIN * 60000 && decorrido < limite && !avisados.has(chave('quase'))) {
-    avisados.add(chave('quase'));
-    mostrarAlerta({ som: 'pausa', id: 'pausa-quase', tipo: 'aviso', titulo: AVISO_ANTES_MIN > 1 ? `Faltam ${AVISO_ANTES_MIN} minutos da pausa` : 'Falta 1 minuto da pausa', texto: `${p.pausa_motivo}: o limite é de ${p.pausa_limite_min} min.`, tagDesktop: 'pausa-fim' });
-  }
-  if (decorrido >= limite) {
-    // Primeiro aviso no limite; depois repete a cada M minutos enquanto continuar em pausa
-    const rodada = Math.floor(minutos(decorrido - limite) / REPETIR_EXCEDIDO_MIN);
-    if (!avisados.has(chave(`excedeu-${rodada}`))) {
-      avisados.add(chave(`excedeu-${rodada}`));
-      fecharAlerta('pausa-quase');
-      fecharAlerta('pausa-propria');
-      if (!rodada) {
-        mostrarAlertaCentral({
-          tipo: 'perigo', icone: 'alerta',
-          titulo: 'Tempo de pausa esgotado',
-          texto: `${p.pausa_motivo}: o limite de ${p.pausa_limite_min} min acabou. Volte ao atendimento; a supervisão é avisada quando a pausa passa do tempo.`,
-          botoes: [{ rotulo: 'Voltar a ficar disponível', primario: true, fn: () => ctx.voltarDaPausa() }, { rotulo: 'Entendi' }],
-          tagDesktop: 'pausa-estouro',
-        });
-        return;
-      }
-      mostrarAlerta({
-        som: 'pausa',
-        id: 'pausa-excedida',
-        tipo: 'perigo',
-        titulo: rodada ? `Pausa excedida há ${Math.floor(minutos(decorrido - limite))} min` : 'Tempo de pausa esgotado',
-        texto: `${p.pausa_motivo}: limite de ${p.pausa_limite_min} min. A supervisão é avisada quando a pausa passa do tempo.`,
-        acao: { rotulo: 'Voltar a ficar disponível', fn: () => ctx.voltarDaPausa() },
-        tagDesktop: 'pausa-estouro',
-      });
-    }
-  }
 }
 
 // ---------------------------------------------------------------- monitor do gestor
@@ -208,8 +153,8 @@ export function atualizarMonitor() {
       som: 'pausa',
       id: `pausa-gestor-${u.id}`, tipo: 'perigo',
       titulo: `${u.nome} passou do tempo de pausa`,
-      texto: `${u.pausa_motivo ?? 'Pausa'}: limite de ${u.pausa_limite_min} min.${painelFechado(u) ? ' O LigaZap dessa pessoa está fechado: o aviso pode não ter chegado até ela.' : ''}`,
-      acao: { rotulo: 'Ver equipe em pausa', fn: abrirMonitor },
+      texto: `${u.pausa_motivo ?? 'Pausa'}: limite de ${u.pausa_limite_min} min.${situacaoAgente(u.id) !== 'ativo' ? ' O alerta no computador dessa pessoa não está ativo: o aviso pode não ter chegado até ela.' : ''} Você pode estender ou encerrar a pausa.`,
+      acao: { rotulo: 'Controlar a pausa', fn: abrirMonitor },
     });
   }
   if (!$('modal-monitor-pausas').classList.contains('hidden')) renderizarMonitor();
@@ -218,6 +163,7 @@ export function atualizarMonitor() {
 async function abrirMonitor() {
   abrirModal($('modal-monitor-pausas'));
   renderizarMonitor();
+  carregarAgentes().then(renderizarMonitor);
   const inicioDia = new Date(); inicioDia.setHours(0, 0, 0, 0);
   const { data } = await supabase.from('pausas_registro')
     .select('motivo_nome, limite_min, inicio, fim, usuario:usuarios ( nome )')
@@ -240,30 +186,64 @@ function renderizarMonitor() {
     const lim = u.pausa_limite_min ? u.pausa_limite_min * 60000 : null;
     const pct = lim ? Math.min(100, (dec / lim) * 100) : 0;
     const passou = lim != null && dec > lim;
-    return `<div class="monitor-linha ${passou ? 'excedido' : ''}">
+    const retorno = lim ? formatarHora(new Date(new Date(u.pausa_desde).getTime() + lim).toISOString()) : null;
+    return `<div class="monitor-linha ${passou ? 'excedido' : ''}" data-monitor-usuario="${escaparHtml(u.id)}">
       <span class="avatar avatar-sm">${conteudoAvatar(u.nome, u.avatar_url)}</span>
       <span class="flex-1 min-w-0"><b class="block truncate">${escaparHtml(u.nome)}</b>
-        <small class="text-suave">${escaparHtml(u.pausa_motivo ?? 'Pausa')} · desde ${formatarHora(u.pausa_desde)}</small>
-        ${painelFechado(u) ? `<small class="monitor-fechado">${ic('alerta', 'ic-so')}LigaZap fechado: pode não ter visto o aviso</small>` : ''}
-        ${lim ? `<span class="monitor-barra"><span style="width:${pct}%"></span></span>` : ''}</span>
-      <span class="text-right text-sm font-semibold ${passou ? 'pausa-excedida' : ''}">${relogio(dec)}<small class="block font-normal text-suave">${lim ? `limite ${u.pausa_limite_min} min` : 'sem limite'}</small></span>
+        <small class="text-suave">${escaparHtml(u.pausa_motivo ?? 'Pausa')} · desde ${formatarHora(u.pausa_desde)}${retorno ? ` · retorno ${retorno}` : ''}</small>
+        <span class="flex flex-wrap items-center gap-1.5 mt-0.5">${seloAgente(u.id)}${painelFechado(u) ? `<small class="monitor-fechado">${ic('alerta', 'ic-so')}LigaZap fechado</small>` : ''}</span>
+        ${lim ? `<span class="monitor-barra"><span style="width:${pct}%"></span></span>` : ''}
+        <span class="monitor-controles" role="group" aria-label="Controlar a pausa de ${escaparHtml(u.nome)}">
+          <button type="button" class="btn btn-secundario btn-sm" data-estender="5" title="Estender a pausa em 5 minutos">+5 min</button>
+          <button type="button" class="btn btn-secundario btn-sm" data-estender="10" title="Estender a pausa em 10 minutos">+10 min</button>
+          <button type="button" class="btn btn-secundario btn-sm" data-estender="15" title="Estender a pausa em 15 minutos">+15 min</button>
+          <button type="button" class="btn btn-perigo btn-sm" data-encerrar-pausa title="Encerrar a pausa: a pessoa volta a ficar disponível">Encerrar pausa</button>
+        </span></span>
+      <span class="text-right text-sm font-semibold ${passou ? 'pausa-excedida' : ''}">${passou ? `+${relogio(dec - lim)}` : lim ? relogio(lim - dec) : relogio(dec)}<small class="block font-normal text-suave">${passou ? 'excedido' : lim ? `restantes de ${u.pausa_limite_min} min` : 'sem limite'}</small></span>
     </div>`;
   }).join('') : '<p class="text-sm text-suave">Ninguém em pausa agora.</p>';
 }
 
+/** Gestor estende (+N min) ou encerra a pausa em andamento. O alerta no computador da pessoa informa a mudança. */
+async function controlarPausa(ev) {
+  const b = ev.target.closest('[data-estender], [data-encerrar-pausa]');
+  if (!b) return;
+  const uid = b.closest('[data-monitor-usuario]')?.dataset.monitorUsuario;
+  const u = ctx.usuarios().find((x) => x.id === uid);
+  if (!u) return;
+  const encerrar = b.hasAttribute('data-encerrar-pausa');
+  const min = Number(b.dataset.estender);
+  if (encerrar && !await confirmar(`Encerrar a pausa de ${u.nome}?\n\nA pessoa volta a ficar disponível e passa a receber atendimentos. O alerta no computador dela informa que a pausa foi encerrada pela supervisão.`, { ok: 'Encerrar pausa', perigo: true })) return;
+  const grupo = b.parentElement;
+  grupo.querySelectorAll('button').forEach((x) => { x.disabled = true; });
+  const { error } = await supabase.rpc('controlar_pausa', { p_usuario_id: uid, p_acao: encerrar ? 'encerrar' : 'estender', p_minutos: encerrar ? null : min });
+  grupo.querySelectorAll('button').forEach((x) => { x.disabled = false; });
+  if (error) return toast(error.message, 'erro', 6000);
+  if (encerrar) Object.assign(u, { status_online: true, pausa_desde: null, pausa_motivo: null, pausa_limite_min: null });
+  else {
+    const usado = Math.ceil((Date.now() - new Date(u.pausa_desde).getTime()) / 60000);
+    u.pausa_limite_min = Math.min((u.pausa_limite_min ?? usado) + min, 1440);
+  }
+  toast(encerrar ? `Pausa de ${u.nome} encerrada.` : `Pausa de ${u.nome} estendida em ${min} minutos (retorno às ${
+    formatarHora(new Date(new Date(u.pausa_desde).getTime() + u.pausa_limite_min * 60000).toISOString())}).`, 'sucesso', 4000);
+  atualizarMonitor();
+  renderizarMonitor();
+}
+
 // ---------------------------------------------------------------- Configurações → Pausas
-/** Intervalos do aviso de fim da pausa (empresa): os mesmos no painel e no LigaZap-Alerta-Pausa.exe. */
+/** Avisos da pausa (empresa), usados pelo LigaZap-Alerta-Pausa.exe: antes da pausa, antes do fim e repetição do excedido. */
 async function salvarAlertaPausa(ev) {
   ev.preventDefault();
   const b = ev.submitter;
   if (b) b.disabled = true;
   const { error } = await supabase.rpc('definir_alerta_pausa', {
     p_aviso_min: Number($('alerta-pausa-aviso').value), p_repetir_min: Number($('alerta-pausa-repetir').value),
+    p_previa_min: Number($('alerta-pausa-previa').value),
   });
   if (b) b.disabled = false;
   if (error) return toast(error.message, 'erro', 6000);
   await recarregarAgente();
-  toast('Aviso de fim da pausa salvo. Os alertas dos computadores passam a usar em até 1 minuto.', 'sucesso', 4000);
+  toast('Avisos de pausa salvos. Os alertas dos computadores passam a usar em até 1 minuto.', 'sucesso', 4000);
 }
 
 export async function carregarPausasConfig() {
@@ -287,6 +267,7 @@ export async function carregarPausasConfig() {
   const iv = intervalosAlerta();
   $('alerta-pausa-aviso').value = iv.aviso;
   $('alerta-pausa-repetir').value = iv.repetir;
+  $('alerta-pausa-previa').value = iv.previa;
   for (const el of $('form-alerta-pausa').elements) el.disabled = !gestor;
   await carregarEscala();
   $('escala-dia').value = String(diaIso());
@@ -361,7 +342,6 @@ const hojeLocal = () => { const d = new Date(); return `${d.getFullYear()}-${Str
 async function carregarDispensas() {
   const { data } = await supabase.from('pausas_dispensas').select('escala_id').eq('data', hojeLocal());
   dispensas = new Set((data ?? []).map((d) => d.escala_id));
-  dispensasEm = Date.now();
 }
 
 async function carregarEscala() {
@@ -370,7 +350,7 @@ async function carregarEscala() {
     supabase.from('usuario_departamentos').select('usuario_id, departamento_id'),
   ]);
   escala = e.error ? [] : e.data;
-  await Promise.all([carregarDispensas(), carregarAdiamentos()]);
+  await Promise.all([carregarDispensas(), ctx.ehGestor() ? carregarAgentes() : null]);
   equipesDe = new Map();
   for (const r of ud.data ?? []) {
     if (!equipesDe.has(r.usuario_id)) equipesDe.set(r.usuario_id, new Set());
@@ -379,57 +359,30 @@ async function carregarEscala() {
   if (!$('lista-escala').closest('.hidden')) renderizarEscalaConfig();
 }
 
-/** Posterga no banco (o aviso do novo horário também chega pelo push e pelo alerta da área de trabalho). */
-async function postergar(escalaId, chave) {
-  adiados.set(chave, Date.now() + 5 * 60000);
-  const { data, error } = await supabase.rpc('postergar_pausa', { p_escala_id: escalaId, p_minutos: 5 });
-  if (error) { toast(`Pausa postergada só neste navegador: ${error.message}`, 'aviso', 6000); return; }
-  adiados.set(chave, new Date(data).getTime());
-  toast(`Pausa postergada para as ${formatarHora(data)}.`, 'info', 3000);
-}
-
-/** Adiamentos de hoje gravados no banco (sobrevivem a recarregar a página ou trocar de computador). */
-async function carregarAdiamentos() {
-  const { data } = await supabase.from('pausas_adiamentos').select('escala_id, data, ate').gte('data', hojeLocal());
+/** Gestor: último sinal do alerta no computador de cada pessoa da empresa (sem o token). */
+async function carregarAgentes() {
+  const { data } = await supabase.from('agentes_pausa').select('usuario_id, ultimo_uso_em, revogado_em, expira_em')
+    .is('revogado_em', null).gt('expira_em', new Date().toISOString());
+  agentes = new Map();
   for (const a of data ?? []) {
-    const chave = `${a.escala_id}|${new Date().toISOString().slice(0, 10)}`;
-    const ate = new Date(a.ate).getTime();
-    if (!adiados.has(chave) || adiados.get(chave) < ate) adiados.set(chave, ate);
+    const t = a.ultimo_uso_em ? new Date(a.ultimo_uso_em).getTime() : 0;
+    agentes.set(a.usuario_id, Math.max(agentes.get(a.usuario_id) ?? 0, t));
   }
 }
-
-/** A cada 15 s: chegou a hora da minha pausa? Alerta no meio da tela. */
-async function verificarEscala() {
-  const p = ctx?.perfil();
-  if (!p || !p.status_online) return; // já em pausa (ou ausente): não chama
-  if (Date.now() - dispensasEm > 60000) await carregarDispensas(); // dispensa do gestor vale em até 1 min
-  const agora = new Date();
-  const atual = agora.getHours() * 60 + agora.getMinutes();
-  const dia = agora.toISOString().slice(0, 10);
-  for (const e of minhaEscala()) {
-    if (!e.dias.includes(diaIso(agora)) || e.motivo?.ativo === false || dispensas.has(e.id)) continue;
-    const ini = minutosDoDia(e.horario);
-    const chave = `${e.id}|${dia}`;
-    const adiado = adiados.get(chave);
-    const venceu = adiado ? Date.now() >= adiado : atual >= ini && atual <= ini + 2;
-    if (!venceu || avisados.has(`${chave}|${adiado ?? 0}`)) continue;
-    avisados.add(`${chave}|${adiado ?? 0}`);
-    const dur = e.duracao_min ?? e.motivo?.duracao_max_min ?? 60;
-    const fimTxt = `${String(Math.floor((ini + dur) / 60) % 24).padStart(2, '0')}:${String((ini + dur) % 60).padStart(2, '0')}`;
-    mostrarAlertaCentral({
-      tipo: 'aviso', icone: 'pausa',
-      titulo: `Hora da sua pausa: ${e.motivo?.nome ?? 'Pausa'}`,
-      texto: `Seu horário é das ${hhmm(e.horario)} às ${fimTxt} (${dur} min). Termine a mensagem que estiver escrevendo e inicie a pausa: o horário de cada um é combinado para que a equipe não pare toda ao mesmo tempo.`,
-      // Só dá para iniciar ou postergar (de 5 em 5 min): dispensar a pausa é decisão do gestor
-      botoes: [
-        { rotulo: 'Iniciar pausa agora', primario: true, fn: () => ctx.pausarPor(e.motivo_id) },
-        { rotulo: 'Postergar 5 min', fn: () => postergar(e.id, chave) },
-      ],
-      tagDesktop: 'pausa-escala',
-    });
-    break;
-  }
+/** "ativo" (sinal < 2,5 min), "desligado" (configurado sem sinal) ou "sem" (nunca configurado). */
+function situacaoAgente(uid) {
+  if (!agentes.has(uid)) return 'sem';
+  return Date.now() - agentes.get(uid) < ONLINE_AGENTE_MS ? 'ativo' : 'desligado';
 }
+const SELO_AGENTE = {
+  ativo: ['ok', 'Alerta no computador ativo'],
+  desligado: ['aviso', 'Alerta no computador sem sinal: a pessoa pode não ser avisada'],
+  sem: ['perigo', 'Sem o alerta no computador: a pessoa não recebe os avisos de pausa'],
+};
+const seloAgente = (uid) => {
+  const [cls, txt] = SELO_AGENTE[situacaoAgente(uid)];
+  return `<span class="selo-agente ${cls}" title="${escaparHtml(txt)}">${ic('computador', 'ic-so')}${cls === 'ok' ? 'alerta ativo' : cls === 'aviso' ? 'sem sinal' : 'sem alerta'}</span>`;
+};
 
 /** Pares de pessoas da mesma equipe com pausas sobrepostas no dia escolhido. */
 function conflitos(dia) {
@@ -463,18 +416,31 @@ function renderizarEscalaConfig() {
     if (!porUsuario.has(e.usuario_id)) porUsuario.set(e.usuario_id, []);
     porUsuario.get(e.usuario_id).push(e);
   }
-  $('lista-escala').innerHTML = porUsuario.size ? [...porUsuario.values()].map((itens) => `
-    <div class="escala-pessoa">
-      <b class="text-sm">${escaparHtml(itens[0].usuario?.nome ?? '—')}</b>
-      <div class="flex flex-wrap gap-1.5 mt-1">${itens.map((e) => `
-        <span class="escala-item ${e.motivo?.ativo === false ? 'opacity-50' : ''}">
-          <b>${escaparHtml(e.motivo?.nome ?? '')}</b> ${hhmm(e.horario)} · ${e.duracao_min ?? e.motivo?.duracao_max_min ?? 60} min
+  const item = (e) => {
+    const dur = e.duracao_min ?? e.motivo?.duracao_max_min ?? 60;
+    if (gestor && editandoEscala === e.id) {
+      return `<span class="escala-item escala-editando" data-escala-id="${e.id}">
+        <b>${escaparHtml(e.motivo?.nome ?? '')}</b>
+        <input type="time" class="campo campo-sm" value="${hhmm(e.horario)}" data-editar-campo="horario" aria-label="Horário da pausa" required />
+        <input type="number" class="campo campo-sm" min="1" max="480" value="${e.duracao_min ?? ''}" placeholder="${e.motivo?.duracao_max_min ?? 60}" data-editar-campo="duracao_min" aria-label="Duração em minutos (vazio = a da pausa)" title="Minutos (vazio = a duração da pausa)" />
+        <button type="button" class="btn btn-primario btn-sm" data-salvar-escala="${e.id}">Salvar</button>
+        <button type="button" class="btn btn-secundario btn-sm" data-cancelar-escala>Cancelar</button>
+      </span>`;
+    }
+    return `<span class="escala-item ${e.motivo?.ativo === false ? 'opacity-50' : ''}">
+          <b>${escaparHtml(e.motivo?.nome ?? '')}</b> ${hhmm(e.horario)} · ${dur} min
           <small>${e.dias.length === 7 ? 'todos os dias' : e.dias.map((d) => DIAS[d]).join(', ')}</small>
           ${gestor && e.dias.includes(diaIso()) ? (dispensas.has(e.id)
-            ? `<button type="button" class="escala-dispensa dispensada" data-dispensar-escala="${e.id}" data-desfazer="1" title="Desfazer a dispensa de hoje">Dispensada hoje · desfazer</button>`
-            : `<button type="button" class="escala-dispensa" data-dispensar-escala="${e.id}" title="Só gestores: a pessoa não recebe o aviso desta pausa hoje">Dispensar hoje</button>`) : ''}
-          ${gestor ? `<button type="button" data-remover-escala="${e.id}" title="Remover">✕</button>` : ''}
-        </span>`).join('')}</div>
+    ? `<button type="button" class="escala-dispensa dispensada" data-dispensar-escala="${e.id}" data-desfazer="1" title="Desfazer a dispensa de hoje">Dispensada hoje · desfazer</button>`
+    : `<button type="button" class="escala-dispensa" data-dispensar-escala="${e.id}" title="Só gestores: a pessoa não recebe o aviso desta pausa hoje">Dispensar hoje</button>`) : ''}
+          ${gestor ? `<button type="button" class="escala-editar" data-editar-escala="${e.id}" title="Mudar o horário ou a duração">${ic('lapis', 'ic-so')}</button>
+          <button type="button" data-remover-escala="${e.id}" title="Remover">${ic('fechar', 'ic-so')}</button>` : ''}
+        </span>`;
+  };
+  $('lista-escala').innerHTML = porUsuario.size ? [...porUsuario.values()].map((itens) => `
+    <div class="escala-pessoa">
+      <div class="flex flex-wrap items-center gap-2"><b class="text-sm">${escaparHtml(itens[0].usuario?.nome ?? '—')}</b>${gestor ? seloAgente(itens[0].usuario_id) : ''}</div>
+      <div class="flex flex-wrap gap-1.5 mt-1">${itens.map(item).join('')}</div>
     </div>`).join('') : '<p class="text-sm text-suave">Ninguém escalado ainda. Sem escala, cada pausa segue só o limite e o horário gerais.</p>';
   renderizarLinhaDoTempo();
 }
@@ -511,6 +477,34 @@ function renderizarLinhaDoTempo() {
     : `<p class="text-sm" style="color:rgb(var(--cor-destaque-forte))">${ic('check_circulo')}Nenhuma sobreposição entre pessoas da mesma equipe neste dia.</p>`;
 }
 
+/** Gestor muda o horário ou a duração da pausa de alguém na escala (vale para os próximos avisos do computador). */
+async function salvarEdicaoEscala(b) {
+  const caixa = b.closest('[data-escala-id]');
+  const horario = caixa.querySelector('[data-editar-campo="horario"]').value;
+  const durTxt = caixa.querySelector('[data-editar-campo="duracao_min"]').value;
+  const duracao = durTxt ? Number(durTxt) : null;
+  if (!horario) return toast('Informe o horário da pausa.', 'aviso');
+  if (duracao != null && (!Number.isInteger(duracao) || duracao < 1 || duracao > 480)) return toast('Duração de 1 a 480 minutos (ou vazio para usar a da pausa).', 'aviso');
+  const id = caixa.dataset.escalaId;
+  const atual = escala.find((x) => x.id === id);
+  // Confere sobreposição na mesma equipe com o novo horário
+  const copia = { ...atual, horario, duracao_min: duracao };
+  const original = escala.indexOf(atual);
+  escala[original] = copia;
+  const choques = copia.dias.flatMap((d) => conflitos(d).filter((c) => c.a.id === id || c.b.id === id).map((c) => ({ ...c, d })));
+  escala[original] = atual;
+  if (choques.length && !await confirmar(`Atenção: ${choques.map((c) => `${DIAS[c.d]} ${hm(c.ini)}–${hm(c.fim)} com ${c.a.id === id ? c.b.usuario?.nome : c.a.usuario?.nome}`).join('; ')}.\n\nSão da mesma equipe e ficariam em pausa ao mesmo tempo. Salvar mesmo assim?`)) return;
+  b.disabled = true;
+  const { data, error } = await supabase.from('pausas_escala').update({ horario, duracao_min: duracao }).eq('id', id).select('id');
+  b.disabled = false;
+  if (error) return toast(error.code === '23505' ? 'Essa pessoa já tem essa pausa nesse horário.' : error.message, 'erro');
+  if (!data?.length) return toast('Sem permissão para mudar esta escala.', 'erro');
+  editandoEscala = null;
+  toast(`Escala de ${atual.usuario?.nome ?? 'atendente'} atualizada: ${horario}${duracao ? ` por ${duracao} min` : ''}.`, 'sucesso', 3000);
+  await carregarEscala();
+  renderizarEscalaConfig();
+}
+
 async function adicionarEscala(ev) {
   ev.preventDefault();
   const dias = [...document.querySelectorAll('#form-escala [data-dia-escala].ativo')].map((b) => Number(b.dataset.diaEscala));
@@ -540,6 +534,11 @@ async function adicionarEscala(ev) {
 }
 
 async function removerEscala(ev) {
+  const ed = ev.target.closest('[data-editar-escala]');
+  if (ed) { editandoEscala = ed.dataset.editarEscala; renderizarEscalaConfig(); $('lista-escala').querySelector('[data-editar-campo="horario"]')?.focus(); return; }
+  if (ev.target.closest('[data-cancelar-escala]')) { editandoEscala = null; renderizarEscalaConfig(); return; }
+  const sv = ev.target.closest('[data-salvar-escala]');
+  if (sv) return salvarEdicaoEscala(sv);
   const d = ev.target.closest('[data-dispensar-escala]');
   if (d) {
     const desfazer = Boolean(d.dataset.desfazer);

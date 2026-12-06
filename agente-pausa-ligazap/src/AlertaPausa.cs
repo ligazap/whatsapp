@@ -1,8 +1,9 @@
 // LigaZap-Alerta-Pausa.exe: alerta de pausa do LigaZap no computador do operador.
 //
-// Roda na bandeja do Windows (perto do relógio) e consulta o LigaZap a cada 20 s. Quando a pausa está
-// perto do fim ou passa do limite, abre uma janela POR CIMA DE TUDO, com som próprio, sem depender do
-// navegador (aba minimizada, navegador fechado ou notificações do navegador bloqueadas).
+// Roda na bandeja do Windows (perto do relógio) e consulta o LigaZap a cada 20 s. É o ÚNICO aviso de pausa do
+// LigaZap: avisa 10 min antes da pausa da escala (configurável), no horário dela (com "Iniciar pausa agora" e
+// "Adiar 5 min"), perto do fim e quando o tempo é excedido, sempre POR CIMA DE TUDO e com som próprio, sem
+// depender do navegador. Também informa quando a supervisão estende ou encerra a pausa.
 //
 // Leve de propósito: um único arquivo C# 5, compilado pelo csc.exe que já vem no Windows (.NET Framework 4),
 // sem bibliotecas externas. Como compilar: ver ../README.md.
@@ -16,6 +17,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Globalization;
 using System.IO;
 using System.Media;
@@ -33,14 +35,14 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("LigaZap - Alerta de pausa")]
 [assembly: AssemblyDescription("Alerta de pausa do LigaZap na área de trabalho")]
 [assembly: AssemblyProduct("LigaZap")]
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyFileVersion("1.1.0.0")]
 
 namespace LigaZap
 {
     static class Programa
     {
-        public const string Versao = "1.0.0";
+        public const string Versao = "1.1.0";
         public const string NomeExe = "LigaZap-Alerta-Pausa.exe";
 
         [STAThread]
@@ -324,7 +326,11 @@ namespace LigaZap
     }
 
     // ------------------------------------------------------------------ estado vindo do LigaZap
-    class AlertaHorario { public string Chave, Titulo, Corpo, Tag; }
+    class AlertaHorario
+    {
+        public string Chave, Titulo, Corpo, Tag, EscalaId;
+        public DateTime? Quando;    // UTC: horário da pausa (prévia/escala) ou do lembrete
+    }
 
     class Estado
     {
@@ -332,7 +338,10 @@ namespace LigaZap
         public string Motivo, Operador, Empresa, Computador;
         public DateTime? Desde;          // UTC
         public int? LimiteMin;
-        public int AvisoAntesMin = 5, RepetirMin = 2;
+        public int AvisoAntesMin = 5, RepetirMin = 2, PreviaMin = 10;
+        public string AjustadaPor;       // gestor que ajustou o limite da pausa em andamento
+        public string EncerradaPor, EncerradaMotivo;
+        public DateTime? EncerradaEm;    // pausa encerrada pela supervisão (últimos 10 min)
         public TimeSpan Diferenca;       // relógio do servidor - relógio deste computador
         public List<AlertaHorario> Alertas = new List<AlertaHorario>();
 
@@ -348,11 +357,21 @@ namespace LigaZap
             e.Computador = Json.Str(d, "computador");
             e.Desde = Json.Data(d, "pausa_desde");
             e.LimiteMin = Json.Int(d, "pausa_limite_min");
-            int? aviso = Json.Int(d, "aviso_antes_min"), repetir = Json.Int(d, "repetir_min");
+            e.AjustadaPor = Json.Str(d, "pausa_ajustada_por");
+            int? aviso = Json.Int(d, "aviso_antes_min"), repetir = Json.Int(d, "repetir_min"), previa = Json.Int(d, "previa_min");
             if (aviso.HasValue) e.AvisoAntesMin = Math.Max(1, Math.Min(30, aviso.Value));
             if (repetir.HasValue) e.RepetirMin = Math.Max(1, Math.Min(15, repetir.Value));
+            if (previa.HasValue) e.PreviaMin = Math.Max(0, Math.Min(60, previa.Value));
             DateTime? agora = Json.Data(d, "agora");
             e.Diferenca = agora.HasValue ? agora.Value - recebidoUtc : TimeSpan.Zero;
+            object enc;
+            if (d.TryGetValue("pausa_encerrada", out enc) && enc is Dictionary<string, object>)
+            {
+                Dictionary<string, object> x = (Dictionary<string, object>)enc;
+                e.EncerradaEm = Json.Data(x, "em");
+                e.EncerradaPor = Json.Str(x, "por");
+                e.EncerradaMotivo = Json.Str(x, "motivo");
+            }
             object lista;
             if (d.TryGetValue("alertas", out lista) && lista is object[])
             {
@@ -363,11 +382,16 @@ namespace LigaZap
                     AlertaHorario h = new AlertaHorario();
                     h.Chave = Json.Str(a, "chave"); h.Titulo = Json.Str(a, "titulo") ?? "LigaZap";
                     h.Corpo = Json.Str(a, "corpo") ?? ""; h.Tag = Json.Str(a, "tag") ?? "";
+                    h.Quando = Json.Data(a, "quando");
+                    string esc = Json.Str(a, "escala_id");
+                    h.EscalaId = esc != null && FormatoUuid.IsMatch(esc) ? esc : null;
                     e.Alertas.Add(h);
                 }
             }
             return e;
         }
+
+        public static readonly Regex FormatoUuid = new Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
     }
 
     static class Json
@@ -396,6 +420,19 @@ namespace LigaZap
         }
     }
 
+    // ------------------------------------------------------------------ o que a janela mostra
+    class Apresentacao
+    {
+        public string Tipo = "info";      // previa, escala, aviso, perigo, sucesso, lembrete, info
+        public string Selo, Titulo, Texto;
+        public DateTime? Alvo, Base;      // relógio do servidor (UTC): contagem até Alvo; barra de Base até Alvo
+        public bool ContaExcedido;        // conta o tempo DEPOIS do Alvo (pausa excedida)
+        public string RotuloAntes, RotuloDepois;
+        public string EscalaId;
+        public readonly List<string[]> Botoes = new List<string[]>();   // { id, texto }; o primeiro é o principal
+        public Apresentacao Botao(string id, string texto) { Botoes.Add(new string[] { id, texto }); return this; }
+    }
+
     // ------------------------------------------------------------------ o agente (bandeja + consultas + regras)
     class Agente : ApplicationContext
     {
@@ -417,6 +454,7 @@ namespace LigaZap
         readonly RegrasPausa regras = new RegrasPausa();      // anti-spam: cada aviso tem a sua hora
         readonly HashSet<string> mostrados = new HashSet<string>();
         JanelaAlerta janela;
+        JanelaAviso aviso;
 
         public Agente(Config c)
         {
@@ -431,11 +469,7 @@ namespace LigaZap
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("Abrir o LigaZap", null, delegate { Programa.AbrirPainel(cfg.Painel); });
             menu.Items.Add("Verificar agora", null, delegate { proximaConsultaUtc = DateTime.MinValue; revogado = false; });
-            menu.Items.Add("Testar o alerta", null, delegate
-            {
-                Mostrar("teste", "aviso", "Teste do alerta de pausa",
-                    "É assim que o aviso aparece quando a pausa estiver acabando ou passar do limite. Ele fica na frente das outras janelas e toca o som do LigaZap.");
-            });
+            menu.Items.Add("Testar o alerta", null, delegate { Testar(); });
             menu.Items.Add("Situação", null, delegate { MostrarSituacao(); });
             menu.Items.Add(new ToolStripSeparator());
             itemInicio = new ToolStripMenuItem("Iniciar com o Windows");
@@ -459,11 +493,14 @@ namespace LigaZap
             icone.ContextMenuStrip = menu;
             icone.Visible = true;
             icone.DoubleClick += delegate { Programa.AbrirPainel(cfg.Painel); };
-            icone.BalloonTipClicked += delegate { Programa.AbrirPainel(cfg.Painel); };
             AtualizarCabecalho();
             Dica("LigaZap: conectando...");
-            icone.ShowBalloonTip(6000, "Alerta de pausa do LigaZap ligado",
-                "Ele fica aqui, perto do relógio, e avisa quando a sua pausa estiver acabando ou passar do limite.", ToolTipIcon.Info);
+            Avisar(new Apresentacao
+            {
+                Tipo = "sucesso", Selo = "ALERTA DE PAUSA",
+                Titulo = "Alerta de pausa ativo",
+                Texto = "O LigaZap avisará você 10 minutos antes da pausa programada, no horário dela e ao fim do tempo previsto, mesmo com o navegador fechado.",
+            });
 
             relogio = new System.Windows.Forms.Timer();
             relogio.Interval = 1000;
@@ -518,9 +555,9 @@ namespace LigaZap
             Avaliar();
         }
 
-        void Consultar()
+        // GET = estado; POST = botão da janela ("iniciar"/"adiar"). Sempre fora da thread da tela.
+        void Chamar(string metodo, string corpoPedido, Action<int, string, string, DateTime> pronto)
         {
-            consultando = true;
             string api = cfg.Api, token = cfg.Token;
             ThreadPool.QueueUserWorkItem(delegate
             {
@@ -528,7 +565,7 @@ namespace LigaZap
                 try
                 {
                     HttpWebRequest req = (HttpWebRequest)WebRequest.Create(api);
-                    req.Method = "GET";
+                    req.Method = metodo;
                     req.Timeout = 15000;
                     req.ReadWriteTimeout = 15000;
                     req.AllowAutoRedirect = false; // o token nunca segue para outro endereço
@@ -537,6 +574,13 @@ namespace LigaZap
                     req.Headers["Authorization"] = "Bearer " + token;
                     req.Headers["X-LigaZap-Agente"] = Programa.Versao;
                     if (req.Proxy != null) req.Proxy.Credentials = CredentialCache.DefaultCredentials; // proxy da rede do hospital
+                    if (corpoPedido != null)
+                    {
+                        byte[] b = Encoding.UTF8.GetBytes(corpoPedido);
+                        req.ContentType = "application/json; charset=utf-8";
+                        req.ContentLength = b.Length;
+                        using (Stream s = req.GetRequestStream()) s.Write(b, 0, b.Length);
+                    }
                     using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
                     using (StreamReader sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
                     {
@@ -546,14 +590,25 @@ namespace LigaZap
                 catch (WebException we)
                 {
                     HttpWebResponse r = we.Response as HttpWebResponse;
-                    if (r != null) { status = (int)r.StatusCode; r.Close(); }
+                    if (r != null)
+                    {
+                        status = (int)r.StatusCode;
+                        try { using (StreamReader sr = new StreamReader(r.GetResponseStream(), Encoding.UTF8)) corpo = sr.ReadToEnd(); } catch { }
+                        r.Close();
+                    }
                     erro = we.Message;
                 }
                 catch (Exception e) { erro = e.Message; }
                 DateTime recebido = DateTime.UtcNow;
-                try { ui.BeginInvoke((MethodInvoker)delegate { AoResponder(status, corpo, erro, recebido); }); }
-                catch { consultando = false; }
+                try { ui.BeginInvoke((MethodInvoker)delegate { pronto(status, corpo, erro, recebido); }); }
+                catch { /* encerrando */ }
             });
+        }
+
+        void Consultar()
+        {
+            consultando = true;
+            Chamar("GET", null, AoResponder);
         }
 
         void AoResponder(int status, string corpo, string erro, DateTime recebidoUtc)
@@ -568,12 +623,12 @@ namespace LigaZap
                     falhasSeguidas = 0;
                     proximaConsultaUtc = DateTime.UtcNow.AddSeconds(ConsultaSeg);
                     AtualizarCabecalho();
-                    Dica(estado.EmPausa ? "LigaZap: em pausa (" + estado.Motivo + ")" : "LigaZap: alerta de pausa ligado");
+                    Dica(estado.EmPausa ? "LigaZap: em pausa (" + estado.Motivo + ")" : "LigaZap: alerta de pausa ativo");
                     foreach (AlertaHorario a in estado.Alertas)
                     {
                         if (mostrados.Contains(a.Chave)) continue;
                         mostrados.Add(a.Chave);
-                        Mostrar(a.Tag == "lembrete" ? "lembrete" : "escala", "aviso", a.Titulo, a.Corpo);
+                        Mostrar(a.Tag == "lembrete" ? "lembrete" : "escala", ApresentarAlerta(a, estado));
                     }
                     if (mostrados.Count > 500) mostrados.Clear();
                     return;
@@ -591,9 +646,13 @@ namespace LigaZap
                 if (DateTime.UtcNow - revogadoAvisoUtc > TimeSpan.FromHours(1))
                 {
                     revogadoAvisoUtc = DateTime.UtcNow;
-                    Mostrar("config", "perigo", "Alerta de pausa desligado",
-                        "O LigaZap recusou a configuração deste computador (desligada no painel, vencida ou acesso desativado). " +
-                        "Gere uma nova no LigaZap: menu do atendente → Alerta de pausa no computador, e abra o alerta de novo.");
+                    Mostrar("config", new Apresentacao
+                    {
+                        Tipo = "perigo", Selo = "CONFIGURAÇÃO",
+                        Titulo = "Alerta de pausa desligado",
+                        Texto = "O LigaZap recusou a configuração deste computador (desligada no painel, vencida ou acesso desativado). " +
+                                "Gere uma nova no LigaZap: menu do atendente → Alerta de pausa no computador, e abra o alerta novamente.",
+                    }.Botao("abrir", "Abrir o LigaZap").Botao("ok", "Fechar"));
                 }
                 return;
             }
@@ -606,49 +665,170 @@ namespace LigaZap
             if (falhasSeguidas == 1 || falhasSeguidas % 10 == 0) Log.Escrever("falha na consulta (" + status + "): " + erro);
         }
 
+        /// Aviso prévio, horário da escala, pausa adiada e lembrete: textos formais vêm do banco.
+        public static Apresentacao ApresentarAlerta(AlertaHorario a, Estado e)
+        {
+            Apresentacao p = new Apresentacao { Titulo = a.Titulo, Texto = a.Corpo, EscalaId = a.EscalaId };
+            if (a.Tag == "pausa-previa")
+            {
+                p.Tipo = "previa"; p.Selo = "AVISO PRÉVIO DE PAUSA";
+                p.Alvo = a.Quando;
+                if (a.Quando.HasValue) p.Base = a.Quando.Value.AddMinutes(-Math.Max(1, e != null ? e.PreviaMin : 10));
+                p.RotuloAntes = "para o início da sua pausa";
+                p.RotuloDepois = "desde o horário programado";
+                p.Botao("ok", "Ciente").Botao("abrir", "Abrir o LigaZap");
+            }
+            else if (a.Tag == "pausa-escala")
+            {
+                p.Tipo = "escala"; p.Selo = a.Chave != null && a.Chave.StartsWith("adiado:") ? "NOVO HORÁRIO DE PAUSA" : "HORÁRIO DE PAUSA";
+                p.Alvo = a.Quando; p.ContaExcedido = true;
+                p.RotuloDepois = "desde o horário programado";
+                if (a.EscalaId != null) p.Botao("iniciar", "Iniciar pausa agora").Botao("adiar", "Adiar 5 min");
+                p.Botao("abrir", "Abrir o LigaZap");
+            }
+            else
+            {
+                p.Tipo = "lembrete"; p.Selo = "LEMBRETE";
+                p.Botao("abrir", "Abrir o LigaZap").Botao("ok", "Ciente");
+            }
+            return p;
+        }
+
         void Avaliar()
         {
             Decisao d = regras.Decidir(estado, AgoraServidor(), DateTime.UtcNow, SemConexaoTexto());
             switch (d.Acao)
             {
                 case AcaoAlerta.Encerrou:
-                    if (janela != null && !janela.IsDisposed && janela.Categoria == "pausa") janela.Close();
+                    FecharPausa();
                     break;
                 case AcaoAlerta.Inicio:
-                    icone.ShowBalloonTip(8000, d.Titulo, d.Texto, ToolTipIcon.Info);
+                    Avisar(new Apresentacao { Tipo = "escala", Selo = "PAUSA REGISTRADA", Titulo = d.Titulo, Texto = d.Texto });
                     break;
                 case AcaoAlerta.AvisoFim:
-                    Mostrar("pausa", "aviso", d.Titulo, d.Texto);
+                    Mostrar("pausa", new Apresentacao
+                    {
+                        Tipo = "aviso", Selo = "FIM DA PAUSA SE APROXIMA", Titulo = d.Titulo, Texto = d.Texto,
+                        Alvo = d.Fim, Base = d.Desde, RotuloAntes = "para o fim da sua pausa", RotuloDepois = "além do horário previsto",
+                    }.Botao("abrir", "Abrir o LigaZap").Botao("ok", "Ciente"));
                     break;
                 case AcaoAlerta.Estouro:
-                    Mostrar("pausa", "perigo", d.Titulo, d.Texto);          // abre (ou traz de volta) com som
+                    Mostrar("pausa", new Apresentacao                     // abre (ou traz de volta) com som
+                    {
+                        Tipo = "perigo", Selo = "PAUSA EXCEDIDA", Titulo = d.Titulo, Texto = d.Texto,
+                        Alvo = d.Fim, Base = d.Desde, ContaExcedido = true, RotuloDepois = "além do horário previsto de retorno",
+                    }.Botao("abrir", "Retornar ao LigaZap").Botao("ok", "Ciente"));
                     Dica("LigaZap: " + d.Titulo.ToLowerInvariant());
                     break;
                 case AcaoAlerta.AtualizarEstouro:
                     if (janela != null && !janela.IsDisposed && janela.Categoria == "pausa")
-                        janela.Atualizar("perigo", d.Titulo, d.Texto, false); // só o contador, sem som
+                        janela.AtualizarTexto(d.Titulo, d.Texto); // só o texto; o contador anda sozinho, sem som
                     Dica("LigaZap: " + d.Titulo.ToLowerInvariant());
                     break;
+                case AcaoAlerta.Ajustada:
+                    FecharPausa();
+                    Avisar(new Apresentacao { Tipo = "escala", Selo = "SUPERVISÃO", Titulo = d.Titulo, Texto = d.Texto });
+                    break;
+                case AcaoAlerta.EncerradaSupervisao:
+                    FecharPausa();
+                    Avisar(new Apresentacao { Tipo = "info", Selo = "SUPERVISÃO", Titulo = d.Titulo, Texto = d.Texto });
+                    break;
             }
+        }
+
+        void FecharPausa()
+        {
+            if (janela != null && !janela.IsDisposed && janela.Categoria == "pausa") janela.Close();
         }
 
         string SemConexaoTexto()
         {
             if (ultimaRespostaUtc == DateTime.MinValue || DateTime.UtcNow - ultimaRespostaUtc < TimeSpan.FromMinutes(2)) return "";
             return "\n\nSem conexão com o LigaZap desde " + ultimaRespostaUtc.ToLocalTime().ToString("HH:mm") +
-                   ": o tempo continua sendo contado neste computador. Se você já voltou da pausa, ignore.";
+                   ": o tempo continua sendo contado neste computador. Caso já tenha retornado, desconsidere este aviso.";
         }
 
-        void Mostrar(string categoria, string tipo, string titulo, string texto)
+        void Mostrar(string categoria, Apresentacao a)
         {
             if (janela == null || janela.IsDisposed)
             {
-                janela = new JanelaAlerta(cfg.Painel);
+                janela = new JanelaAlerta(AgoraServidor);
+                janela.AoAcao = AoBotao;
             }
             janela.Categoria = categoria;
-            janela.Atualizar(tipo, titulo, texto, true);
-            janela.Trazer();
-            Log.Escrever("alerta: " + titulo);
+            janela.Mostrar(a, true);
+            Log.Escrever("alerta: " + a.Titulo);
+        }
+
+        void Avisar(Apresentacao a)
+        {
+            if (aviso == null || aviso.IsDisposed)
+            {
+                aviso = new JanelaAviso();
+                aviso.AoClicar = delegate { Programa.AbrirPainel(cfg.Painel); };
+            }
+            aviso.Mostrar(a);
+            Log.Escrever("aviso: " + a.Titulo);
+        }
+
+        void AoBotao(string acao, string escalaId)
+        {
+            if (acao == "abrir") { Programa.AbrirPainel(cfg.Painel); janela.Close(); return; }
+            if ((acao != "iniciar" && acao != "adiar") || escalaId == null) { janela.Close(); return; }
+            JanelaAlerta alvo = janela;
+            alvo.Ocupado(true, acao == "iniciar" ? "Iniciando a pausa..." : "Adiando a pausa...");
+            string corpo = new JavaScriptSerializer().Serialize(new Dictionary<string, object> { { "acao", acao }, { "escala_id", escalaId } });
+            Chamar("POST", corpo, delegate (int status, string resp, string erro, DateTime quando)
+            {
+                string msg = null;
+                try
+                {
+                    Dictionary<string, object> d = resp == null ? null : new JavaScriptSerializer().DeserializeObject(resp) as Dictionary<string, object>;
+                    if (d != null) msg = Json.Str(d, "mensagem");
+                }
+                catch { }
+                if (status == 200)
+                {
+                    if (!alvo.IsDisposed) alvo.Close();
+                    proximaConsultaUtc = DateTime.MinValue; // busca o estado novo na hora
+                    if (acao == "adiar")
+                    {
+                        string nome = estado != null && estado.Operador != null ? estado.Operador : cfg.Operador;
+                        Avisar(new Apresentacao
+                        {
+                            Tipo = "escala", Selo = "PAUSA ADIADA", Titulo = "Pausa adiada por 5 minutos",
+                            Texto = "Prezado(a) " + (string.IsNullOrEmpty(nome) ? "colaborador(a)" : nome) + ", o novo horário da sua pausa é " +
+                                    DateTime.Now.AddMinutes(5).ToString("HH:mm") + ". Você receberá um novo aviso nesse horário.",
+                        });
+                    }
+                    Log.Escrever("ação " + acao + ": ok");
+                    return;
+                }
+                if (!alvo.IsDisposed) alvo.Ocupado(false, null);
+                if (status == 401) { proximaConsultaUtc = DateTime.MinValue; }
+                Avisar(new Apresentacao
+                {
+                    Tipo = "perigo", Selo = "NÃO CONCLUÍDO",
+                    Titulo = acao == "iniciar" ? "Não foi possível iniciar a pausa" : "Não foi possível adiar a pausa",
+                    Texto = status == 422 && msg != null ? msg
+                          : status == 401 ? "A configuração deste computador não é mais aceita pelo LigaZap. Gere uma nova no painel."
+                          : "Sem resposta do LigaZap no momento. Tente novamente ou use o painel do LigaZap.",
+                });
+                Log.Escrever("ação " + acao + ": " + status + " " + (erro ?? ""));
+            });
+        }
+
+        void Testar()
+        {
+            Mostrar("teste", new Apresentacao
+            {
+                Tipo = "previa", Selo = "TESTE DO ALERTA",
+                Titulo = "Sua pausa começa em 10 minutos",
+                Texto = "Este é um teste. Prezado(a) " + (cfg.Operador ?? "colaborador(a)") + ", é assim que o LigaZap avisa da sua pausa: " +
+                        "10 minutos antes, no horário programado, perto do fim e se o tempo for excedido, sempre na frente das outras janelas e com som.",
+                Alvo = AgoraServidor().AddMinutes(10), Base = AgoraServidor(),
+                RotuloAntes = "para o início da sua pausa (exemplo)",
+            }.Botao("ok", "Ciente").Botao("abrir", "Abrir o LigaZap"));
         }
 
         void MostrarSituacao()
@@ -661,7 +841,8 @@ namespace LigaZap
                 "Computador: " + (estado != null && estado.Computador != null ? estado.Computador : cfg.Computador) + "\n" +
                 "Última resposta do LigaZap: " + ultima + "\n" +
                 "Em pausa: " + pausa + "\n" +
-                (estado != null ? "Aviso " + estado.AvisoAntesMin + " min antes do fim; estouro repetido a cada " + estado.RepetirMin + " min\n" : "") +
+                (estado != null ? "Aviso " + (estado.PreviaMin > 0 ? estado.PreviaMin + " min antes da pausa, " : "") + estado.AvisoAntesMin +
+                                  " min antes do fim; excedido repetido a cada " + estado.RepetirMin + " min\n" : "") +
                 "Início com o Windows: " + (Instalacao.IniciaComWindows ? "ligado" : "desligado") + "\n" +
                 "Versão: " + Programa.Versao,
                 MessageBoxIcon.Information);
@@ -670,7 +851,7 @@ namespace LigaZap
         void Sair()
         {
             DialogResult r = MessageBox.Show(
-                "Sem o alerta, você não será avisado do fim da pausa com o LigaZap fechado ou minimizado.\n\nFechar o alerta de pausa mesmo assim?",
+                "Sem o alerta, você não será avisado da sua pausa (antes, no horário e ao fim do tempo previsto).\n\nFechar o alerta de pausa mesmo assim?",
                 "LigaZap - Alerta de pausa", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
             if (r != DialogResult.Yes) return;
             Log.Escrever("fechado pelo operador");
@@ -678,31 +859,43 @@ namespace LigaZap
             icone.Visible = false;
             icone.Dispose();
             if (janela != null && !janela.IsDisposed) janela.Close();
+            if (aviso != null && !aviso.IsDisposed) aviso.Close();
             ExitThread();
         }
     }
 
     // ------------------------------------------------------------------ regras dos avisos (sem tela: testável)
-    enum AcaoAlerta { Nada, Inicio, AvisoFim, Estouro, AtualizarEstouro, Encerrou }
+    enum AcaoAlerta { Nada, Inicio, AvisoFim, Estouro, AtualizarEstouro, Encerrou, Ajustada, EncerradaSupervisao }
 
     class Decisao
     {
         public AcaoAlerta Acao; public string Titulo, Texto;
+        public DateTime? Desde, Fim;     // UTC: início e fim previsto da pausa (contagem e barra da janela)
         public Decisao(AcaoAlerta a, string t, string x) { Acao = a; Titulo = t; Texto = x; }
         public static readonly Decisao Nada = new Decisao(AcaoAlerta.Nada, null, null);
     }
 
     /// Anti-spam dos avisos de uma pausa:
-    ///   • início: um balão, só se a pausa começou há menos de 3 min;
+    ///   • início: um aviso no canto da tela, só se a pausa começou há menos de 3 min;
     ///   • fim próximo: UMA janela quando faltam "aviso_antes_min" (só se o limite for maior que isso);
-    ///   • estouro: janela com som no limite e de novo a cada "repetir_min" enquanto a pausa continuar;
-    ///     entre uma repetição e outra, só atualiza o contador da janela aberta, sem som;
-    ///   • fim da pausa (ou outra pausa): zera tudo e fecha a janela.
+    ///   • excedida: janela com som no limite e de novo a cada "repetir_min" enquanto a pausa continuar;
+    ///     entre uma repetição e outra, só atualiza o texto da janela aberta, sem som;
+    ///   • limite mudou (supervisão estendeu ou reduziu): informa e recomeça os avisos com o novo limite;
+    ///   • fim da pausa: fecha a janela (e informa, se foi a supervisão que encerrou).
     class RegrasPausa
     {
-        string pausaAtual;
+        string pausaAtual, motivoAtual;
+        int? limiteAtual;
+        DateTime desdeAtual;
         bool avisouFim;
         DateTime ultimoEstouroUtc = DateTime.MinValue;
+
+        public static string Saudacao(Estado e)
+        {
+            return "Prezado(a) " + (e == null || string.IsNullOrEmpty(e.Operador) ? "colaborador(a)" : e.Operador) + ", ";
+        }
+
+        static string Minutos(int n) { return n + (n == 1 ? " minuto" : " minutos"); }
 
         public Decisao Decidir(Estado e, DateTime agoraServidor, DateTime agoraLocalUtc, string notaConexao)
         {
@@ -710,144 +903,247 @@ namespace LigaZap
             {
                 if (pausaAtual == null) return Decisao.Nada;
                 pausaAtual = null;
+                if (e != null && e.EncerradaEm.HasValue && e.EncerradaEm.Value >= desdeAtual)
+                {
+                    return new Decisao(AcaoAlerta.EncerradaSupervisao, "Pausa encerrada pela supervisão",
+                        Saudacao(e) + "sua pausa (" + (e.EncerradaMotivo ?? motivoAtual) + ") foi encerrada pela supervisão" +
+                        (string.IsNullOrEmpty(e.EncerradaPor) ? "" : " (" + e.EncerradaPor + ")") + " às " + Hora(e.EncerradaEm.Value) +
+                        ". Você está disponível para novos atendimentos no LigaZap.");
+                }
                 return new Decisao(AcaoAlerta.Encerrou, null, null);
             }
             string chave = e.Desde.Value.Ticks.ToString(CultureInfo.InvariantCulture);
+            DateTime? fimPrevisto = e.LimiteMin.HasValue ? e.Desde.Value.AddMinutes(e.LimiteMin.Value) : (DateTime?)null;
             if (pausaAtual != chave)
             {
                 pausaAtual = chave;
+                motivoAtual = e.Motivo;
+                desdeAtual = e.Desde.Value;
+                limiteAtual = e.LimiteMin;
                 avisouFim = false;
                 ultimoEstouroUtc = DateTime.MinValue;
                 if (agoraServidor - e.Desde.Value < TimeSpan.FromMinutes(3))
                 {
-                    string ate = e.LimiteMin.HasValue
-                        ? "Limite de " + e.LimiteMin.Value + " min (até as " + Hora(e.Desde.Value.AddMinutes(e.LimiteMin.Value)) + ")."
-                        : "Sem limite de tempo.";
-                    return new Decisao(AcaoAlerta.Inicio, "Pausa iniciada: " + e.Motivo, ate + " Este alerta avisa quando estiver acabando.");
+                    string retorno = fimPrevisto.HasValue
+                        ? "O retorno está previsto para as " + Hora(fimPrevisto.Value) + " (" + Minutos(e.LimiteMin.Value) + ")."
+                        : "Esta pausa não tem limite de tempo definido.";
+                    Decisao di = new Decisao(AcaoAlerta.Inicio, "Pausa iniciada: " + e.Motivo,
+                        Saudacao(e) + "sua pausa (" + e.Motivo + ") foi registrada às " + Hora(e.Desde.Value) + ". " + retorno +
+                        " Durante a pausa, você não receberá novos atendimentos.");
+                    di.Desde = e.Desde; di.Fim = fimPrevisto;
+                    return di;
                 }
             }
-            if (!e.LimiteMin.HasValue) return Decisao.Nada;
+            else if (limiteAtual != e.LimiteMin)
+            {
+                bool estendeu = e.LimiteMin.HasValue && (!limiteAtual.HasValue || e.LimiteMin.Value > limiteAtual.Value);
+                limiteAtual = e.LimiteMin;
+                avisouFim = false;
+                ultimoEstouroUtc = DateTime.MinValue;
+                string quem = string.IsNullOrEmpty(e.AjustadaPor) ? "a supervisão" : "a supervisão (" + e.AjustadaPor + ")";
+                Decisao da = new Decisao(AcaoAlerta.Ajustada,
+                    estendeu ? "Pausa estendida pela supervisão" : "Horário da pausa atualizado",
+                    Saudacao(e) + quem + " ajustou sua pausa (" + e.Motivo + ")" +
+                    (fimPrevisto.HasValue
+                        ? " para " + Minutos(e.LimiteMin.Value) + ". O novo horário de retorno é " + Hora(fimPrevisto.Value) + "."
+                        : ", que passa a não ter limite de tempo."));
+                da.Desde = e.Desde; da.Fim = fimPrevisto;
+                return da;
+            }
+            if (!fimPrevisto.HasValue) return Decisao.Nada;
 
-            DateTime fim = e.Desde.Value.AddMinutes(e.LimiteMin.Value);
+            DateTime fim = fimPrevisto.Value;
             TimeSpan resta = fim - agoraServidor;
             if (!avisouFim && resta > TimeSpan.Zero && resta <= TimeSpan.FromMinutes(e.AvisoAntesMin) && e.LimiteMin.Value > e.AvisoAntesMin)
             {
                 avisouFim = true;
                 int min = (int)Math.Ceiling(resta.TotalMinutes);
-                return new Decisao(AcaoAlerta.AvisoFim, "Sua pausa termina em " + min + " min",
-                    e.Motivo + ": limite de " + e.LimiteMin.Value + " min, até as " + Hora(fim) + ". " +
-                    "Termine o que está fazendo e volte ao LigaZap." + notaConexao);
+                Decisao df = new Decisao(AcaoAlerta.AvisoFim, "Sua pausa termina em " + Minutos(min),
+                    Saudacao(e) + "sua pausa (" + e.Motivo + ") se encerra às " + Hora(fim) + ". " +
+                    "Pedimos que se prepare para retornar ao atendimento no horário previsto." + notaConexao);
+                df.Desde = e.Desde; df.Fim = fim;
+                return df;
             }
             if (resta > TimeSpan.Zero) return Decisao.Nada;
 
             avisouFim = true;
             int excedido = (int)Math.Floor(-resta.TotalMinutes);
-            string titulo = excedido < 1 ? "Sua pausa acabou" : "Pausa excedida há " + excedido + " min";
-            string texto = e.Motivo + ": o limite de " + e.LimiteMin.Value + " min acabou às " + Hora(fim) + ". " +
-                           "Volte ao LigaZap e fique disponível. A supervisão vê as pausas que passam do tempo." + notaConexao;
+            string titulo = excedido < 1 ? "Tempo de pausa encerrado" : "Pausa excedida em " + Minutos(excedido);
+            string texto = Saudacao(e) + "o tempo previsto para a sua pausa (" + e.Motivo + ") encerrou-se às " + Hora(fim) + ". " +
+                           "Solicitamos o retorno imediato ao LigaZap. O tempo excedente fica registrado e é acompanhado pela supervisão." + notaConexao;
+            Decisao de = new Decisao(AcaoAlerta.AtualizarEstouro, titulo, texto);
+            de.Desde = e.Desde; de.Fim = fim;
             if (ultimoEstouroUtc == DateTime.MinValue || agoraLocalUtc - ultimoEstouroUtc >= TimeSpan.FromMinutes(e.RepetirMin))
             {
                 ultimoEstouroUtc = agoraLocalUtc;
-                return new Decisao(AcaoAlerta.Estouro, titulo, texto);
+                de.Acao = AcaoAlerta.Estouro;
             }
-            return new Decisao(AcaoAlerta.AtualizarEstouro, titulo, texto);
+            return de;
         }
 
         static string Hora(DateTime utc) { return utc.ToLocalTime().ToString("HH:mm"); }
     }
 
-    // ------------------------------------------------------------------ janela de alerta (na frente de tudo)
-    class JanelaAlerta : Form
+    // ------------------------------------------------------------------ visual dos alertas
+    /// Cores de cada tipo de aviso: degradê do cabeçalho, cor de destaque e fundo suave.
+    class Tema
     {
-        [StructLayout(LayoutKind.Sequential)]
-        struct FLASHWINFO { public uint cbSize; public IntPtr hwnd; public uint dwFlags; public uint uCount; public uint dwTimeout; }
-        [DllImport("user32.dll")] static extern bool FlashWindowEx(ref FLASHWINFO pwfi);
+        public Color Inicio, Fim, Destaque, Suave;
+        public string Glifo;
 
-        public string Categoria;
-        readonly Label lblTitulo, lblTexto;
-        readonly Panel faixa;
-        readonly System.Windows.Forms.Timer pisca;
-        int piscadas;
-        Color corForte, corClara;
-        static SoundPlayer som;
-
-        public JanelaAlerta(string painel)
+        public static Tema De(string tipo)
         {
-            Text = "LigaZap - Alerta de pausa";
-            Icon = Programa.Icone();
-            TopMost = true;
-            ShowInTaskbar = true;
-            FormBorderStyle = FormBorderStyle.FixedDialog;
-            MaximizeBox = false; MinimizeBox = false;
-            StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(560, 270);
-            BackColor = Color.White;
-            Font = new Font("Segoe UI", 10f);
-
-            faixa = new Panel(); faixa.Dock = DockStyle.Left; faixa.Width = 14;
-            lblTitulo = new Label();
-            lblTitulo.Font = new Font("Segoe UI", 17f, FontStyle.Bold);
-            lblTitulo.SetBounds(34, 22, 506, 64);
-            lblTexto = new Label();
-            lblTexto.Font = new Font("Segoe UI", 10.5f);
-            lblTexto.SetBounds(34, 88, 506, 120);
-
-            Button abrir = new Button();
-            abrir.Text = "Abrir o LigaZap";
-            abrir.SetBounds(270, 218, 150, 36);
-            abrir.Click += delegate { Programa.AbrirPainel(painel); Close(); };
-            Button ok = new Button();
-            ok.Text = "Entendi";
-            ok.SetBounds(430, 218, 110, 36);
-            ok.Click += delegate { Close(); };
-            Controls.Add(lblTitulo); Controls.Add(lblTexto); Controls.Add(abrir); Controls.Add(ok); Controls.Add(faixa);
-            AcceptButton = abrir;
-            CancelButton = ok;
-
-            pisca = new System.Windows.Forms.Timer();
-            pisca.Interval = 500;
-            pisca.Tick += delegate
+            switch (tipo)
             {
-                piscadas++;
-                BackColor = piscadas % 2 == 0 ? Color.White : corClara;
-                if (piscadas >= 16) { pisca.Stop(); BackColor = corClara; }
-            };
+                case "previa":   return Novo("#0B3B4F", "#0E7C86", "#0E7C86", "#E6F4F5", "relogio");
+                case "escala":   return Novo("#0B5D57", "#14A38B", "#0F8B78", "#E7F6F2", "relogio");
+                case "aviso":    return Novo("#8A3B05", "#E58A0B", "#C2650A", "#FDF3E3", "ampulheta");
+                case "perigo":   return Novo("#7F1020", "#DC2F3E", "#C81E33", "#FDECEE", "alerta");
+                case "sucesso":  return Novo("#0D5B3A", "#1FA968", "#15874F", "#E8F7EF", "check");
+                case "lembrete": return Novo("#1D2F6F", "#3D6BE0", "#2F57C7", "#ECF1FD", "sino");
+                default:         return Novo("#1F2D3D", "#4A6178", "#3B5168", "#EEF2F6", "info");
+            }
         }
 
-        public void Atualizar(string tipo, string titulo, string texto, bool chamarAtencao)
+        static Tema Novo(string a, string b, string c, string d, string g)
         {
-            bool perigo = tipo == "perigo";
-            corForte = perigo ? Color.FromArgb(220, 38, 38) : Color.FromArgb(217, 119, 6);
-            corClara = perigo ? Color.FromArgb(254, 226, 226) : Color.FromArgb(254, 243, 199);
-            faixa.BackColor = corForte;
-            lblTitulo.ForeColor = perigo ? Color.FromArgb(153, 27, 27) : Color.FromArgb(146, 64, 14);
-            lblTitulo.Text = titulo;
-            lblTexto.Text = texto;
-            if (!chamarAtencao) return;
-            BackColor = corClara;
-            piscadas = 0;
-            pisca.Start();
-            Tocar(perigo ? 2 : 1);
+            return new Tema { Inicio = ColorTranslator.FromHtml(a), Fim = ColorTranslator.FromHtml(b),
+                              Destaque = ColorTranslator.FromHtml(c), Suave = ColorTranslator.FromHtml(d), Glifo = g };
         }
 
-        public void Trazer()
+        public static readonly Color Texto = ColorTranslator.FromHtml("#1E293B");
+        public static readonly Color TextoSuave = ColorTranslator.FromHtml("#64748B");
+        public static readonly Color Linha = ColorTranslator.FromHtml("#E2E8F0");
+        public static readonly Color Coral = ColorTranslator.FromHtml("#F26B5B");   // cor do ícone do LigaZap
+
+        public static Font Fonte(float tamanho, FontStyle estilo)
         {
-            if (!Visible) Show();
-            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
-            TopMost = false; TopMost = true; // reforça o "sempre na frente"
-            BringToFront();
-            Activate();
+            try { return new Font("Segoe UI", tamanho, estilo); } catch { return new Font(FontFamily.GenericSansSerif, tamanho, estilo); }
+        }
+        public static Font FonteNumeros(float tamanho)
+        {
+            try { return new Font("Segoe UI Semibold", tamanho, FontStyle.Bold); } catch { return Fonte(tamanho, FontStyle.Bold); }
+        }
+    }
+
+    static class Desenho
+    {
+        public static GraphicsPath Arredondado(RectangleF r, float raio)
+        {
+            GraphicsPath p = new GraphicsPath();
+            float d = Math.Min(raio * 2, Math.Min(r.Width, r.Height));
+            if (d <= 0.5f) { p.AddRectangle(r); return p; }
+            p.AddArc(r.X, r.Y, d, d, 180, 90);
+            p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            p.CloseFigure();
+            return p;
+        }
+
+        public static Color Misturar(Color a, Color b, double t)
+        {
+            t = Math.Max(0, Math.Min(1, t));
+            return Color.FromArgb((int)(a.R + (b.R - a.R) * t), (int)(a.G + (b.G - a.G) * t), (int)(a.B + (b.B - a.B) * t));
+        }
+
+        /// Selo do LigaZap: balão circular coral com a cruz branca (mesmo desenho do ícone).
+        public static void Logo(Graphics g, RectangleF r)
+        {
+            using (SolidBrush b = new SolidBrush(Tema.Coral)) g.FillEllipse(b, r);
+            float t = r.Width * 0.16f, m = r.Width * 0.27f;
+            using (SolidBrush w = new SolidBrush(Color.White))
+            {
+                g.FillRectangle(w, r.X + r.Width / 2 - t / 2, r.Y + m, t, r.Height - 2 * m);
+                g.FillRectangle(w, r.X + m, r.Y + r.Height / 2 - t / 2, r.Width - 2 * m, t);
+            }
+        }
+
+        /// Ícones de traço (sem emoji): relógio, ampulheta, alerta, check, sino, info.
+        public static void Glifo(Graphics g, string nome, RectangleF r, Color cor, float espessura)
+        {
+            using (Pen p = new Pen(cor, espessura))
+            {
+                p.StartCap = p.EndCap = LineCap.Round; p.LineJoin = LineJoin.Round;
+                float cx = r.X + r.Width / 2, cy = r.Y + r.Height / 2, w = r.Width, h = r.Height;
+                switch (nome)
+                {
+                    case "relogio":
+                        g.DrawEllipse(p, r.X + w * 0.1f, r.Y + h * 0.1f, w * 0.8f, h * 0.8f);
+                        g.DrawLine(p, cx, cy, cx, r.Y + h * 0.3f);
+                        g.DrawLine(p, cx, cy, cx + w * 0.17f, cy + h * 0.1f);
+                        break;
+                    case "ampulheta":
+                        g.DrawLine(p, r.X + w * 0.22f, r.Y + h * 0.12f, r.X + w * 0.78f, r.Y + h * 0.12f);
+                        g.DrawLine(p, r.X + w * 0.22f, r.Y + h * 0.88f, r.X + w * 0.78f, r.Y + h * 0.88f);
+                        g.DrawLines(p, new PointF[] {
+                            new PointF(r.X + w * 0.3f, r.Y + h * 0.12f), new PointF(cx, cy), new PointF(r.X + w * 0.7f, r.Y + h * 0.88f) });
+                        g.DrawLines(p, new PointF[] {
+                            new PointF(r.X + w * 0.7f, r.Y + h * 0.12f), new PointF(cx, cy), new PointF(r.X + w * 0.3f, r.Y + h * 0.88f) });
+                        break;
+                    case "alerta":
+                        g.DrawPolygon(p, new PointF[] {
+                            new PointF(cx, r.Y + h * 0.1f), new PointF(r.X + w * 0.92f, r.Y + h * 0.86f), new PointF(r.X + w * 0.08f, r.Y + h * 0.86f) });
+                        g.DrawLine(p, cx, r.Y + h * 0.38f, cx, r.Y + h * 0.6f);
+                        g.DrawLine(p, cx, r.Y + h * 0.73f, cx, r.Y + h * 0.735f);
+                        break;
+                    case "check":
+                        g.DrawEllipse(p, r.X + w * 0.1f, r.Y + h * 0.1f, w * 0.8f, h * 0.8f);
+                        g.DrawLines(p, new PointF[] {
+                            new PointF(r.X + w * 0.32f, cy), new PointF(r.X + w * 0.45f, r.Y + h * 0.63f), new PointF(r.X + w * 0.69f, r.Y + h * 0.38f) });
+                        break;
+                    case "sino":
+                        g.DrawArc(p, r.X + w * 0.25f, r.Y + h * 0.14f, w * 0.5f, h * 0.6f, 180, 180);
+                        g.DrawLine(p, r.X + w * 0.25f, r.Y + h * 0.44f, r.X + w * 0.2f, r.Y + h * 0.72f);
+                        g.DrawLine(p, r.X + w * 0.75f, r.Y + h * 0.44f, r.X + w * 0.8f, r.Y + h * 0.72f);
+                        g.DrawLine(p, r.X + w * 0.14f, r.Y + h * 0.72f, r.X + w * 0.86f, r.Y + h * 0.72f);
+                        g.DrawArc(p, cx - w * 0.09f, r.Y + h * 0.74f, w * 0.18f, h * 0.14f, 0, 180);
+                        break;
+                    default:
+                        g.DrawEllipse(p, r.X + w * 0.1f, r.Y + h * 0.1f, w * 0.8f, h * 0.8f);
+                        g.DrawLine(p, cx, r.Y + h * 0.45f, cx, r.Y + h * 0.7f);
+                        g.DrawLine(p, cx, r.Y + h * 0.31f, cx, r.Y + h * 0.315f);
+                        break;
+                }
+            }
+        }
+
+        public static string Duracao(TimeSpan t)
+        {
+            if (t < TimeSpan.Zero) t = TimeSpan.Zero;
+            int s = (int)Math.Floor(t.TotalSeconds);
+            return s >= 3600
+                ? (s / 3600) + ":" + (s / 60 % 60).ToString("00") + ":" + (s % 60).ToString("00")
+                : (s / 60).ToString("00") + ":" + (s % 60).ToString("00");
+        }
+    }
+
+    static class Janelas
+    {
+        [DllImport("user32.dll")] static extern bool ReleaseCapture();
+        [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
+        [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int valor, int tamanho);
+
+        /// Arrasta a janela sem borda pelo cabeçalho.
+        public static void Arrastar(Form f)
+        {
+            try { ReleaseCapture(); SendMessage(f.Handle, 0xA1, (IntPtr)2, IntPtr.Zero); } catch { /* fora do Windows */ }
+        }
+
+        /// Windows 11: cantos arredondados com sombra nativa. Nos outros, recorta a janela (Region).
+        public static void Arredondar(Form f, int raio)
+        {
             try
             {
-                FLASHWINFO f = new FLASHWINFO();
-                f.cbSize = (uint)Marshal.SizeOf(typeof(FLASHWINFO));
-                f.hwnd = Handle; f.dwFlags = 3 | 12; // janela + barra de tarefas, até a pessoa olhar
-                FlashWindowEx(ref f);
+                int preferencia = 2; // DWMWCP_ROUND
+                if (DwmSetWindowAttribute(f.Handle, 33, ref preferencia, 4) == 0) { f.Region = null; return; }
             }
-            catch { /* fora do Windows (testes) */ }
+            catch { /* Windows 10 ou anterior, ou fora do Windows */ }
+            using (GraphicsPath p = Desenho.Arredondado(new RectangleF(0, 0, f.Width, f.Height), raio)) f.Region = new Region(p);
         }
 
-        static void Tocar(int vezes)
+        static SoundPlayer som;
+        public static void Tocar(int vezes)
         {
             try
             {
@@ -865,10 +1161,469 @@ namespace LigaZap
             }
             catch { SystemSounds.Exclamation.Play(); }
         }
+    }
+
+    /// Botão chapado e arredondado (principal = cor do aviso; secundário = contorno).
+    class BotaoPlano : Control
+    {
+        public bool Principal;
+        public Color Cor = Color.Teal;
+        bool sobre, pressionado;
+
+        public BotaoPlano()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint |
+                     ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor | ControlStyles.Selectable, true);
+            Cursor = Cursors.Hand;
+            Font = Tema.Fonte(10f, FontStyle.Bold);
+            Height = 40;
+            TabStop = true;
+        }
+
+        public int LarguraIdeal() { return TextRenderer.MeasureText(Text, Font).Width + 40; }
+
+        protected override void OnMouseEnter(EventArgs e) { sobre = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { sobre = false; pressionado = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseDown(MouseEventArgs e) { pressionado = true; Invalidate(); base.OnMouseDown(e); }
+        protected override void OnMouseUp(MouseEventArgs e) { pressionado = false; Invalidate(); base.OnMouseUp(e); }
+        protected override void OnEnabledChanged(EventArgs e) { Invalidate(); base.OnEnabledChanged(e); }
+        protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+        protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Space || e.KeyCode == Keys.Enter) { OnClick(EventArgs.Empty); e.Handled = true; }
+            base.OnKeyDown(e);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(Parent != null ? Parent.BackColor : Color.White);
+            RectangleF r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+            Color fundo, borda, texto;
+            if (Principal)
+            {
+                fundo = pressionado ? Desenho.Misturar(Cor, Color.Black, 0.18) : sobre ? Desenho.Misturar(Cor, Color.Black, 0.08) : Cor;
+                borda = fundo; texto = Color.White;
+            }
+            else
+            {
+                fundo = pressionado ? ColorTranslator.FromHtml("#E2E8F0") : sobre ? ColorTranslator.FromHtml("#F1F5F9") : Color.White;
+                borda = ColorTranslator.FromHtml("#CBD5E1"); texto = Tema.Texto;
+            }
+            if (!Enabled) { fundo = Desenho.Misturar(fundo, Color.White, 0.45); texto = Desenho.Misturar(texto, Color.White, 0.4); }
+            using (GraphicsPath p = Desenho.Arredondado(r, 9))
+            {
+                using (SolidBrush b = new SolidBrush(fundo)) g.FillPath(b, p);
+                using (Pen pen = new Pen(borda, 1f)) g.DrawPath(pen, p);
+            }
+            if (Focused && ShowFocusCues)
+                using (GraphicsPath p = Desenho.Arredondado(new RectangleF(3, 3, Width - 7, Height - 7), 7))
+                using (Pen pen = new Pen(Principal ? Color.FromArgb(170, Color.White) : Cor, 1f) { DashStyle = DashStyle.Dot }) g.DrawPath(pen, p);
+            TextRenderer.DrawText(g, Text, Font, new Rectangle(0, 0, Width, Height), texto,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+        }
+    }
+
+    // ------------------------------------------------------------------ janela de alerta (na frente de tudo)
+    /// Janela sem borda, arredondada, com cabeçalho em degradê da cor do aviso, contagem ao vivo e barra de progresso.
+    /// Avisos de pausa excedida pulsam a borda; todos tocam o som do LigaZap e piscam na barra de tarefas.
+    class JanelaAlerta : Form
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        struct FLASHWINFO { public uint cbSize; public IntPtr hwnd; public uint dwFlags; public uint uCount; public uint dwTimeout; }
+        [DllImport("user32.dll")] static extern bool FlashWindowEx(ref FLASHWINFO pwfi);
+
+        const int Largura = 620, Cabecalho = 118, Margem = 30;
+        public string Categoria;
+        public Action<string, string> AoAcao;      // (botão, escala_id)
+        public bool SemAnimacao { get; set; }       // capturas de tela e testes
+
+        readonly Func<DateTime> agoraServidor;
+        readonly System.Windows.Forms.Timer tique;
+        readonly List<BotaoPlano> botoes = new List<BotaoPlano>();
+        readonly Font fSelo = Tema.Fonte(8.5f, FontStyle.Bold), fTitulo = Tema.Fonte(17f, FontStyle.Bold),
+                      fTexto = Tema.Fonte(10.5f, FontStyle.Regular), fNumero = Tema.FonteNumeros(26f),
+                      fRotulo = Tema.Fonte(9.5f, FontStyle.Regular), fRodape = Tema.Fonte(8.5f, FontStyle.Regular);
+        Apresentacao ap = new Apresentacao();
+        Tema tema = Tema.De("info");
+        string ocupado;
+        int fase, quadros;
+        Rectangle rTexto, rContagem, rFechar;
+        bool sobreFechar, mostradaUmaVez;
+
+        public JanelaAlerta(Func<DateTime> agora)
+        {
+            agoraServidor = agora;
+            Text = "LigaZap - Alerta de pausa";
+            Icon = Programa.Icone();
+            FormBorderStyle = FormBorderStyle.None;
+            TopMost = true;
+            ShowInTaskbar = true;
+            StartPosition = FormStartPosition.CenterScreen;
+            BackColor = Color.White;
+            KeyPreview = true;
+            DoubleBuffered = true;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            ClientSize = new Size(Largura, 360);
+
+            tique = new System.Windows.Forms.Timer();
+            tique.Interval = 40;
+            tique.Tick += delegate { Animar(); };
+        }
+
+        protected override CreateParams CreateParams
+        {
+            get { CreateParams cp = base.CreateParams; cp.ClassStyle |= 0x20000; return cp; } // CS_DROPSHADOW
+        }
+
+        public void Mostrar(Apresentacao a, bool chamarAtencao)
+        {
+            ap = a;
+            tema = Tema.De(a.Tipo);
+            ocupado = null;
+            Montar();
+            if (!chamarAtencao) { Invalidate(); return; }
+            if (!SemAnimacao) Opacity = 0;
+            fase = 0; quadros = 0;
+            Trazer();
+            tique.Start();
+            Janelas.Tocar(a.Tipo == "perigo" ? 2 : 1);
+        }
+
+        public void AtualizarTexto(string titulo, string texto)
+        {
+            ap.Titulo = titulo; ap.Texto = texto;
+            Montar();
+            Invalidate();
+        }
+
+        /// Enquanto o botão "Iniciar pausa agora"/"Adiar" conversa com o LigaZap.
+        public void Ocupado(bool sim, string texto)
+        {
+            ocupado = sim ? texto : null;
+            foreach (BotaoPlano b in botoes) b.Enabled = !sim;
+            Invalidate();
+        }
+
+        void Montar()
+        {
+            foreach (BotaoPlano b in botoes) { Controls.Remove(b); b.Dispose(); }
+            botoes.Clear();
+            int largTexto = Largura - 2 * Margem;
+            int hTexto = TextRenderer.MeasureText(ap.Texto ?? "", fTexto, new Size(largTexto, 1000), TextFormatFlags.WordBreak).Height;
+            int y = Cabecalho + 22;
+            rTexto = new Rectangle(Margem, y, largTexto, hTexto);
+            y += hTexto + 18;
+            if (ap.Alvo.HasValue) { rContagem = new Rectangle(Margem, y, largTexto, 78); y += 78 + 20; }
+            else rContagem = Rectangle.Empty;
+            y += 6; // linha divisória
+            int hBotoes = 40, x = Largura - Margem;
+            for (int i = ap.Botoes.Count - 1; i >= 0; i--)
+            {
+                string[] def = ap.Botoes[i];
+                BotaoPlano b = new BotaoPlano();
+                b.Text = def[1];
+                b.Principal = i == 0;
+                b.Cor = tema.Destaque;
+                b.Width = Math.Max(112, b.LarguraIdeal());
+                x -= b.Width;
+                b.Location = new Point(x, y + 14);
+                x -= 10;
+                string id = def[0], esc = ap.EscalaId;
+                b.Click += delegate
+                {
+                    if (id == "ok") { Close(); return; }
+                    if (AoAcao != null) AoAcao(id, esc); else Close();
+                };
+                botoes.Add(b);
+                Controls.Add(b);
+            }
+            botoes.Reverse();
+            if (botoes.Count > 0) AcceptButtonPrincipal(botoes[0]);
+            ClientSize = new Size(Largura, y + 14 + hBotoes + 22);
+            rFechar = new Rectangle(Largura - 46, 14, 30, 30);
+            if (IsHandleCreated) Janelas.Arredondar(this, 16);
+            if (Visible && !mostradaUmaVez) CenterToScreen();
+        }
+
+        void AcceptButtonPrincipal(BotaoPlano b) { b.TabIndex = 0; ActiveControl = b; }
+
+        public void Trazer()
+        {
+            if (!Visible) { Show(); mostradaUmaVez = true; }
+            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+            TopMost = false; TopMost = true; // reforça o "sempre na frente"
+            BringToFront();
+            Activate();
+            try
+            {
+                FLASHWINFO f = new FLASHWINFO();
+                f.cbSize = (uint)Marshal.SizeOf(typeof(FLASHWINFO));
+                f.hwnd = Handle; f.dwFlags = 3 | 12; // janela + barra de tarefas, até a pessoa olhar
+                FlashWindowEx(ref f);
+            }
+            catch { /* fora do Windows (testes) */ }
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            Janelas.Arredondar(this, 16);
+        }
+
+        void Animar()
+        {
+            quadros++;
+            if (Opacity < 1) Opacity = Math.Min(1, Opacity + 0.12);
+            fase = (fase + 1) % 50;                          // 2 s por ciclo de pulso
+            if (ap.Tipo == "perigo") Invalidate(new Rectangle(0, 0, Width, 4));
+            if (quadros % 5 == 0)                            // 5 vezes por segundo: contagem e barra
+            {
+                if (!rContagem.IsEmpty) Invalidate(rContagem);
+                if (ap.Tipo == "perigo") { Invalidate(new Rectangle(0, 0, 4, Height)); Invalidate(new Rectangle(Width - 4, 0, 4, Height)); Invalidate(new Rectangle(0, Height - 4, Width, 4)); }
+            }
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Escape) { Close(); e.Handled = true; }
+            base.OnKeyDown(e);
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            if (rFechar.Contains(e.Location)) { Close(); return; }
+            if (e.Button == MouseButtons.Left && e.Y < Cabecalho) Janelas.Arrastar(this);
+            base.OnMouseDown(e);
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            bool s = rFechar.Contains(e.Location);
+            if (s != sobreFechar) { sobreFechar = s; Invalidate(rFechar); Cursor = s ? Cursors.Hand : Cursors.Default; }
+            base.OnMouseMove(e);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+            g.Clear(Color.White);
+
+            // Cabeçalho em degradê, com um brilho diagonal discreto
+            Rectangle rc = new Rectangle(0, 0, Width, Cabecalho);
+            using (LinearGradientBrush b = new LinearGradientBrush(rc, tema.Inicio, tema.Fim, 12f)) g.FillRectangle(b, rc);
+            using (SolidBrush brilho = new SolidBrush(Color.FromArgb(18, Color.White)))
+            {
+                g.FillEllipse(brilho, Width - 210, -120, 300, 240);
+                g.FillEllipse(brilho, Width - 120, 30, 200, 160);
+            }
+
+            // Ícone do aviso num círculo branco
+            RectangleF ri = new RectangleF(Margem, 30, 58, 58);
+            using (SolidBrush b = new SolidBrush(Color.FromArgb(40, Color.Black))) g.FillEllipse(b, ri.X + 1, ri.Y + 3, ri.Width, ri.Height);
+            using (SolidBrush b = new SolidBrush(Color.White)) g.FillEllipse(b, ri);
+            Desenho.Glifo(g, tema.Glifo, new RectangleF(ri.X + 14, ri.Y + 14, 30, 30), tema.Destaque, 2.6f);
+
+            // Marca + selo do tipo
+            float xt = ri.Right + 18;
+            Desenho.Logo(g, new RectangleF(xt, 30, 14, 14));
+            TextRenderer.DrawText(g, "LIGAZAP  ·  " + (ap.Selo ?? "ALERTA"), fSelo, new Point((int)xt + 18, 29), Color.FromArgb(225, Color.White),
+                TextFormatFlags.NoPadding);
+            TextRenderer.DrawText(g, ap.Titulo ?? "", fTitulo, new Rectangle((int)xt - 2, 48, Width - (int)xt - 56, 60), Color.White,
+                TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+
+            // Fechar (×)
+            if (sobreFechar) using (SolidBrush b = new SolidBrush(Color.FromArgb(45, Color.White))) g.FillEllipse(b, rFechar);
+            using (Pen p = new Pen(Color.FromArgb(230, Color.White), 2f))
+            {
+                int c = 10;
+                g.DrawLine(p, rFechar.X + c, rFechar.Y + c, rFechar.Right - c, rFechar.Bottom - c);
+                g.DrawLine(p, rFechar.Right - c, rFechar.Y + c, rFechar.X + c, rFechar.Bottom - c);
+            }
+
+            // Mensagem formal
+            TextRenderer.DrawText(g, ap.Texto ?? "", fTexto, rTexto, Tema.Texto, TextFormatFlags.WordBreak | TextFormatFlags.NoPadding);
+
+            if (!rContagem.IsEmpty) DesenharContagem(g);
+
+            // Rodapé: linha, situação à esquerda, botões à direita
+            int yLinha = (botoes.Count > 0 ? botoes[0].Top : Height - 54) - 14;
+            using (Pen p = new Pen(Tema.Linha)) g.DrawLine(p, Margem, yLinha, Width - Margem, yLinha);
+            string rodape = ocupado ?? "Mantido sempre à frente das outras janelas";
+            int largRodape = (botoes.Count > 0 ? botoes[0].Left : Width - Margem) - Margem - 14;
+            if (largRodape >= 150 || (ocupado != null && largRodape >= 60))
+                TextRenderer.DrawText(g, rodape, fRodape, new Rectangle(Margem, yLinha + 14, largRodape, 40),
+                    ocupado != null ? tema.Destaque : Tema.TextoSuave, TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis);
+
+            // Borda (pulsa nos avisos de pausa excedida)
+            Color borda = Tema.Linha;
+            float esp = 1f;
+            if (ap.Tipo == "perigo")
+            {
+                double t = (Math.Sin(fase / 50.0 * 2 * Math.PI) + 1) / 2;
+                borda = Desenho.Misturar(tema.Destaque, Desenho.Misturar(tema.Destaque, Color.White, 0.65), t);
+                esp = 4f;
+            }
+            using (Pen p = new Pen(borda, esp))
+            using (GraphicsPath gp = Desenho.Arredondado(new RectangleF(esp / 2, esp / 2, Width - esp, Height - esp), 16))
+                g.DrawPath(p, gp);
+        }
+
+        void DesenharContagem(Graphics g)
+        {
+            DateTime agora = agoraServidor();
+            TimeSpan resta = ap.Alvo.Value - agora;
+            bool depois = resta <= TimeSpan.Zero;
+            Color cor = tema.Destaque;
+            RectangleF r = rContagem;
+            using (GraphicsPath p = Desenho.Arredondado(r, 12))
+            {
+                using (SolidBrush b = new SolidBrush(tema.Suave)) g.FillPath(b, p);
+                using (Pen pen = new Pen(Color.FromArgb(40, tema.Destaque))) g.DrawPath(pen, p);
+            }
+            string numero = depois ? (ap.ContaExcedido || ap.RotuloDepois != null ? "+" + Desenho.Duracao(-resta) : "00:00") : Desenho.Duracao(resta);
+            string rotulo = depois ? (ap.RotuloDepois ?? "horário atingido") : (ap.RotuloAntes ?? "restantes");
+            Size tn = TextRenderer.MeasureText(numero, fNumero);
+            TextRenderer.DrawText(g, numero, fNumero, new Point((int)r.X + 18, (int)(r.Y + (r.Height - tn.Height) / 2)), cor, TextFormatFlags.NoPadding);
+            int xr = (int)r.X + 18 + Math.Max(tn.Width, 120) + 20;
+            int lr = (int)r.Right - 20 - xr;
+            string horario = (ap.Tipo == "aviso" || ap.Tipo == "perigo" ? "Retorno previsto às " : ap.Tipo == "escala" ? "Programada para as " : "Início previsto às ")
+                             + ap.Alvo.Value.ToLocalTime().ToString("HH:mm");
+            TextRenderer.DrawText(g, rotulo, fRotulo, new Rectangle(xr, (int)r.Y + 14, lr, 20), Tema.Texto, TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+            TextRenderer.DrawText(g, horario, fRodape, new Rectangle(xr, (int)r.Y + 34, lr, 18), Tema.TextoSuave, TextFormatFlags.NoPadding);
+
+            // Barra: quanto do tempo já passou (cheia e na cor forte quando excede)
+            double frac = 1;
+            if (ap.Base.HasValue && ap.Alvo.Value > ap.Base.Value)
+                frac = (agora - ap.Base.Value).TotalSeconds / (ap.Alvo.Value - ap.Base.Value).TotalSeconds;
+            frac = Math.Max(0, Math.Min(1, frac));
+            RectangleF trilho = new RectangleF(xr, r.Y + 56, lr, 7);
+            using (GraphicsPath p = Desenho.Arredondado(trilho, 3.5f))
+            using (SolidBrush b = new SolidBrush(Color.FromArgb(38, tema.Destaque))) g.FillPath(b, p);
+            if (frac > 0.01)
+            {
+                RectangleF cheio = new RectangleF(trilho.X, trilho.Y, (float)(trilho.Width * frac), trilho.Height);
+                using (GraphicsPath p = Desenho.Arredondado(cheio, 3.5f))
+                using (LinearGradientBrush b = new LinearGradientBrush(new RectangleF(trilho.X - 1, trilho.Y, trilho.Width + 2, trilho.Height), tema.Fim, tema.Destaque, 0f))
+                    g.FillPath(b, p);
+            }
+        }
 
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
-            pisca.Stop();
+            tique.Stop();
+            base.OnFormClosed(e);
+        }
+    }
+
+    // ------------------------------------------------------------------ aviso discreto no canto da tela
+    /// Para informações que não exigem ação (pausa registrada, ajuste da supervisão, resultado de um botão):
+    /// aparece no canto inferior direito sem roubar o foco e some sozinho em 14 s (para enquanto o mouse está em cima).
+    class JanelaAviso : Form
+    {
+        const int Largura = 430;
+        public Action AoClicar;
+        public bool SemAnimacao { get; set; }
+        readonly System.Windows.Forms.Timer tique;
+        readonly Font fSelo = Tema.Fonte(8f, FontStyle.Bold), fTitulo = Tema.Fonte(12f, FontStyle.Bold), fTexto = Tema.Fonte(9.5f, FontStyle.Regular);
+        Apresentacao ap = new Apresentacao();
+        Tema tema = Tema.De("info");
+        int restante;
+        Rectangle rFechar, rTexto;
+
+        public JanelaAviso()
+        {
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            TopMost = true;
+            StartPosition = FormStartPosition.Manual;
+            BackColor = Color.White;
+            DoubleBuffered = true;
+            Cursor = Cursors.Hand;
+            tique = new System.Windows.Forms.Timer();
+            tique.Interval = 40;
+            tique.Tick += delegate
+            {
+                if (Opacity < 1) Opacity = Math.Min(1, Opacity + 0.1);
+                if (ClientRectangle.Contains(PointToClient(MousePosition))) return;
+                restante -= tique.Interval;
+                if (restante <= 0) { tique.Stop(); Close(); }
+                else if (restante % 200 < tique.Interval) Invalidate(new Rectangle(0, Height - 4, Width, 4));
+            };
+        }
+
+        protected override bool ShowWithoutActivation { get { return true; } }
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                CreateParams cp = base.CreateParams;
+                cp.ClassStyle |= 0x20000;                 // sombra
+                cp.ExStyle |= 0x80 | 0x8;                 // fora do Alt+Tab, sempre na frente
+                return cp;
+            }
+        }
+
+        public void Mostrar(Apresentacao a)
+        {
+            ap = a;
+            tema = Tema.De(a.Tipo);
+            int largTexto = Largura - 84 - 22;
+            int h = TextRenderer.MeasureText(a.Texto ?? "", fTexto, new Size(largTexto, 600), TextFormatFlags.WordBreak).Height;
+            rTexto = new Rectangle(84, 62, largTexto, h);
+            ClientSize = new Size(Largura, Math.Max(112, 62 + h + 22));
+            rFechar = new Rectangle(Largura - 34, 10, 24, 24);
+            Rectangle area = Screen.PrimaryScreen.WorkingArea;
+            Location = new Point(area.Right - Width - 18, area.Bottom - Height - 18);
+            restante = 14000;
+            if (!SemAnimacao && !Visible) Opacity = 0;
+            if (!Visible) Show();
+            Janelas.Arredondar(this, 14);
+            Invalidate();
+            tique.Start();
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            if (!rFechar.Contains(e.Location) && AoClicar != null) AoClicar();
+            Close();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(Color.White);
+            using (LinearGradientBrush b = new LinearGradientBrush(new Rectangle(0, 0, 6, Height), tema.Fim, tema.Inicio, 90f))
+                g.FillRectangle(b, 0, 0, 6, Height);
+            RectangleF ri = new RectangleF(24, 22, 44, 44);
+            using (SolidBrush b = new SolidBrush(tema.Suave)) g.FillEllipse(b, ri);
+            Desenho.Glifo(g, tema.Glifo, new RectangleF(ri.X + 10, ri.Y + 10, 24, 24), tema.Destaque, 2.2f);
+            Desenho.Logo(g, new RectangleF(84, 19, 11, 11));
+            TextRenderer.DrawText(g, "LIGAZAP  ·  " + (ap.Selo ?? "AVISO"), fSelo, new Point(99, 17), tema.Destaque, TextFormatFlags.NoPadding);
+            TextRenderer.DrawText(g, ap.Titulo ?? "", fTitulo, new Rectangle(83, 34, Width - 83 - 40, 24), Tema.Texto,
+                TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+            TextRenderer.DrawText(g, ap.Texto ?? "", fTexto, rTexto, Tema.TextoSuave, TextFormatFlags.WordBreak | TextFormatFlags.NoPadding);
+            using (Pen p = new Pen(Tema.TextoSuave, 1.6f))
+            {
+                int c = 7;
+                g.DrawLine(p, rFechar.X + c, rFechar.Y + c, rFechar.Right - c, rFechar.Bottom - c);
+                g.DrawLine(p, rFechar.Right - c, rFechar.Y + c, rFechar.X + c, rFechar.Bottom - c);
+            }
+            // Tempo até sumir
+            float frac = Math.Max(0, restante / 14000f);
+            using (SolidBrush b = new SolidBrush(Color.FromArgb(70, tema.Destaque))) g.FillRectangle(b, 6, Height - 3, (Width - 6) * frac, 3);
+            using (Pen p = new Pen(Tema.Linha))
+            using (GraphicsPath gp = Desenho.Arredondado(new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), 14)) g.DrawPath(p, gp);
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            tique.Stop();
             base.OnFormClosed(e);
         }
     }

@@ -1724,3 +1724,24 @@ textarea.int-json { resize: vertical; }
 .agente-ponto { width: .6rem; height: .6rem; border-radius: 999px; background: rgb(var(--cor-suave) / .5); flex-shrink: 0; }
 .agente-ponto.on { background: rgb(var(--cor-destaque)); box-shadow: 0 0 0 3px rgb(var(--cor-destaque) / .2); }
 .sup-desktop { color: rgb(var(--cor-destaque)); }
+
+/* Pausas: controle do gestor (estender/encerrar), situação do alerta no computador e edição da escala */
+.monitor-controles { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .45rem; }
+.monitor-controles .btn-sm { padding: .25rem .6rem; font-size: .75rem; }
+.selo-agente { display: inline-flex; align-items: center; gap: .25rem; font-size: .68rem; font-weight: 600; padding: .05rem .45rem;
+  border-radius: 999px; white-space: nowrap; }
+.selo-agente.ok { background: rgb(var(--cor-destaque) / .12); color: rgb(var(--cor-destaque-forte)); }
+.selo-agente.aviso { background: rgb(var(--cor-alerta) / .14); color: rgb(var(--cor-alerta)); }
+.selo-agente.perigo { background: rgb(var(--cor-perigo) / .12); color: rgb(var(--cor-perigo)); }
+.escala-item .escala-editar:hover { background: rgb(var(--cor-destaque) / .15); color: rgb(var(--cor-destaque-forte)); }
+.escala-item.escala-editando { padding: .3rem .4rem .3rem .7rem; border-radius: 10px; flex-wrap: wrap;
+  background: rgb(var(--cor-destaque) / .08); outline: 1px solid rgb(var(--cor-destaque) / .35); }
+.escala-item.escala-editando input[type="time"] { width: 6.5rem; }
+.escala-item.escala-editando input[type="number"] { width: 5rem; }
+.escala-item.escala-editando .btn { width: auto; height: auto; border-radius: 8px; font-size: .72rem; padding: .25rem .6rem; }
+.escala-item.escala-editando .btn-primario:hover { background: rgb(var(--cor-destaque-forte)); color: rgb(var(--texto-no-destaque)); }
+.escala-item .escala-dispensa { width: auto; height: auto; font-size: .68rem; color: rgb(var(--cor-alerta)); }
+.escala-item .escala-dispensa.dispensada { color: rgb(var(--cor-suave)); }
+.escala-item.escala-editando .btn-primario { color: rgb(var(--texto-no-destaque)); }
+.escala-item.escala-editando .btn-secundario { color: rgb(var(--cor-texto)); }
+.escala-item.escala-editando .btn-secundario:hover { background: rgb(var(--cor-elevado)); color: rgb(var(--cor-texto)); }

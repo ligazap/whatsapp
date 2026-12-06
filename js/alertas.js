@@ -1,10 +1,9 @@
 /**
  * alertas.js
  * Alertas que ficam na tela até a pessoa fechar (diferente do toast, que some sozinho).
- * Usados nos lembretes das anotações e nos avisos de pausa. Cada alerta pode tocar som,
- * mostrar notificação na área de trabalho e ter um botão de ação.
- * Com o alerta de pausa no computador ativo (LigaZap-Alerta-Pausa.exe), quem toca e abre a janela por cima
- * de tudo é ele: aqui os avisos de pausa e lembretes ficam só na tela, sem som e sem notificação do sistema.
+ * Usados nos lembretes e no alerta do gestor (alguém passou do tempo de pausa). Os avisos da PRÓPRIA pausa
+ * não passam por aqui: são só do LigaZap-Alerta-Pausa.exe. Cada alerta pode tocar som, mostrar notificação na
+ * área de trabalho e ter um botão de ação. Com o .exe ativo, os lembretes ficam só na tela (ele toca e mostra).
  */
 import { escaparHtml, tocarNotificacao, tocarAlertaPausa, icone as svgIcone, temIcone } from './utils.js';
 import { notificar } from './notificacoes.js';
@@ -48,7 +47,7 @@ function caixa() {
  */
 export function mostrarAlerta({ id, titulo, texto = '', tipo = 'info', acao, som = true, desktop = true, corpoDesktop, tagDesktop }) {
   fecharAlerta(id);
-  if (som === 'pausa' && agenteCuida()) { som = false; desktop = false; }
+  if (som === 'pausa' && !String(id).startsWith('pausa-gestor') && agenteCuida()) { som = false; desktop = false; }
   const icone = svgIcone({ info: 'info', aviso: 'alarme', perigo: 'alerta', sucesso: 'check_circulo' }[tipo] ?? 'info', 'w-6 h-6');
   if (acao) acoes.set(id, acao.fn);
   caixa().insertAdjacentHTML('beforeend', `

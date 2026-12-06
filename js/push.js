@@ -1,6 +1,6 @@
 /**
  * push.js
- * Alertas de pausa com o LigaZap fechado (Web Push) e instalação como aplicativo.
+ * Lembretes com o LigaZap fechado (Web Push) e instalação como aplicativo. Os avisos de pausa são do alerta no computador.
  *   • ativar(): pede a permissão, registra o sw.js e inscreve este navegador (RPC salvar_inscricao_push);
  *   • o backend envia "Hora da sua pausa", "faltam 5 minutos" e "pausa estourada" no horário certo,
  *     e o sw.js mostra a notificação do sistema, que fica na tela até clicar;
