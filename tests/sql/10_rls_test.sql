@@ -1092,6 +1092,13 @@ select teste.ok('tela de entrada guarda só campos conhecidos, sem quebra de lin
      and jsonb_array_length(dados -> 'cartoes') = 1 and jsonb_array_length(dados -> 'recursos') = 3
      and empresa_nome = 'Loja B' and ativa
    from public.fornecedor_marcas() where chave = 'loja-b'));
+select teste.ok('tela de entrada aceita logo PNG, boas-vindas, suporte e rodapé',
+  (select dados ->> 'logo' = 'data:image/png;base64,iVBORw0KGgo=' and dados ->> 'boasVindas' = 'Olá, equipe'
+     and dados ->> 'suporte' = 'Ramal 2000' and dados ->> 'rodape' = 'Clínica X'
+   from (select public.fornecedor_salvar_marca('loja-b', :'emp_b_forn', '{"organizacao":"Loja B","logo":"data:image/png;base64,iVBORw0KGgo=","boasVindas":"Olá, equipe","suporte":"Ramal 2000","rodape":"Clínica X"}') as dados) x));
+select teste.falha('logo SVG é recusada', $$select public.fornecedor_salvar_marca('loja-b', null, '{"organizacao":"X","logo":"data:image/svg+xml;base64,PHN2Zz4="}')$$, 'Logo inválida');
+select teste.falha('logo que não é imagem é recusada', $$select public.fornecedor_salvar_marca('loja-b', null, '{"organizacao":"X","logo":"javascript:alert(1)"}')$$, 'Logo inválida');
+select teste.falha('logo grande demais é recusada', format($$select public.fornecedor_salvar_marca('loja-b', null, '{"organizacao":"X","logo":"data:image/png;base64,%s"}')$$, repeat('A', 150000)), 'Logo inválida');
 select teste.passa('fornecedor desativa a tela de entrada', $$select public.fornecedor_salvar_marca('loja-b', null, '{"organizacao":"Loja B"}', false)$$);
 reset role;
 select teste.ok('backend lê só telas de entrada ativas', public.marca_publica('loja-b') is null and public.marca_publica('nao-existe') is null);

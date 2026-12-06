@@ -81,6 +81,9 @@ O LigaZap é vendido por **licença**: **não existe auto-cadastro**. Todo acess
   site). O endereço `https://ligazap.github.io/whatsapp/?empresa=<endereço>` mostra a identidade do cliente e o navegador lembra
   a escolha; sem `?empresa=`, aparece a tela neutra do LigaZap. O login lê os textos pelo backend (`/api/marca`), então o banco
   continua sem acesso anônimo. As marcas embutidas em `js/marcas.js` (padrão e Liga) valem quando o banco não tem o endereço.
+  Cada tela aceita **logo** (PNG, JPG ou WebP, reduzida no navegador), boas-vindas, contato de suporte e rodapé. O editor mostra
+  uma **prévia ao vivo** e, ao salvar, a próxima abertura do login já mostra a versão nova (sem cache na CDN, com ETag).
+  O ícone discreto no canto do login leva ao Painel do fornecedor.
   Os convites gerados já incluem a marca.
 - **Implantar um cliente novo (Meta, canal, equipe e validação):** [`docs/manual/IMPLANTACAO.md`](docs/manual/IMPLANTACAO.md).
 - **Quem é fornecedor:** uma lista fora da API, que só o dono do banco altera (SQL Editor do Supabase):
@@ -89,7 +92,7 @@ O LigaZap é vendido por **licença**: **não existe auto-cadastro**. Todo acess
 - **Convite da equipe:** o admin abre ⚙️ **Configurações → Usuários e convites**, informa o e-mail e a função e recebe um **link**.
   O link vale por **7 dias**, é de **uso único** e só funciona com o **mesmo e-mail** do convite. O banco guarda apenas o *hash* do token.
 - **Desligar alguém:** Configurações → Usuários e convites → desmarcar **Acesso**. A pessoa perde o acesso na hora.
-- **Suspender um cliente:** Painel do fornecedor → Gerenciar → desmarcar **Acesso liberado**. Ninguém da empresa acessa mais nada e as automações dela param; os dados ficam guardados.
+- **Suspender um cliente:** Painel do fornecedor → Gerenciar → **Suspender acesso** (pede confirmação). Ninguém da empresa acessa mais nada e as automações dela param; os dados ficam guardados.
 
 ---
 

@@ -69,20 +69,27 @@ export async function obterSessao() {
   return data.session;
 }
 
-/** Use nas páginas protegidas: redireciona para o login se não houver sessão. */
-export async function exigirSessao() {
+/** Use nas páginas protegidas: redireciona para o login se não houver sessão (e volta para cá depois). */
+export async function exigirSessao(destino = null) {
   const sessao = await obterSessao();
   if (!sessao) {
-    location.replace('index.html');
+    location.replace(Object.hasOwn(DESTINOS, destino ?? '') ? `index.html?destino=${destino}` : 'index.html');
     return null;
   }
   return sessao;
 }
 
-/** Use na tela de login: se já estiver logado, vai direto para o painel. */
-export async function redirecionarSeLogado() {
+/**
+ * Páginas para onde o login pode mandar depois de entrar (?destino=). Lista fechada: nunca um
+ * endereço vindo da URL, para o link de login não virar um redirecionamento para fora do LigaZap.
+ */
+export const DESTINOS = { fornecedor: 'fornecedor.html', supervisao: 'supervisao.html' };
+export const paginaDestino = (nome) => (Object.hasOwn(DESTINOS, nome ?? '') ? DESTINOS[nome] : 'dashboard.html');
+
+/** Use na tela de login: se já estiver logado, vai direto para o painel (ou para o destino pedido). */
+export async function redirecionarSeLogado(destino = null) {
   const sessao = await obterSessao();
-  if (sessao) location.replace('dashboard.html');
+  if (sessao) location.replace(paginaDestino(destino));
 }
 
 /** Perfil de negócio do usuário logado (nome, função, status…). */

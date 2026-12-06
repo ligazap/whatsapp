@@ -1418,13 +1418,17 @@ export async function handlerAgentePausa(req, res) {
 // ---------------------------------------------------------------------------------------------
 // Tela de entrada por empresa (/api/marca?chave=liga). Público de propósito: são os textos que o
 // login mostra antes de alguém entrar. O banco segue sem acesso anônimo: quem lê é este backend,
-// pela RPC marca_publica (só service_role). Resposta curta, só texto, com cache na CDN da Vercel.
+// pela RPC marca_publica (só service_role).
+// Atualização instantânea: nada fica em cache na CDN. O navegador guarda a resposta com um ETag
+// (hash do conteúdo) e pergunta de novo a cada abertura do login; sem mudança, a resposta é um 304
+// vazio. O login mostra na hora a última versão que tem e troca se o servidor mandar outra.
 // ---------------------------------------------------------------------------------------------
 const FORMATO_CHAVE_MARCA = /^[a-z0-9-]{2,40}$/;
+const CACHE_MARCA = 'no-cache';
 
-export async function processarMarca({ method, url = '' }) {
+export async function processarMarca({ method, url = '', headers = {} }) {
   if (method === 'OPTIONS') return { status: 204, body: null, cache: 'public, max-age=86400' };
-  if (method !== 'GET') return { status: 405, body: { erro: 'metodo' }, cache: 'no-store' };
+  if (method !== 'GET' && method !== 'HEAD') return { status: 405, body: { erro: 'metodo' }, cache: 'no-store' };
   let chave = '';
   try { chave = String(new URL(url, 'http://local').searchParams.get('chave') ?? '').trim().toLowerCase(); } catch { /* url inválida */ }
   if (!FORMATO_CHAVE_MARCA.test(chave) || chave === 'padrao') {
@@ -1433,8 +1437,12 @@ export async function processarMarca({ method, url = '' }) {
   try {
     const { data, error } = await db().rpc('marca_publica', { p_chave: chave });
     if (error) throw new Error(error.message);
-    if (!data || typeof data !== 'object') return { status: 404, body: { erro: 'nao_encontrada' }, cache: 'public, max-age=60, s-maxage=60' };
-    return { status: 200, body: { chave, marca: data }, cache: 'public, max-age=300, s-maxage=300, stale-while-revalidate=86400' };
+    if (!data || typeof data !== 'object') return { status: 404, body: { erro: 'nao_encontrada' }, cache: CACHE_MARCA };
+    const body = { chave, marca: data };
+    const etag = `"${crypto.createHash('sha256').update(JSON.stringify(body)).digest('base64url').slice(0, 27)}"`;
+    const pedido = String(headers['if-none-match'] ?? '').split(',').map((x) => x.trim().replace(/^W\//, ''));
+    if (pedido.includes(etag)) return { status: 304, body: null, cache: CACHE_MARCA, etag };
+    return { status: 200, body, cache: CACHE_MARCA, etag };
   } catch (e) {
     console.warn('[marca] falhou:', e.message);
     return { status: 503, body: { erro: 'indisponivel' }, cache: 'no-store' };
@@ -1443,13 +1451,14 @@ export async function processarMarca({ method, url = '' }) {
 
 /** Rota da Vercel /api/marca (backend/api/marca.js). */
 export async function handlerMarca(req, res) {
-  const r = await processarMarca({ method: req.method, url: req.url });
+  const r = await processarMarca({ method: req.method, url: req.url, headers: req.headers });
   res.statusCode = r.status;
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Cache-Control', r.cache);
-  if (r.body === null) return res.end();
+  if (r.etag) res.setHeader('ETag', r.etag);
+  if (r.body === null || req.method === 'HEAD') return res.end();
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.end(JSON.stringify(r.body));
 }

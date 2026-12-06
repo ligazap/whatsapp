@@ -43,8 +43,10 @@ app.post('/agente-pausa', async (req, reply) => {
 });
 
 app.get('/marca', async (req, reply) => {
-  const r = await processarMarca({ method: 'GET', url: req.url });
-  return reply.code(r.status).header('Access-Control-Allow-Origin', '*').header('Cache-Control', r.cache).send(r.body);
+  const r = await processarMarca({ method: 'GET', url: req.url, headers: req.headers });
+  reply.code(r.status).header('Access-Control-Allow-Origin', '*').header('Cache-Control', r.cache);
+  if (r.etag) reply.header('ETag', r.etag);
+  return reply.send(r.body ?? '');
 });
 
 const porta = Number(process.env.PORT) || 3000;

@@ -33,19 +33,23 @@ Tempo típico: **1 a 3 dias úteis**, quase todo na Meta (verificação do núme
 
 ## 2. Criar a empresa (Painel do fornecedor)
 
-Menu do atendente → **Painel do fornecedor** (ou `fornecedor.html`).
+Menu do atendente → **Painel do fornecedor**, `fornecedor.html` ou o **ícone pequeno de prédio** no canto do login
+(entre com a sua conta de fornecedor e o painel abre direto).
 
 1. **Telas de entrada → Nova tela de entrada** (opcional, recomendado):
    - *Endereço*: curto, sem acento (ex.: `clinica-exemplo`). Vira `https://ligazap.github.io/whatsapp/?empresa=clinica-exemplo`.
-   - Preencha pelo menos o **nome da organização**; o que ficar vazio usa o texto padrão do LigaZap.
+   - Preencha pelo menos o **nome da organização**. Opcional: **logo** (PNG, JPG ou WebP; o painel reduz sozinho),
+     boas-vindas, **contato de suporte** e rodapé. O que ficar vazio usa o texto padrão do LigaZap (sem espaços em branco).
    - A conversa de exemplo é **fictícia**. Nunca use nome, telefone ou mensagem de paciente real.
-   - **Ver prévia** mostra a tela como o cliente verá. Mudanças valem na hora para quem abre pela primeira vez e em até
-     5 minutos para quem já tinha aberto o endereço.
-2. **Nova empresa cliente**: nome, e-mail do administrador, plano, licenças e a tela de entrada do convite.
+   - A **prévia ao vivo** ao lado (computador ou celular) muda a cada letra digitada, sem salvar nada.
+   - **Salvar** (ou Ctrl+S) publica na hora: a próxima abertura do login já mostra a versão nova, inclusive para quem
+     já tinha aberto o endereço antes.
+2. **Empresas → Nova empresa**: nome, e-mail do administrador, plano, licenças e a tela de entrada do convite. Sem tela
+   ainda? O resultado oferece **Criar tela de entrada** já com o nome da empresa.
 3. Copie o **link do convite** (vale **14 dias**, só funciona com aquele e-mail e não aparece de novo) e mande ao
    administrador. Venceu? *Gerenciar → Novo convite de administrador*.
-4. Em *Gerenciar*, preencha **Licença válida até**. Atenção: a data **não bloqueia sozinha**; para cortar o acesso,
-   desmarque *Acesso liberado* (os dados ficam guardados).
+4. Em *Gerenciar → Contrato*, preencha **Válida até**. Atenção: a data **não bloqueia sozinha**; para cortar o acesso,
+   use **Suspender acesso** (os dados ficam guardados). A lista marca quem está *vencendo* (30 dias) ou *vencida*.
 
 ## 3. Ligar o número do cliente ao LigaZap (Meta)
 
@@ -136,7 +140,7 @@ Os manuais [do gestor e administrador](GESTOR.md) e [do atendente](ATENDENTE.md)
 
 - **Mensalmente:** confira no Painel do fornecedor usuários × licenças, atendimentos e a validade; emita a cobrança.
 - **Mais atendentes:** *Gerenciar → Licenças*. Não dá para reduzir abaixo do que já está em uso.
-- **Inadimplência ou fim do contrato:** desmarque *Acesso liberado*. Ao encerrar de vez, combine com o cliente a
+- **Inadimplência ou fim do contrato:** *Gerenciar → Suspender acesso*. Ao encerrar de vez, combine com o cliente a
   exportação dos dados (LGPD) antes de apagar.
 - **Troca de responsável:** novo convite de administrador no Painel do fornecedor.
 - **Token:** gire o token do usuário do sistema se ele vazar ou alguém sair da sua equipe; o administrador grava o novo em *Canais*.

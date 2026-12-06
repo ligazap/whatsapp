@@ -31,7 +31,7 @@
 
       <header class="lz-topo">
         <div class="flex items-center gap-3">
-          <img class="logo-marca" src="img/ligazap.svg" alt="" width="40" height="40" />
+          <img class="logo-marca" src="img/ligazap.svg" alt="" width="40" height="40" data-marca-logo />
           <div class="leading-tight">
             <span class="block text-base font-semibold" data-nome-produto>LigaZap</span>
             <span class="block text-[11px] uppercase tracking-[.14em] text-white/55" data-marca="organizacao"></span>
@@ -74,16 +74,16 @@
       </div>
 
       <footer class="lz-rodape">
-        <span>© <span id="ano"></span> <span data-marca="rodape"></span><span data-nome-produto>LigaZap</span></span>
-        <span>Integração oficial com a WhatsApp Business Cloud API</span>
+        <span>© <span id="ano"></span> <span data-marca="assinatura"></span><span data-nome-produto>LigaZap</span></span>
+        <span data-marca="rodape"></span>
       </footer>
     </section>
 
     <!-- Formulários -->
-    <section class="login-form flex items-center justify-center p-6 sm:p-10">
+    <section class="login-form relative flex items-center justify-center p-6 sm:p-10">
       <div class="w-full max-w-sm">
         <div class="flex items-center gap-3 mb-8 lg:hidden">
-          <img class="logo-marca" src="img/ligazap.svg" alt="" width="40" height="40" />
+          <img class="logo-marca" src="img/ligazap.svg" alt="" width="40" height="40" data-marca-logo />
           <div class="leading-tight">
             <span class="block text-lg font-semibold" data-nome-produto>LigaZap</span>
             <span class="block text-xs text-suave"><span data-marca="selo"></span> · <span data-marca="organizacao"></span></span>
@@ -96,9 +96,15 @@
 
         <!-- Login -->
         <form id="form-login" class="space-y-4" data-tela="login">
+          <!-- Entrada do fornecedor (ícone discreto no canto): mesmo formulário, destino = Painel do fornecedor -->
+          <div id="modo-fornecedor" class="lz-modo-fornecedor hidden" role="status">
+            <span data-icone="predio" data-icone-classe="w-4 h-4"></span>
+            <span class="flex-1 min-w-0"><b>Painel do fornecedor</b><small>Entre com a sua conta de fornecedor do LigaZap.</small></span>
+            <button type="button" id="btn-sair-fornecedor" class="link text-xs whitespace-nowrap">Voltar ao login</button>
+          </div>
           <div class="mb-7">
             <p class="lz-form-selo"><span class="lz-ponto" aria-hidden="true"></span>Ambiente seguro</p>
-            <h2 class="text-[1.7rem] font-bold tracking-tight">Bem-vindo(a) de volta</h2>
+            <h2 class="text-[1.7rem] font-bold tracking-tight" data-marca="boasVindas">Bem-vindo(a) de volta</h2>
             <p class="text-sm text-suave mt-1" data-marca="formulario"></p>
           </div>
           <div>
@@ -116,6 +122,7 @@
           <button type="submit" class="btn btn-primario w-full justify-center py-2.5 lz-botao">Entrar</button>
           <p class="text-sm text-suave text-center">Primeiro acesso? Use o <b>link de convite</b> enviado pelo administrador da sua equipe.</p>
           <p class="lz-aviso-seguro"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>Acesso restrito a colaboradores autorizados. As ações no sistema ficam registradas, conforme a LGPD.</p>
+          <p class="lz-suporte hidden" data-marca-bloco="suporte"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg><span data-marca="suporte"></span></p>
         </form>
 
         <!-- Cadastro -->
@@ -174,6 +181,9 @@
           <button type="submit" class="btn btn-primario w-full justify-center py-2.5">Salvar e entrar</button>
         </form>
       </div>
+      <button type="button" id="btn-acesso-fornecedor" class="lz-fornecedor" title="Painel do fornecedor" aria-label="Entrar no Painel do fornecedor">
+        <span data-icone="predio" data-icone-classe="w-4 h-4"></span>
+      </button>
     </section>
   </div>
 

@@ -108,7 +108,7 @@ avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy co
 
 ### Testes (rode antes de todo commit que mexa no código)
 ```bash
-tests/sql/run.sh                 # banco: 361 de segurança + 416 de integração (Postgres local do hook)
+tests/sql/run.sh                 # banco: 365 de segurança + 416 de integração (Postgres local do hook)
 cd backend && npm test           # webhook + conector: 81 testes, com Supabase falso e Meta simulada
 ```
 O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem.
@@ -350,8 +350,18 @@ select jobname, schedule, active from cron.job;
   (fora da API; chave, `empresa_id` opcional, `dados` jsonb, `ativa`), gravada pelo Painel do fornecedor → Telas de entrada (RPCs
   `fornecedor_marcas`/`fornecedor_salvar_marca`/`fornecedor_apagar_marca`; `privado.fn_marca_limpa` guarda só os campos conhecidos,
   sem caracteres de controle e com tamanho máximo). O login lê por `GET /api/marca?chave=` no backend (RPC `marca_publica`, só
-  service_role; cache de 5 min na CDN; `connect-src` do `index.html` inclui o backend), com cache em `ligazap.marca.dados`; `&previa=1`
-  lê sem cache e não muda a marca lembrada. Campo vazio = texto da "padrao". `MARCAS` embutidas (padrao, liga) valem quando o banco
+  service_role; `connect-src` do `index.html` inclui o backend). **Atualização imediata** (dez/2026): `/api/marca` responde com
+  `Cache-Control: no-cache` + ETag (sha256 do corpo) e 304 quando nada mudou; o login desenha na hora com o cache `ligazap.marca.dados`,
+  revalida em segundo plano e reaplica se mudou (chave nova sem cache espera até 2,5 s). `&previa=1` (dentro do iframe do fornecedor)
+  não lê o banco nem lembra a marca: recebe o rascunho por `postMessage` (`ligazap-marca`, mesma origem, só da janela pai) a cada tecla.
+  Campos: organização, títulos, `boasVindas`, `suporte` (bloco some se vazio), `rodape` e `logo` (data URL PNG/JPEG/WebP, sem SVG,
+  ≤ 150 mil caracteres, validada em `fn_marca_limpa` e em `logoValida`; o painel reduz para até 400×120 px).
+  **Ícone do fornecedor** discreto em todo login (`#btn-acesso-fornecedor`): liga o modo `?destino=fornecedor` (faixa "Painel do
+  fornecedor"); depois do login, `paginaDestino` só aceita a lista fechada `DESTINOS` de `js/auth.js` (sem redirecionamento aberto);
+  `exigirSessao(destino)` devolve ao login com o destino. **Painel do fornecedor reformulado** (`fornecedor.html` + `js/fornecedor.js`):
+  indicadores, abas Empresas/Telas de entrada/Planos/Registro com contadores, busca e filtro de situação (ativa/vencendo/vencida/
+  suspensa), janela "Gerenciar" (uso, contrato, tela de entrada, convite, suspender com confirmação) e editor de tela com prévia ao
+  vivo (computador/celular), alterações não salvas e Ctrl+S. Campo vazio = texto da "padrao". `MARCAS` embutidas (padrao, liga) valem quando o banco
   não tem a chave ou o backend não responde. Guia de venda e implantação: `docs/manual/IMPLANTACAO.md`.
 - ✅ Opt-out (`contatos.opt_out_em`/`opt_out_origem`): mensagem inteira "SAIR"/"PARAR"/"STOP"/"descadastrar"/"não quero receber"
   (sem acento/pontuação; "CANCELAR" fica de fora porque costuma ser "cancelar a consulta") marca o contato, responde com

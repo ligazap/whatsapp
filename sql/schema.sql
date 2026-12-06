@@ -3503,7 +3503,7 @@ create or replace function privado.fn_marca_limpa(p jsonb)
 returns jsonb language plpgsql immutable set search_path = '' as $$
 declare
   v_campos constant jsonb := '{"nome":40,"organizacao":80,"selo":60,"sobretitulo":90,"titulo":80,"destaque":60,
-    "texto":400,"formulario":160,"emailExemplo":80}';
+    "texto":400,"formulario":160,"emailExemplo":80,"boasVindas":60,"suporte":200,"rodape":120}';
   v_chat constant jsonb := '{"canal":60,"equipe":40,"protocolo":12,"cliente1":200,"autor":60,"resposta":240,
     "cliente2":200,"sistema":100}';
   r jsonb := '{}'; c jsonb := '{}'; lista jsonb; k text; v text; v2 text; item jsonb;
@@ -3537,6 +3537,13 @@ begin
       if v is not null and v2 is not null then lista := lista || jsonb_build_array(jsonb_build_object('titulo', v, 'texto', v2)); end if;
     end loop;
     if jsonb_array_length(lista) > 0 then r := r || jsonb_build_object('recursos', lista); end if;
+  end if;
+  -- Logo: só imagem PNG, JPEG ou WebP já reduzida no navegador (data URL). SVG fica de fora (pode conter script).
+  if jsonb_typeof(p -> 'logo') = 'string' and p ->> 'logo' <> '' then
+    if p ->> 'logo' !~ '^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$' or char_length(p ->> 'logo') > 150000 then
+      raise exception 'Logo inválida: use PNG, JPG ou WebP de até 100 KB.' using errcode = '22023';
+    end if;
+    r := r || jsonb_build_object('logo', p ->> 'logo');
   end if;
   if r ->> 'organizacao' is null then
     raise exception 'Informe o nome da organização (aparece no topo da tela de entrada).' using errcode = '22023';

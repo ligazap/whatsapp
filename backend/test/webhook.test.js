@@ -953,7 +953,15 @@ test('tela de entrada: devolve os textos com cache; inexistente = 404; falha = 5
   assert.equal(r.status, 200);
   assert.deepEqual(r.body, { chave: 'clinica-exemplo', marca: { organizacao: 'Clínica Exemplo' } });
   assert.equal(recebido.p_chave, 'clinica-exemplo');
-  assert.match(r.cache, /max-age=300/);
+  assert.equal(r.cache, 'no-cache', 'sem cache na CDN: a mudança aparece na próxima abertura');
+  assert.match(r.etag, /^"[A-Za-z0-9_-]{27}"$/);
+  const r304 = await processarMarca({ method: 'GET', url: '/api/marca?chave=clinica-exemplo', headers: { 'if-none-match': `W/${r.etag}` } });
+  assert.equal(r304.status, 304, 'sem mudança, o navegador revalida e recebe 304 vazio');
+  assert.equal(r304.body, null);
+  db.rpcRespostas = { marca_publica: () => ({ organizacao: 'Clínica Exemplo 2' }) };
+  const mudou = await processarMarca({ method: 'GET', url: '/api/marca?chave=clinica-exemplo', headers: { 'if-none-match': r.etag } });
+  assert.equal(mudou.status, 200, 'depois de salvar no painel, o ETag muda e o texto novo vem na hora');
+  assert.notEqual(mudou.etag, r.etag);
   db.rpcRespostas = { marca_publica: null };
   r = await processarMarca({ method: 'GET', url: '/api/marca?chave=sumiu' });
   assert.equal(r.status, 404);

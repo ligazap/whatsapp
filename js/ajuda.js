@@ -78,6 +78,10 @@ const TOPICOS = [
 
 /** O que mudou, da mais nova para a mais antiga. `versao` precisa ser única e crescente. */
 export const NOVIDADES = [
+  { versao: '2026.12.06-7', data: '06/12/2026', titulo: 'Tela de entrada com a cara de cada empresa', itens: [
+    'O login de cada empresa pode ter <b>logo</b>, boas-vindas, contato de <b>suporte</b> e rodapé próprios.',
+    'Mudanças na tela de entrada aparecem na <b>próxima abertura</b> do login, sem esperar.',
+  ] },
   { versao: '2026.12.06-6', data: '06/12/2026', titulo: 'Sons novos e alerta de pausa no horário exato', itens: [
     'Sons próprios para cada alerta: <b>pausa</b> (sino), <b>lembrete</b> (marimba) e <b>aviso</b> urgente (bipes). Ouça em Configurações → Minhas preferências.',
     'O <b>supervisor</b> agora monta e edita a escala de pausas dos operadores.',

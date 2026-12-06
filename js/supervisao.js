@@ -127,7 +127,7 @@ function relogio() {
 }
 
 async function iniciar() {
-  if (!(await exigirSessao())) return;
+  if (!(await exigirSessao('supervisao'))) return;
   const perfil = await obterPerfil().catch(() => null);
   $('sup-empresa').textContent = perfil?.empresa?.nome ?? '';
   const telaCheia = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.());

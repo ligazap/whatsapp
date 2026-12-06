@@ -3,8 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <!-- Mesma CSP do painel. Ao trocar de projeto Supabase, atualize connect-src (ver README). -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https://lcrypjoyqcjriplgoawh.supabase.co wss://lcrypjoyqcjriplgoawh.supabase.co; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <!-- Mesma CSP do painel. Ao trocar de projeto Supabase, atualize connect-src (ver README).
+       frame-src 'self': a prévia da tela de entrada é o próprio index.html num iframe. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https://lcrypjoyqcjriplgoawh.supabase.co wss://lcrypjoyqcjriplgoawh.supabase.co; frame-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <meta name="referrer" content="same-origin" />
   <meta name="robots" content="noindex" />
   <title>LigaZap · Fornecedor</title>
@@ -24,12 +25,13 @@
         <p class="text-xs text-suave truncate">Empresas clientes do LigaZap · <span id="forn-quem"></span></p></div>
     </div>
     <div class="flex items-center gap-2">
+      <a href="index.html" class="btn btn-secundario btn-sm" title="Abrir a tela de login padrão">Ver login</a>
       <a href="dashboard.html" class="btn btn-secundario btn-sm">Voltar ao atendimento</a>
     </div>
   </header>
 
   <main class="forn-corpo">
-    <div id="forn-carregando" class="flex justify-center py-16"><div class="spinner"></div></div>
+    <div id="forn-carregando" class="flex flex-col items-center gap-3 py-16 text-sm text-suave"><div class="spinner"></div>Carregando o painel…</div>
 
     <section id="forn-restrito" class="config-bloco max-w-lg mx-auto text-center hidden">
       <h2 class="text-base font-semibold mb-1">Acesso restrito</h2>
@@ -37,49 +39,70 @@
       <a href="dashboard.html" class="btn btn-primario btn-sm mt-3">Ir para o atendimento</a>
     </section>
 
+    <section id="forn-falha" class="config-bloco max-w-lg mx-auto text-center hidden" role="alert">
+      <h2 class="text-base font-semibold mb-1">Não foi possível carregar</h2>
+      <p id="forn-falha-texto" class="text-sm text-suave"></p>
+      <button type="button" id="btn-forn-tentar" class="btn btn-primario btn-sm mt-3">Tentar de novo</button>
+    </section>
+
     <div id="forn-conteudo" class="hidden space-y-4">
       <div id="forn-indicadores" class="forn-indicadores"></div>
 
-      <div class="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_22rem] gap-4 items-start">
-        <section class="config-bloco min-w-0">
-          <div class="config-bloco-topo flex flex-wrap items-end justify-between gap-2">
-            <div><h5>Empresas clientes</h5><p>Dados de cadastro e números de uso. Conversas e pacientes nunca aparecem aqui.</p></div>
-            <input id="forn-busca" type="search" class="campo campo-sm w-full sm:w-56" placeholder="Buscar empresa" aria-label="Buscar empresa" />
-          </div>
-          <div class="overflow-x-auto">
-            <table class="forn-tabela">
-              <thead><tr><th>Empresa</th><th>Plano</th><th class="num">Licenças</th><th class="num">Valor/mês</th><th class="num">Atend. 30 dias</th><th>Último acesso</th><th>Situação</th><th></th></tr></thead>
-              <tbody id="forn-lista"></tbody>
-            </table>
-          </div>
-        </section>
+      <nav class="forn-abas" role="tablist" aria-label="Seções do painel">
+        <button type="button" role="tab" class="forn-aba" data-aba="empresas" aria-selected="true">Empresas <span class="forn-contagem" data-contagem="empresas"></span></button>
+        <button type="button" role="tab" class="forn-aba" data-aba="marcas" aria-selected="false">Telas de entrada <span class="forn-contagem" data-contagem="marcas"></span></button>
+        <button type="button" role="tab" class="forn-aba" data-aba="planos" aria-selected="false">Planos <span class="forn-contagem" data-contagem="planos"></span></button>
+        <button type="button" role="tab" class="forn-aba" data-aba="registro" aria-selected="false">Registro</button>
+      </nav>
 
-        <div class="space-y-4">
-          <section class="config-bloco">
-            <div class="config-bloco-topo"><h5>Nova empresa cliente</h5><p>Cria a empresa e o convite do primeiro administrador, válido por 14 dias. Envie o link para essa pessoa.</p></div>
-            <form id="form-forn-empresa" class="space-y-2">
-              <div><label class="rotulo" for="forn-nome">Nome da empresa</label><input id="forn-nome" class="campo campo-sm" maxlength="120" required /></div>
-              <div><label class="rotulo" for="forn-email">E-mail do administrador</label><input id="forn-email" type="email" class="campo campo-sm" maxlength="200" required /></div>
-              <div class="grid grid-cols-2 gap-2">
-                <div><label class="rotulo" for="forn-plano">Plano</label><select id="forn-plano" class="campo campo-sm"></select></div>
-                <div><label class="rotulo" for="forn-licencas">Licenças</label><input id="forn-licencas" type="number" min="1" max="10000" class="campo campo-sm" placeholder="sem limite" /></div>
-              </div>
-              <p id="forn-valor-novo" class="dica"></p>
-              <div><label class="rotulo" for="forn-marca">Tela de entrada do convite</label><select id="forn-marca" class="campo campo-sm"></select>
-                <p class="dica">Identidade mostrada no login. Crie uma nova em <b>Telas de entrada</b>, abaixo.</p></div>
-              <p id="erro-forn" class="erro hidden" role="alert"></p>
-              <button class="btn btn-primario btn-sm w-full">Criar empresa e convite</button>
-            </form>
-            <div id="forn-convite" class="forn-convite hidden">
-              <p class="text-sm font-semibold">Convite criado</p>
-              <p class="text-xs text-suave">Envie este link ao administrador. Ele só funciona com o e-mail informado e não aparece de novo.</p>
-              <div class="flex gap-2 mt-2"><input id="forn-link" class="campo campo-sm font-mono text-xs" readonly aria-label="Link do convite" />
-                <button type="button" id="btn-forn-copiar" class="btn btn-secundario btn-sm">Copiar</button></div>
-            </div>
+      <!-- Empresas -->
+      <section class="config-bloco forn-painel" role="tabpanel" data-painel="empresas">
+        <div class="forn-barra">
+          <div class="min-w-0"><h2 class="forn-titulo">Empresas clientes</h2>
+            <p class="dica">Cadastro, contrato e uso. Conversas e pacientes nunca aparecem aqui.</p></div>
+          <div class="forn-barra-acoes">
+            <input id="forn-busca" type="search" class="campo campo-sm w-full sm:w-52" placeholder="Buscar empresa" aria-label="Buscar empresa" />
+            <select id="forn-filtro" class="campo campo-sm w-auto" aria-label="Filtrar por situação">
+              <option value="">Todas</option>
+              <option value="ativa">Ativas</option>
+              <option value="vencendo">Vencendo (15 dias)</option>
+              <option value="vencida">Contrato vencido</option>
+              <option value="suspensa">Suspensas</option>
+            </select>
+            <button type="button" id="btn-forn-nova" class="btn btn-primario btn-sm whitespace-nowrap"><span data-icone="mais" data-icone-classe="w-4 h-4"></span>Nova empresa</button>
+          </div>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="forn-tabela">
+            <thead><tr><th>Empresa</th><th>Tela de entrada</th><th>Plano</th><th class="num">Licenças</th><th class="num">Valor/mês</th><th class="num">Atend. 30 dias</th><th>Último acesso</th><th>Situação</th><th><span class="sr-only">Ações</span></th></tr></thead>
+            <tbody id="forn-lista"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Telas de entrada -->
+      <section class="config-bloco forn-painel hidden" role="tabpanel" data-painel="marcas">
+        <div class="forn-barra">
+          <div class="min-w-0"><h2 class="forn-titulo">Telas de entrada</h2>
+            <p class="dica">O login de cada cliente (<code>?empresa=endereço</code>): logo, textos e contato de suporte. Ao salvar, a próxima abertura do login já mostra a versão nova.</p></div>
+          <div class="forn-barra-acoes">
+            <input id="forn-busca-marca" type="search" class="campo campo-sm w-full sm:w-52" placeholder="Buscar tela" aria-label="Buscar tela de entrada" />
+            <button type="button" id="btn-forn-marca-nova" class="btn btn-primario btn-sm whitespace-nowrap"><span data-icone="mais" data-icone-classe="w-4 h-4"></span>Nova tela de entrada</button>
+          </div>
+        </div>
+        <div id="forn-marcas-lista" class="forn-marcas"></div>
+      </section>
+
+      <!-- Planos -->
+      <section class="forn-painel hidden" role="tabpanel" data-painel="planos">
+        <div class="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_22rem] gap-4 items-start">
+          <section class="config-bloco min-w-0">
+            <h2 class="forn-titulo">Planos</h2>
+            <p class="dica mb-3">Valor mensal = <b>valor fixo da empresa</b> + <b>valor por atendente</b> × licenças contratadas (sem limite: usuários ativos).</p>
+            <div id="forn-planos-lista"></div>
           </section>
           <section class="config-bloco">
-            <div class="config-bloco-topo"><h5>Planos</h5><p>Valor mensal = <b>valor fixo da empresa</b> + <b>valor por atendente</b> × licenças contratadas. Cada usuário ativo usa uma licença.</p></div>
-            <div id="forn-planos-lista" class="space-y-1 mb-3"></div>
+            <h3 id="forn-plano-titulo" class="text-sm font-semibold mb-2">Novo plano</h3>
             <form id="form-forn-plano" class="space-y-2">
               <input type="hidden" id="forn-plano-id" />
               <div><label class="rotulo" for="forn-plano-nome">Nome do plano</label><input id="forn-plano-nome" class="campo campo-sm" maxlength="40" required placeholder="Ex.: Profissional" /></div>
@@ -88,91 +111,196 @@
                 <div><label class="rotulo" for="forn-plano-atendente">Por atendente (R$/mês)</label><input id="forn-plano-atendente" type="number" min="0" step="0.01" class="campo campo-sm" required /></div>
               </div>
               <label class="flex items-center gap-2 text-sm"><input id="forn-plano-ativo" type="checkbox" class="w-4 h-4" checked /> Disponível para novas contratações</label>
+              <p id="erro-forn-plano" class="erro hidden" role="alert"></p>
               <div class="flex gap-2"><button class="btn btn-primario btn-sm flex-1" id="btn-forn-plano">Criar plano</button>
                 <button type="button" id="btn-forn-plano-cancelar" class="btn btn-secundario btn-sm hidden">Cancelar</button></div>
             </form>
           </section>
-          <section class="config-bloco">
-            <div class="config-bloco-topo"><h5>Telas de entrada</h5><p>Textos do login de cada cliente (<code>index.html?empresa=endereço</code>). Muda na hora, sem publicar o site. Só texto, nunca dados de pacientes.</p></div>
-            <div id="forn-marcas-lista" class="space-y-1 mb-3"></div>
-            <button type="button" id="btn-forn-marca-nova" class="btn btn-secundario btn-sm w-full">Nova tela de entrada</button>
-          </section>
-          <section class="config-bloco">
-            <div class="config-bloco-topo"><h5>Últimas ações</h5><p>Registro do que foi feito neste painel.</p></div>
-            <div id="forn-registros" class="space-y-1 max-h-[40vh] overflow-y-auto"></div>
-          </section>
         </div>
-      </div>
+      </section>
+
+      <!-- Registro -->
+      <section class="config-bloco forn-painel hidden" role="tabpanel" data-painel="registro">
+        <div class="forn-barra">
+          <div class="min-w-0"><h2 class="forn-titulo">Registro</h2><p class="dica">As últimas 200 ações feitas neste painel, por quem e quando.</p></div>
+          <div class="forn-barra-acoes"><input id="forn-busca-registro" type="search" class="campo campo-sm w-full sm:w-52" placeholder="Filtrar" aria-label="Filtrar registro" /></div>
+        </div>
+        <div id="forn-registros" class="forn-registros"></div>
+      </section>
     </div>
   </main>
 
-
-  <!-- Editar empresa -->
-  <div id="modal-forn-editar" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="titulo-forn-editar">
-    <div class="modal-caixa max-w-md">
+  <!-- Nova empresa -->
+  <div id="modal-forn-nova" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="titulo-forn-nova">
+    <div class="modal-caixa max-w-lg">
       <header class="modal-cabecalho">
-        <h3 id="titulo-forn-editar" class="text-base font-semibold">Empresa</h3>
+        <h3 id="titulo-forn-nova" class="text-base font-semibold">Nova empresa cliente</h3>
         <button type="button" class="btn-icone -mr-2 -mt-1" data-fechar-modal title="Fechar"><span data-icone="fechar"></span></button>
       </header>
-      <form id="form-forn-editar" class="modal-corpo space-y-3">
-        <div><label class="rotulo" for="forn-ed-nome">Nome</label><input id="forn-ed-nome" class="campo campo-sm" maxlength="120" required /></div>
+      <form id="form-forn-nova" class="modal-corpo space-y-3">
+        <p class="dica">Cria a empresa e o convite do primeiro administrador (vale 14 dias). Depois, envie o link para essa pessoa.</p>
+        <div><label class="rotulo" for="forn-nome">Nome da empresa</label><input id="forn-nome" class="campo campo-sm" maxlength="120" required /></div>
+        <div><label class="rotulo" for="forn-email">E-mail do administrador</label><input id="forn-email" type="email" class="campo campo-sm" maxlength="200" required placeholder="responsavel@cliente.com.br" /></div>
         <div class="grid grid-cols-2 gap-2">
-          <div class="col-span-2"><label class="rotulo" for="forn-ed-plano">Plano</label><select id="forn-ed-plano" class="campo campo-sm"></select></div>
-          <div><label class="rotulo" for="forn-ed-licencas">Licenças</label><input id="forn-ed-licencas" type="number" min="1" max="10000" class="campo campo-sm" placeholder="sem limite" /></div>
-          <div><label class="rotulo" for="forn-ed-ate">Licença válida até</label><input id="forn-ed-ate" type="date" class="campo campo-sm" /></div>
+          <div><label class="rotulo" for="forn-plano">Plano</label><select id="forn-plano" class="campo campo-sm"></select></div>
+          <div><label class="rotulo" for="forn-licencas">Licenças</label><input id="forn-licencas" type="number" min="1" max="10000" class="campo campo-sm" placeholder="sem limite" /></div>
         </div>
-        <p id="forn-ed-valor" class="dica"></p>
-        <label class="flex items-start gap-2 text-sm cursor-pointer">
-          <input id="forn-ed-ativa" type="checkbox" class="w-4 h-4 mt-0.5" />
-          <span><b>Acesso liberado</b><br /><small class="text-suave">Desmarcado, ninguém da empresa entra no LigaZap e as automações dela param. Os dados ficam guardados.</small></span>
-        </label>
-        <div class="border-t border-borda pt-3">
-          <label class="rotulo" for="forn-ed-convite">Novo convite de administrador</label>
-          <div class="flex gap-2"><input id="forn-ed-convite" type="email" class="campo campo-sm" placeholder="email@cliente.com" />
-            <button type="button" id="btn-forn-convidar" class="btn btn-secundario btn-sm whitespace-nowrap">Gerar link</button></div>
-          <select id="forn-ed-marca" class="campo campo-sm mt-2" aria-label="Tela de entrada do convite"></select>
-          <p class="dica">Para quando o primeiro convite venceu ou o cliente trocou de responsável.</p>
-        </div>
-        <p id="erro-forn-editar" class="erro hidden" role="alert"></p>
+        <p id="forn-valor-novo" class="dica"></p>
+        <div><label class="rotulo" for="forn-marca">Tela de entrada do convite</label><select id="forn-marca" class="campo campo-sm"></select>
+          <p class="dica">Ainda não tem? Depois de criar, use <b>Criar tela de entrada</b>.</p></div>
+        <p id="erro-forn-nova" class="erro hidden" role="alert"></p>
         <div class="flex justify-end gap-2">
           <button type="button" class="btn btn-secundario" data-fechar-modal>Cancelar</button>
-          <button class="btn btn-primario">Salvar</button>
+          <button class="btn btn-primario">Criar empresa e convite</button>
         </div>
       </form>
+      <div id="forn-nova-pronta" class="modal-corpo space-y-3 hidden">
+        <div class="forn-sucesso"><span data-icone="check_circulo" data-icone-classe="w-5 h-5"></span>
+          <div><b id="forn-nova-nome"></b><small>Empresa criada. Envie o link abaixo ao administrador: ele só funciona com o e-mail informado e não aparece de novo.</small></div></div>
+        <div data-link-convite></div>
+        <div class="flex flex-wrap justify-end gap-2">
+          <button type="button" id="btn-forn-nova-marca" class="btn btn-secundario">Criar tela de entrada</button>
+          <button type="button" class="btn btn-primario" data-fechar-modal>Concluir</button>
+        </div>
+      </div>
     </div>
   </div>
 
-  <!-- Tela de entrada (marca) -->
-  <div id="modal-forn-marca" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="titulo-forn-marca">
+  <!-- Gerenciar empresa -->
+  <div id="modal-forn-empresa" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="titulo-forn-empresa">
     <div class="modal-caixa max-w-2xl">
       <header class="modal-cabecalho">
-        <h3 id="titulo-forn-marca" class="text-base font-semibold">Tela de entrada</h3>
+        <div class="min-w-0"><h3 id="titulo-forn-empresa" class="text-base font-semibold truncate">Empresa</h3>
+          <p id="forn-emp-resumo" class="text-xs text-suave"></p></div>
         <button type="button" class="btn-icone -mr-2 -mt-1" data-fechar-modal title="Fechar"><span data-icone="fechar"></span></button>
       </header>
-      <form id="form-forn-marca" class="modal-corpo space-y-3" novalidate>
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          <div><label class="rotulo" for="forn-mc-chave">Endereço</label><input id="forn-mc-chave" class="campo campo-sm font-mono" maxlength="40" required placeholder="hospital-exemplo" autocomplete="off" />
-            <p class="dica" id="forn-mc-url"></p></div>
-          <div><label class="rotulo" for="forn-mc-empresa">Empresa cliente</label><select id="forn-mc-empresa" class="campo campo-sm"></select>
-            <p class="dica">Só para organizar a lista. Não muda quem pode entrar.</p></div>
+      <div class="modal-corpo space-y-4">
+        <div id="forn-emp-uso" class="forn-uso"></div>
+
+        <form id="form-forn-empresa" class="forn-secao space-y-3">
+          <h4>Contrato</h4>
+          <div><label class="rotulo" for="forn-ed-nome">Nome</label><input id="forn-ed-nome" class="campo campo-sm" maxlength="120" required /></div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <div><label class="rotulo" for="forn-ed-plano">Plano</label><select id="forn-ed-plano" class="campo campo-sm"></select></div>
+            <div><label class="rotulo" for="forn-ed-licencas">Licenças</label><input id="forn-ed-licencas" type="number" min="1" max="10000" class="campo campo-sm" placeholder="sem limite" /></div>
+            <div><label class="rotulo" for="forn-ed-ate">Válida até</label><input id="forn-ed-ate" type="date" class="campo campo-sm" /></div>
+          </div>
+          <p id="forn-ed-valor" class="dica"></p>
+          <p class="dica">A data de validade só registra o contrato: para cortar o acesso, use <b>Suspender acesso</b> abaixo.</p>
+          <p id="erro-forn-empresa" class="erro hidden" role="alert"></p>
+          <div class="flex justify-end"><button class="btn btn-primario btn-sm">Salvar contrato</button></div>
+        </form>
+
+        <section class="forn-secao">
+          <h4>Tela de entrada</h4>
+          <div id="forn-emp-marca"></div>
+        </section>
+
+        <section class="forn-secao space-y-2">
+          <h4>Novo convite de administrador</h4>
+          <p class="dica">Para quando o primeiro convite venceu ou o cliente trocou de responsável.</p>
+          <div class="grid grid-cols-1 sm:grid-cols-[1fr_12rem_auto] gap-2">
+            <input id="forn-ed-convite" type="email" class="campo campo-sm" placeholder="email@cliente.com.br" aria-label="E-mail do novo administrador" />
+            <select id="forn-ed-marca" class="campo campo-sm" aria-label="Tela de entrada do convite"></select>
+            <button type="button" id="btn-forn-convidar" class="btn btn-secundario btn-sm whitespace-nowrap">Gerar link</button>
+          </div>
+          <div id="forn-emp-convite"></div>
+        </section>
+
+        <section class="forn-secao forn-secao-perigo">
+          <h4>Acesso</h4>
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <p id="forn-emp-acesso" class="text-sm min-w-0 flex-1"></p>
+            <button type="button" id="btn-forn-acesso" class="btn btn-secundario btn-sm"></button>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <!-- Editor da tela de entrada, com prévia ao vivo -->
+  <div id="modal-forn-marca" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="titulo-forn-marca">
+    <div class="modal-caixa forn-editor-caixa">
+      <header class="modal-cabecalho">
+        <div class="min-w-0"><h3 id="titulo-forn-marca" class="text-base font-semibold truncate">Tela de entrada</h3>
+          <p id="forn-mc-estado" class="text-xs text-suave" aria-live="polite"></p></div>
+        <button type="button" class="btn-icone -mr-2 -mt-1" data-fechar-modal title="Fechar"><span data-icone="fechar"></span></button>
+      </header>
+      <form id="form-forn-marca" class="forn-editor" novalidate>
+        <div class="forn-editor-campos">
+          <div class="forn-secao space-y-2">
+            <h4>Endereço</h4>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div><label class="rotulo" for="forn-mc-chave">Endereço do login</label><input id="forn-mc-chave" class="campo campo-sm font-mono" maxlength="40" required placeholder="hospital-exemplo" autocomplete="off" /></div>
+              <div><label class="rotulo" for="forn-mc-empresa">Empresa cliente</label><select id="forn-mc-empresa" class="campo campo-sm"></select></div>
+            </div>
+            <p class="dica" id="forn-mc-url"></p>
+            <label class="flex items-center gap-2 text-sm cursor-pointer"><input id="forn-mc-ativa" type="checkbox" class="w-4 h-4" checked />
+              <span>Ativa <small class="text-suave">(desmarcada, o endereço mostra a tela padrão do LigaZap)</small></span></label>
+          </div>
+
+          <div class="forn-secao space-y-2">
+            <h4>Identidade</h4>
+            <div class="forn-logo">
+              <div id="forn-mc-logo-previa" class="forn-logo-previa"><img src="img/ligazap.svg" alt="" /></div>
+              <div class="min-w-0 space-y-1">
+                <div class="flex flex-wrap gap-2">
+                  <label class="btn btn-secundario btn-sm cursor-pointer">Escolher logo<input id="forn-mc-logo-arquivo" type="file" accept="image/png,image/jpeg,image/webp" class="sr-only" /></label>
+                  <button type="button" id="btn-forn-mc-logo-remover" class="btn btn-secundario btn-sm hidden">Remover</button>
+                </div>
+                <p class="dica">PNG, JPG ou WebP. É reduzida aqui no navegador (até 400 × 120 px) e aparece num selo claro. Sem logo, vale o ícone do LigaZap.</p>
+              </div>
+            </div>
+            <div data-grupo-campos="identidade" class="grid grid-cols-1 sm:grid-cols-2 gap-2"></div>
+          </div>
+
+          <div class="forn-secao space-y-2">
+            <h4>Formulário de entrada</h4>
+            <div data-grupo-campos="formulario" class="grid grid-cols-1 sm:grid-cols-2 gap-2"></div>
+          </div>
+
+          <div class="forn-secao space-y-2">
+            <h4>Apresentação (lado esquerdo)</h4>
+            <div data-grupo-campos="apresentacao" class="grid grid-cols-1 sm:grid-cols-2 gap-2"></div>
+          </div>
+
+          <details class="forn-secao">
+            <summary>Conversa de exemplo (fictícia)</summary>
+            <div data-grupo-campos="chat" class="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-2"></div>
+          </details>
+          <details class="forn-secao">
+            <summary>Cartões e recursos</summary>
+            <p class="dica mt-1">Todos vazios = os do LigaZap (em cinza). Preenchendo algum, aparecem só os preenchidos, com título e texto.</p>
+            <div data-grupo-campos="cartoes" class="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-2"></div>
+          </details>
+          <p class="dica">Campo vazio usa o texto padrão do LigaZap (aparece em cinza). Nunca use dados reais de pacientes.</p>
         </div>
-        <p class="dica">Campo vazio usa o texto da tela padrão do LigaZap (aparece em cinza). Use só a conversa de exemplo fictícia.</p>
-        <div id="forn-mc-campos" class="space-y-3"></div>
-        <label class="flex items-start gap-2 text-sm cursor-pointer">
-          <input id="forn-mc-ativa" type="checkbox" class="w-4 h-4 mt-0.5" checked />
-          <span><b>Ativa</b><br /><small class="text-suave">Desmarcada, o endereço mostra a tela padrão do LigaZap.</small></span>
-        </label>
-        <p id="erro-forn-marca" class="erro hidden" role="alert"></p>
-        <div class="flex flex-wrap justify-between gap-2">
-          <div class="flex gap-2">
+
+        <div class="forn-editor-previa">
+          <div class="flex items-center justify-between gap-2 mb-2">
+            <span class="text-xs font-semibold text-suave">Prévia ao vivo</span>
+            <div class="forn-alternar" role="group" aria-label="Tamanho da prévia">
+              <button type="button" data-tela-previa="computador" aria-pressed="true">Computador</button>
+              <button type="button" data-tela-previa="celular" aria-pressed="false">Celular</button>
+            </div>
+          </div>
+          <div id="forn-previa-moldura" class="forn-previa-moldura">
+            <iframe id="forn-previa" title="Prévia da tela de entrada" tabindex="-1"></iframe>
+          </div>
+        </div>
+
+        <footer class="forn-editor-rodape">
+          <p id="erro-forn-marca" class="erro hidden flex-1" role="alert"></p>
+          <div class="flex flex-wrap gap-2">
             <button type="button" id="btn-forn-mc-apagar" class="btn btn-secundario btn-sm text-red-600 hidden">Apagar</button>
-            <button type="button" id="btn-forn-mc-previa" class="btn btn-secundario btn-sm hidden">Ver prévia</button>
+            <button type="button" id="btn-forn-mc-copiar" class="btn btn-secundario btn-sm hidden">Copiar link</button>
+            <a id="btn-forn-mc-abrir" class="btn btn-secundario btn-sm hidden" target="_blank" rel="noopener">Abrir login</a>
           </div>
-          <div class="flex gap-2">
-            <button type="button" class="btn btn-secundario" data-fechar-modal>Cancelar</button>
-            <button class="btn btn-primario">Salvar</button>
+          <div class="flex gap-2 ml-auto">
+            <button type="button" class="btn btn-secundario btn-sm" data-fechar-modal>Fechar</button>
+            <button id="btn-forn-mc-salvar" class="btn btn-primario btn-sm" title="Ctrl+S">Salvar e publicar</button>
           </div>
-        </div>
+        </footer>
       </form>
     </div>
   </div>

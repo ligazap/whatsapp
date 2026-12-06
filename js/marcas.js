@@ -7,6 +7,10 @@
  * código). O login lê pelo backend (/api/marca, que usa a service_role), então o banco continua sem
  * nenhum acesso anônimo. Os blocos abaixo são as marcas embutidas: valem quando o banco não tem
  * a chave ou o backend não responde. Campos vazios no banco usam os textos da "padrao".
+ *
+ * Velocidade: a tela aparece na hora com a última versão guardada neste navegador e, em paralelo,
+ * pergunta ao backend se mudou (revalidação por ETag, sem cache na CDN). Salvou no Painel do
+ * fornecedor, a próxima abertura do login já mostra o texto novo.
  * NUNCA coloque aqui dados reais de pacientes ou clientes: a conversa de exemplo é fictícia.
  */
 export const MARCAS = {
@@ -37,6 +41,10 @@ export const MARCAS = {
     ],
     formulario: 'Acesse o painel de atendimento da sua empresa.',
     emailExemplo: 'voce@empresa.com.br',
+    boasVindas: 'Bem-vindo(a) de volta',
+    suporte: '',
+    rodape: 'Integração oficial com a WhatsApp Business Cloud API',
+    logo: '',
   },
 
   liga: {
@@ -66,13 +74,19 @@ export const MARCAS = {
     ],
     formulario: 'Entre na Central de Atendimento da Liga Contra o Câncer.',
     emailExemplo: 'nome@liga.org.br',
+    boasVindas: 'Bem-vindo(a) de volta',
+    suporte: '',
+    rodape: 'Integração oficial com a WhatsApp Business Cloud API',
+    logo: '',
   },
 };
 
 const CHAVE = 'ligazap.marca';
 const CACHE = 'ligazap.marca.dados';
 export const API_MARCA = 'https://whatsapp-ligazap.vercel.app/api/marca';
-const formatoValido = (k) => typeof k === 'string' && /^[a-z0-9-]{2,40}$/.test(k) && k !== 'padrao';
+export const formatoChave = (k) => typeof k === 'string' && /^[a-z0-9-]{2,40}$/.test(k) && k !== 'padrao';
+/** Logo aceita: imagem PNG, JPEG ou WebP em data URL (o banco confere o mesmo; SVG fica de fora). */
+export const logoValida = (v) => typeof v === 'string' && v.length <= 150000 && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(v);
 
 function lerArmazenado(nome) { try { return localStorage.getItem(nome); } catch { return null; } }
 function gravar(nome, valor) { try { if (valor == null) localStorage.removeItem(nome); else localStorage.setItem(nome, valor); } catch { /* sem armazenamento */ } }
@@ -86,62 +100,64 @@ export function chaveMarca(busca = location.search, { lembrar = true } = {}) {
   const daUrl = new URLSearchParams(busca).get('empresa');
   if (daUrl !== null) {
     const k = daUrl.trim().toLowerCase();
-    if (lembrar) gravar(CHAVE, formatoValido(k) ? k : null);
-    return formatoValido(k) ? k : null;
+    if (lembrar) gravar(CHAVE, formatoChave(k) ? k : null);
+    return formatoChave(k) ? k : null;
   }
   const salva = lerArmazenado(CHAVE);
-  return formatoValido(salva) ? salva : null;
+  return formatoChave(salva) ? salva : null;
 }
 
-/** Junta os textos do banco com os da "padrao" (campo vazio = texto neutro). */
+/** Junta os textos do banco com os da "padrao" (campo vazio = texto neutro do LigaZap). */
 export function montarMarca(dados) {
   const p = MARCAS.padrao;
   if (!dados || typeof dados !== 'object') return p;
   const texto = (v) => (typeof v === 'string' && v.trim() ? v : undefined);
   const r = { ...p, chat: { ...p.chat } };
-  for (const k of Object.keys(p)) if (typeof p[k] === 'string' && texto(dados[k])) r[k] = dados[k];
+  for (const k of Object.keys(p)) if (k !== 'logo' && typeof p[k] === 'string' && texto(dados[k])) r[k] = dados[k];
   for (const k of Object.keys(p.chat)) if (texto(dados.chat?.[k])) r.chat[k] = dados.chat[k];
   for (const k of ['cartoes', 'recursos']) {
     const lista = Array.isArray(dados[k]) ? dados[k].filter((x) => texto(x?.titulo) && texto(x?.texto)) : [];
     if (lista.length) r[k] = lista.map((x) => ({ titulo: x.titulo, texto: x.texto }));
   }
+  r.logo = logoValida(dados.logo) ? dados.logo : '';
   return r;
 }
 
-/** Marca sem esperar a rede: a última lida do banco (deste navegador), a embutida ou a padrão. */
+/** Marca sem esperar a rede: a última lida do banco (neste navegador), a embutida ou a padrão. */
 export function marcaImediata(chave) {
   if (!chave) return { marca: MARCAS.padrao, conhecida: true };
   try {
     const c = JSON.parse(lerArmazenado(CACHE) ?? 'null');
-    if (c?.chave === chave && c.dados) return { marca: montarMarca(c.dados), conhecida: true };
+    if (c?.chave === chave && c.dados) return { marca: montarMarca(c.dados), conhecida: true, assinatura: JSON.stringify(c.dados) };
   } catch { /* cache corrompido */ }
   if (Object.hasOwn(MARCAS, chave)) return { marca: MARCAS[chave], conhecida: true };
   return { marca: MARCAS.padrao, conhecida: false };
 }
 
 /**
- * Lê a marca no banco (pelo backend). Devolve a marca montada, ou null quando não há nada novo a
- * aplicar. Chave que não existe nem no banco nem embutida é esquecida (volta a "padrao").
- * `fresca` = sem cache da CDN (prévia logo depois de salvar no Painel do fornecedor).
+ * Lê a marca no banco (pelo backend). O navegador revalida com o ETag: sem mudança, o backend
+ * responde 304 e nada trafega. Devolve { marca, mudou }, ou null sem rede (fica a marca imediata).
+ * Chave que não existe nem no banco nem embutida é esquecida (volta a "padrao").
  */
-export async function carregarMarca(chave, { tempo = 4000, fresca = false, lembrar = true } = {}) {
+export async function carregarMarca(chave, { tempo = 4000, lembrar = true, assinatura = null } = {}) {
   if (!chave) return null;
   const ctrl = new AbortController();
   const relogio = setTimeout(() => ctrl.abort(), tempo);
   try {
-    const url = `${API_MARCA}?chave=${encodeURIComponent(chave)}${fresca ? `&v=${Date.now()}` : ''}`;
-    const r = await fetch(url, { signal: ctrl.signal, credentials: 'omit', referrerPolicy: 'no-referrer' });
+    const r = await fetch(`${API_MARCA}?chave=${encodeURIComponent(chave)}`,
+      { signal: ctrl.signal, credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-cache' });
     if (r.status === 404) {
       if (lembrar) gravar(CACHE, null);
-      if (Object.hasOwn(MARCAS, chave)) return MARCAS[chave];
+      if (Object.hasOwn(MARCAS, chave)) return { marca: MARCAS[chave], mudou: assinatura !== null };
       if (lembrar) gravar(CHAVE, null);
-      return MARCAS.padrao;
+      return { marca: MARCAS.padrao, mudou: true };
     }
     if (!r.ok) return null;
     const corpo = await r.json();
-    if (corpo?.chave !== chave || !corpo.marca) return null;
+    if (corpo?.chave !== chave || !corpo.marca || typeof corpo.marca !== 'object') return null;
+    const nova = JSON.stringify(corpo.marca);
     if (lembrar) gravar(CACHE, JSON.stringify({ chave, dados: corpo.marca }));
-    return montarMarca(corpo.marca);
+    return { marca: montarMarca(corpo.marca), mudou: nova !== assinatura };
   } catch {
     return null; // sem rede ou backend fora: fica a marca imediata
   } finally {
