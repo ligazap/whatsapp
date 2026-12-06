@@ -44,8 +44,12 @@
         <span id="rail-lembretes-badge" class="rail-badge hidden">0</span></button>
       <button class="rail-btn relative" data-view="transcricao" title="Transcrição de ligações"><span data-icone="microfone"></span>
         <span id="rail-transcricao-ponto" class="rail-ponto hidden" title="Transcrição ativa"></span></button>
-      <button class="rail-btn" data-view="configuracoes" title="Configurações"><span data-icone="ajustes"></span></button>
+      <span class="rail-separador" aria-hidden="true"></span>
+      <button id="rail-agendadas" class="rail-btn" title="Mensagens agendadas"><span data-icone="relogio"></span></button>
+      <button id="rail-favoritas" class="rail-btn" title="Mensagens favoritas"><span data-icone="estrela"></span></button>
+      <a id="rail-supervisao" href="supervisao.html" target="_blank" rel="noopener" class="rail-btn hidden" title="Painel de supervisão (TV), abre em outra aba"><span data-icone="tv"></span></a>
       <div class="flex-1"></div>
+      <button class="rail-btn" data-view="configuracoes" title="Configurações e preferências"><span data-icone="ajustes"></span></button>
       <button id="btn-tema" class="rail-btn" title="Alternar tema claro/escuro"><span data-icone="tema"></span></button>
       <button id="btn-sair" class="rail-btn" title="Sair"><span data-icone="sair"></span></button>
     </nav>
@@ -69,11 +73,6 @@
 
       <div id="menu-perfil" class="menu-perfil hidden" role="menu">
         <p class="secao-titulo mb-1 flex items-center gap-2">Opções do atendente <span id="menu-funcao" class="menu-funcao"></span></p>
-        <button type="button" class="menu-item" id="opcao-som"><span data-icone="sino" data-icone-classe="w-4 h-4"></span><span id="texto-som">Desativar sons de mensagens</span></button>
-        <button type="button" class="menu-item" id="opcao-agente-pausa"><span data-icone="computador" data-icone-classe="w-4 h-4"></span>Alerta de pausa no computador</button>
-        <button type="button" class="menu-item" id="opcao-push"><span data-icone="sino" data-icone-classe="w-4 h-4"></span><span id="texto-push">Lembretes com o LigaZap fechado</span></button>
-        <button type="button" class="menu-item hidden" id="opcao-instalar"><span data-icone="mais" data-icone-classe="w-4 h-4"></span>Instalar o LigaZap no computador</button>
-        <button type="button" class="menu-item" id="opcao-notificacoes"><span data-icone="sino" data-icone-classe="w-4 h-4"></span><span id="texto-notificacoes">Ativar notificações de mensagens</span></button>
         <button type="button" class="menu-item" id="opcao-perfil"><span data-icone="nota" data-icone-classe="w-4 h-4"></span>Editar perfil</button>
         <form id="form-perfil" class="hidden space-y-2 py-2 px-1">
           <div class="perfil-foto">
@@ -98,10 +97,7 @@
           </div>
           <p class="dica mt-0">O codinome substitui {{atendente}} na saudação e nas respostas rápidas e assina as mensagens, se a empresa ativar.</p>
         </form>
-        <button type="button" class="menu-item" id="opcao-agendadas"><span data-icone="relogio" data-icone-classe="w-4 h-4"></span>Mensagens agendadas</button>
-        <button type="button" class="menu-item" id="opcao-favoritas"><span data-icone="estrela" data-icone-classe="w-4 h-4"></span>Mensagens favoritas</button>
-        <button type="button" class="menu-item" id="opcao-contato"><span data-icone="mais" data-icone-classe="w-4 h-4"></span>Adicionar contato / iniciar conversa</button>
-        <a href="supervisao.html" target="_blank" rel="noopener" class="menu-item hidden" id="opcao-supervisao"><span data-icone="grafico" data-icone-classe="w-4 h-4"></span>Painel de supervisão (TV)</a>
+        <button type="button" class="menu-item" id="opcao-preferencias"><span data-icone="ajustes" data-icone-classe="w-4 h-4"></span>Minhas preferências</button>
         <a href="fornecedor.html" class="menu-item hidden" id="opcao-fornecedor"><span data-icone="predio" data-icone-classe="w-4 h-4"></span>Painel do fornecedor</a>
         <button type="button" class="menu-item" id="opcao-sair"><span data-icone="sair" data-icone-classe="w-4 h-4"></span>Sair</button>
         <hr class="my-2 border-borda" />
@@ -1172,6 +1168,11 @@
             <input id="config-busca" type="search" placeholder="Buscar configuração…" aria-label="Buscar nas configurações" autocomplete="off" />
           </div>
           <p id="config-busca-vazia" class="text-xs text-suave px-2 py-3 hidden">Nada encontrado. Tente outra palavra.</p>
+          <p class="config-grupo">Você</p>
+          <button type="button" class="config-item" data-config="preferencias" data-todos>
+            <span class="config-item-icone" data-icone="usuario" data-icone-classe="w-5 h-5"></span>
+            <span><b>Minhas preferências</b><small>Sons, notificações, lembretes e alerta no computador</small></span>
+          </button>
           <p class="config-grupo">Empresa</p>
           <button type="button" class="config-item" data-config="primeiros" data-so-admin>
             <span class="config-item-icone" data-icone="check" data-icone-classe="w-5 h-5"></span>
@@ -1262,6 +1263,57 @@
         </nav>
 
         <div class="config-conteudo">
+        <div data-painel-config="preferencias" class="config-painel hidden">
+          <header class="config-topo">
+            <div><h4>Minhas preferências</h4><p>Como o LigaZap avisa <b>você</b>. Valem só para a sua conta neste navegador; não mudam nada para o resto da equipe.</p></div>
+            <span class="config-quem" title="Quem pode alterar esta seção">Altera: cada pessoa, para si</span>
+          </header>
+          <section class="config-bloco">
+            <div class="config-bloco-topo"><h5>Mensagens</h5></div>
+            <div class="pref-lista">
+              <div class="pref-linha">
+                <span class="pref-icone" data-icone="sino" data-icone-classe="w-5 h-5"></span>
+                <div class="pref-texto"><b>Sons de mensagens</b><p>Toca um som quando chega mensagem de paciente.</p></div>
+                <span id="estado-som" class="pref-estado"></span>
+                <button type="button" id="opcao-som" class="btn btn-secundario btn-sm"><span id="texto-som">Desativar</span></button>
+              </div>
+              <div class="pref-linha" id="linha-notificacoes">
+                <span class="pref-icone" data-icone="mensagem" data-icone-classe="w-5 h-5"></span>
+                <div class="pref-texto"><b>Notificações de mensagens</b><p>Aviso no canto da tela do computador quando chega mensagem e o LigaZap está em outra aba ou minimizado.</p></div>
+                <span id="estado-notificacoes" class="pref-estado"></span>
+                <button type="button" id="opcao-notificacoes" class="btn btn-secundario btn-sm"><span id="texto-notificacoes">Ativar</span></button>
+              </div>
+            </div>
+          </section>
+          <section class="config-bloco">
+            <div class="config-bloco-topo"><h5>Lembretes e pausas</h5></div>
+            <div class="pref-lista">
+              <div class="pref-linha" id="linha-push">
+                <span class="pref-icone" data-icone="alarme" data-icone-classe="w-5 h-5"></span>
+                <div class="pref-texto"><b>Lembretes com o LigaZap fechado</b><p>Os seus lembretes aparecem mesmo com a aba fechada (o navegador precisa estar aberto em segundo plano).</p></div>
+                <span id="estado-push" class="pref-estado"></span>
+                <button type="button" id="opcao-push" class="btn btn-secundario btn-sm"><span id="texto-push">Ativar</span></button>
+              </div>
+              <div class="pref-linha">
+                <span class="pref-icone" data-icone="computador" data-icone-classe="w-5 h-5"></span>
+                <div class="pref-texto"><b>Alerta de pausa no computador</b><p>Programa para Windows que avisa a pausa por cima de todas as janelas, com o navegador minimizado ou fechado.</p></div>
+                <span id="estado-agente" class="pref-estado"></span>
+                <button type="button" id="opcao-agente-pausa" class="btn btn-secundario btn-sm">Configurar</button>
+              </div>
+            </div>
+          </section>
+          <section class="config-bloco hidden" id="bloco-instalar">
+            <div class="config-bloco-topo"><h5>Aplicativo</h5></div>
+            <div class="pref-lista">
+              <div class="pref-linha">
+                <span class="pref-icone" data-icone="mais" data-icone-classe="w-5 h-5"></span>
+                <div class="pref-texto"><b>Instalar o LigaZap no computador</b><p>Abre em janela própria, com atalho no menu Iniciar e na área de trabalho.</p></div>
+                <button type="button" id="opcao-instalar" class="btn btn-primario btn-sm">Instalar</button>
+              </div>
+            </div>
+          </section>
+          <p class="text-xs text-suave">Nome, codinome, ramal e foto ficam em <b>Editar perfil</b>, no menu do atendente (sua foto, no canto superior esquerdo).</p>
+        </div>
         <div data-painel-config="respostas" class="config-painel">
           <header class="config-topo">
             <div><h4>Respostas rápidas</h4><p>Mensagens prontas para agilizar o atendimento. O atendente digita <b>/</b> no campo de mensagem (ex.: <code>/ola</code>) ou clica em "Mensagens predefinidas", no painel à direita do chat.</p></div>
@@ -1520,7 +1572,7 @@
             <div class="config-bloco-topo"><h5>Instalar em cada computador</h5>
               <p>Cada atendente instala o alerta no próprio computador (Windows 10 ou 11). Não precisa de administrador do Windows.</p></div>
             <ol class="alertas-passos">
-              <li>No LigaZap, abra o <b>menu do atendente</b> (sua foto, no canto superior esquerdo) → <b>Alerta de pausa no computador</b>.</li>
+              <li>No LigaZap, abra <b>Configurações</b> (barra lateral) → <b>Minhas preferências</b> → <b>Alerta de pausa no computador</b>.</li>
               <li>Clique em <b>Baixar LigaZap-Alerta-Pausa.exe</b> e em <b>Gerar e baixar a configuração</b> (arquivo <code>ligazap-alerta.json</code>). Deixe os dois na mesma pasta.</li>
               <li>Abra o <b>LigaZap-Alerta-Pausa.exe</b>. Ele se instala sozinho, fica perto do relógio do Windows e abre junto com o computador.</li>
               <li>Para conferir: botão direito no ícone do LigaZap perto do relógio → <b>Testar o alerta</b>. Em <b>Situação</b> aparecem os avisos ligados pela empresa.</li>

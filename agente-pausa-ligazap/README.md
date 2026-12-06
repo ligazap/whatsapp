@@ -74,7 +74,7 @@ O `ligazap-alerta.json` baixado é apagado assim que o .exe o importa.
 1. O CI (`.github/workflows/ci-pages.yml`, job `agente` em `windows-latest`) roda `build.cmd`, que compila e
    executa os testes. O .exe vai para o site em `agente/LigaZap-Alerta-Pausa.exe`, com `agente/versao.json`
    (versão, SHA-256, tamanho e commit).
-2. No painel: menu do atendente → **Alerta de pausa no computador**. A janela mostra a situação (ativo,
+2. No painel: Configurações → Minhas preferências → **Alerta de pausa no computador**. A janela mostra a situação (ativo,
    configurado mas desligado, ou não configurado), o botão de baixar o .exe, o botão **Gerar e baixar a
    configuração** e a lista de computadores com **Remover**.
 3. Sem o alerta ativo, no Windows, uma faixa no canto do painel avisa e leva a essa janela.
@@ -112,7 +112,7 @@ Ao mudar o comportamento, suba `Versao` em `src/AlertaPausa.cs`: ela aparece no 
 Antes: Configurações → Controles de Alertas com **2** min antes da pausa, **1** min antes do fim e repetir a cada
 **1** min, e uma pausa de teste com limite de **2** min. Na escala, ponha essa pausa para você daqui a 3 minutos.
 
-1. **Instalar:** no painel, menu do atendente → Alerta de pausa no computador → baixe o .exe e gere a
+1. **Instalar:** no painel, Configurações → Minhas preferências → Alerta de pausa no computador → baixe o .exe e gere a
    configuração. Abra o .exe. Se aparecer "O Windows protegeu o computador", clique em **Mais informações →
    Executar assim mesmo**. O balão "Alerta de pausa do LigaZap ligado" deve aparecer, e o ícone fica perto do relógio.
    Em até 1 min, a janela do painel mostra **Ativo agora** e a faixa do canto some.

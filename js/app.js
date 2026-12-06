@@ -161,8 +161,7 @@ async function iniciar() {
   definirStatusOnline(true).then(() => atualizarStatusUI(true)).catch(() => {});
   iniciarPresenca();
   // Só quem está na lista privada de fornecedores vê o atalho (o banco confere de novo em cada ação)
-  $('opcao-supervisao')?.classList.toggle('hidden', !pode('painel_supervisao'));
-  document.querySelector('.rail-btn[data-view="configuracoes"]')?.classList.toggle('hidden', !ehGestor() && !pode('gerenciar_respostas'));
+  $('rail-supervisao')?.classList.toggle('hidden', !pode('painel_supervisao'));
   supabase.rpc('fornecedor_eu').then(({ data }) => $('opcao-fornecedor')?.classList.toggle('hidden', data !== true));
   iniciarAlertaDemora({
     limiteMin: () => estado.perfil.empresa?.alerta_espera_min ?? null,
@@ -1417,7 +1416,7 @@ async function alternarMenuPerfil() {
   $('form-perfil').classList.add('hidden');
   let somLigado = true;
   try { somLigado = localStorage.getItem('ligazap.som') !== 'off'; } catch { /* padrão: ligado */ }
-  $('texto-som').textContent = somLigado ? 'Desativar sons de mensagens' : 'Ativar sons de mensagens';
+  marcarPreferencia('som', somLigado);
   const { data, error } = await supabase.from('usuario_departamentos')
     .select('departamento_id, recebendo, departamento:departamentos ( nome )')
     .eq('usuario_id', estado.perfil.id);
@@ -1429,14 +1428,38 @@ async function alternarMenuPerfil() {
       : `<p class="text-xs text-suave">Você ainda não está em nenhuma equipe${ehGestor() ? ' (gestores veem todas as filas)' : ''}.</p>`;
 }
 
+/** Minhas preferências: selo "Ligado/Desligado" e o botão com a ação contrária. */
+function marcarPreferencia(nome, ligado) {
+  const estadoEl = $(`estado-${nome}`);
+  if (estadoEl) {
+    estadoEl.textContent = ligado ? 'Ligado' : 'Desligado';
+    estadoEl.classList.toggle('ligado', ligado);
+  }
+  const texto = $(`texto-${nome}`);
+  if (texto) texto.textContent = ligado ? 'Desativar' : 'Ativar';
+}
+
 async function atualizarTextoPush() {
-  $('opcao-push').classList.toggle('hidden', !push.suportado());
-  $('texto-push').textContent = (await push.ativo()) ? 'Desligar lembretes com o LigaZap fechado' : 'Lembretes com o LigaZap fechado';
+  $('linha-push').classList.toggle('hidden', !push.suportado());
+  marcarPreferencia('push', await push.ativo());
 }
 
 function atualizarTextoNotificacoes() {
-  $('opcao-notificacoes').classList.toggle('hidden', !notificacoesSuportadas());
-  $('texto-notificacoes').textContent = notificacoesAtivas() ? 'Desativar notificações de mensagens' : 'Ativar notificações de mensagens';
+  $('linha-notificacoes').classList.toggle('hidden', !notificacoesSuportadas());
+  marcarPreferencia('notificacoes', notificacoesAtivas());
+}
+
+/** Selo do alerta de pausa no computador em Minhas preferências. */
+function atualizarEstadoAgente() {
+  const el = $('estado-agente');
+  if (!el) return;
+  const ativo = agenteAtivo();
+  el.textContent = ativo ? 'Ativo' : temAgente() ? 'Sem sinal' : 'Não instalado';
+  el.classList.toggle('ligado', ativo);
+}
+
+function somAtivo() {
+  try { return localStorage.getItem('ligazap.som') !== 'off'; } catch { return true; }
 }
 
 function alternarSom() {
@@ -1445,7 +1468,7 @@ function alternarSom() {
     ligado = localStorage.getItem('ligazap.som') === 'off';
     localStorage.setItem('ligazap.som', ligado ? 'on' : 'off');
   } catch { /* sem armazenamento */ }
-  $('texto-som').textContent = ligado ? 'Desativar sons de mensagens' : 'Ativar sons de mensagens';
+  marcarPreferencia('som', ligado);
   toast(ligado ? 'Sons de mensagens ativados.' : 'Sons de mensagens desativados. O aviso de pausa e os lembretes continuam tocando.', 'info', ligado ? 2000 : 5000);
 }
 
@@ -1801,9 +1824,12 @@ function vincularEventos() {
   document.querySelectorAll('.rail-btn[data-view]').forEach((b) => b.addEventListener('click', () => {
     const v = b.dataset.view;
     if (['atendimentos', 'contatos', 'relatorios', 'agenda', 'lembretes', 'transcricao'].includes(v)) return trocarView(v);
-    if (v === 'configuracoes' && (ehGestor() || pode('gerenciar_respostas'))) return abrirConfig();
+    if (v === 'configuracoes') return abrirConfig();
     toast(`O módulo "${b.title}" chega na próxima etapa do projeto.`, 'info');
   }));
+  $('rail-agendadas').addEventListener('click', () => abrirAgendadas());
+  $('rail-favoritas').addEventListener('click', () => abrirFavoritas());
+  $('opcao-preferencias').addEventListener('click', () => { fecharMenus(); abrirConfig('preferencias'); });
   inicializarExtras({
     atual,
     mensagens: () => estado.mensagens,
@@ -1844,7 +1870,6 @@ function vincularEventos() {
     const a = atual();
     abrirAgendar({ contatos: a?.contato ? [{ ...a.contato, id: a.contato_id }] : [] });
   });
-  $('opcao-agendadas').addEventListener('click', () => { fecharMenus(); abrirAgendadas(); });
   $('chat-vazio').addEventListener('click', (ev) => {
     const acao = ev.target.closest('[data-inicio-acao]')?.dataset.inicioAcao;
     const grupo = ev.target.closest('[data-inicio-grupo]')?.dataset.inicioGrupo;
@@ -1855,7 +1880,6 @@ function vincularEventos() {
     else if (grupo === 'naolidas') document.querySelector('[data-filtro-lista="nao-lidas"]')?.click();
     else if (grupo) document.querySelector(`[data-grupo="${grupo}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
-  $('opcao-favoritas').addEventListener('click', () => { fecharMenus(); abrirFavoritas(); });
   document.querySelectorAll('[data-filtro-lista]').forEach((b) => b.addEventListener('click', () => {
     estado.soNaoLidas = b.dataset.filtroLista === 'nao-lidas';
     document.querySelectorAll('[data-filtro-lista]').forEach((x) => x.classList.toggle('ativo', x === b));
@@ -1913,6 +1937,7 @@ function vincularEventos() {
   inicializarPainelConfig({
     perfil: () => estado.perfil,
     ehGestor,
+    pode,
     ctxSecoes: ctxConfig,
     aoAbrir: () => {
       cadastrosPromessa = null;
@@ -1921,6 +1946,7 @@ function vincularEventos() {
       $('erro-convite').classList.add('hidden');
     },
     secoes: {
+      preferencias: () => { marcarPreferencia('som', somAtivo()); atualizarTextoNotificacoes(); atualizarTextoPush(); atualizarEstadoAgente(); },
       respostas: () => carregarRespostas(),
       etiquetas: () => carregarEtiquetas().then(renderizarEtiquetas),
       motivos: () => carregarMotivos().then(renderizarMotivos),
@@ -1955,7 +1981,7 @@ function vincularEventos() {
   $('btn-status').addEventListener('click', alternarMenuPerfil);
   $('perfil-abrir-menu').addEventListener('click', alternarMenuPerfil);
   $('opcao-som').addEventListener('click', alternarSom);
-  push.prepararInstalacao((pode) => $('opcao-instalar').classList.toggle('hidden', !pode));
+  push.prepararInstalacao((pode) => $('bloco-instalar').classList.toggle('hidden', !pode));
   push.registrar(); // o service worker mostra os lembretes com a aba minimizada
   push.renovar();
   const permissoesAlerta = {
@@ -1976,7 +2002,7 @@ function vincularEventos() {
   definirAgentePausa(agenteAtivo);
   inicializarAgentePausa({
     perfil: () => estado.perfil,
-    aoMudar: () => { aplicarControlesPausa(); verificarPermissoes(permissoesAlerta); },
+    aoMudar: () => { aplicarControlesPausa(); verificarPermissoes(permissoesAlerta); atualizarEstadoAgente(); },
   });
   $('opcao-instalar').addEventListener('click', async () => {
     fecharMenus();
@@ -2020,7 +2046,6 @@ function vincularEventos() {
     if (f) trocarFoto(f);
   });
   $('btn-remover-foto').addEventListener('click', () => trocarFoto(null));
-  $('opcao-contato').addEventListener('click', () => { fecharMenus(); abrirModalAtendimento(); });
   $('opcao-sair').addEventListener('click', logout);
   $('minhas-equipes').addEventListener('click', alternarEquipe);
   $('historico-filtros').addEventListener('submit', carregarLinhaDoTempo);

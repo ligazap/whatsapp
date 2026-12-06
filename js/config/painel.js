@@ -7,7 +7,7 @@
  * Quem vê o quê (a RLS confere de novo no banco):
  *   • administrador: tudo;
  *   • supervisor: Atendimento, Equipe e pessoas (sem Usuários) e Agenda (sem Integração);
- *   • atendente com a permissão "gerenciar respostas": só Respostas rápidas.
+ *   • atendente: Minhas preferências (todos, item com data-todos) e, com a permissão "gerenciar respostas", Respostas rápidas.
  */
 import { toast, abrirModal } from '../utils.js';
 import { $ } from './comum.js';
@@ -80,7 +80,8 @@ function aplicarPermissoes() {
   const admin = perfil.funcao === 'admin';
   const gestor = ctx.ehGestor();
   document.querySelectorAll('.config-nav .config-item').forEach((b) => {
-    const visivel = gestor ? (admin || !b.hasAttribute('data-so-admin')) : b.dataset.config === 'respostas';
+    const visivel = b.hasAttribute('data-todos') || (gestor ? (admin || !b.hasAttribute('data-so-admin'))
+      : b.dataset.config === 'respostas' && ctx.pode?.('gerenciar_respostas'));
     b.classList.toggle('hidden', !visivel);
   });
   // Outros elementos marcados como "só administrador" dentro das seções
@@ -97,12 +98,12 @@ export async function abrirConfig(aba) {
   limparAlteracoes();
   limparBusca();
   document.querySelectorAll('.config-nav [data-config]').forEach((b) => { b.classList.remove('ativa'); b.removeAttribute('aria-current'); });
-  let inicial = aba ?? (admin ? 'empresa' : 'respostas');
+  let inicial = aba ?? (admin ? 'empresa' : ctx.ehGestor() ? 'respostas' : 'preferencias');
   if (admin && !aba) {
     const { empresaPronta } = await import('./primeiros-passos.js');
     if (!(await empresaPronta(ctx.ctxSecoes))) inicial = 'primeiros'; // empresa nova: começa pela lista do que falta
   }
-  if (document.querySelector(`.config-nav [data-config="${inicial}"]`)?.classList.contains('hidden')) inicial = 'respostas';
+  if (document.querySelector(`.config-nav [data-config="${inicial}"]`)?.classList.contains('hidden')) inicial = 'preferencias';
   abrirModal($('modal-convite'));
   await irPara(inicial);
 }

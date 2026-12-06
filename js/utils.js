@@ -43,6 +43,7 @@ const ICONES = {
   caixa: '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
   telefone: '<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/>',
   modelo: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8"/><path d="M8 17h5"/>',
+  tv: '<rect width="20" height="15" x="2" y="7" rx="2"/><path d="m17 2-5 5-5-5"/>',
   tema: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
   pausa: '<rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>',
   play: '<path d="m6 3 14 9-14 9V3z"/>',
@@ -356,7 +357,7 @@ let ultimoSom = 0;
 
 /**
  * Toque da pausa: mais forte e diferente do aviso de mensagem, para não passar despercebido
- * (três notas subindo, repetidas). Respeita o "Desativar alertas sonoros" do menu do atendente.
+ * (três notas subindo, repetidas). Respeita o "Sons de mensagens" de Minhas preferências.
  */
 let ultimoSomPausa = 0;
 /**
@@ -365,7 +366,7 @@ let ultimoSomPausa = 0;
  */
 let audioPausa = null;
 export function tocarAlertaPausa() {
-  // Sempre toca: "Desativar sons de mensagens" no menu do atendente não cala o aviso de pausa nem os lembretes
+  // Sempre toca: "Sons de mensagens" desligado em Minhas preferências não cala o aviso de pausa nem os lembretes
   const agora = Date.now();
   if (agora - ultimoSomPausa < 4500) return;
   ultimoSomPausa = agora;

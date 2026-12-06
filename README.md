@@ -203,7 +203,7 @@ O LigaZap envia modelos com texto e variáveis no corpo ({{1}}, {{2}}…), cabe�
 Os avisos de pausa do LigaZap são **só** do **LigaZap-Alerta-Pausa.exe** (pasta [`agente-pausa-ligazap/`](agente-pausa-ligazap/README.md)):
 um programa de cerca de 150 KB que fica perto do relógio do Windows e abre uma janela por cima de tudo, com som e mensagem
 formal, sem depender do navegador. O site não alerta a pausa (mostra só o tempo no perfil).
-1. No painel: menu do atendente → **Alerta de pausa no computador** → **Baixar LigaZap-Alerta-Pausa.exe**.
+1. No painel: **Configurações** → **Minhas preferências** → **Alerta de pausa no computador** → **Baixar LigaZap-Alerta-Pausa.exe**.
 2. Na mesma janela: **Gerar e baixar a configuração** (arquivo `ligazap-alerta.json`, com um token só do alerta).
 3. Abra o .exe. Ele importa a configuração (cifrada pelo Windows), apaga o arquivo e passa a ligar com o Windows.
    Se aparecer "O Windows protegeu o computador": **Mais informações → Executar assim mesmo**.
@@ -217,7 +217,7 @@ liga a pausa pelo LigaZap (desativada: sem botão de pausa, quem estava em pausa
 avisando o horário pelo .exe, só com **Estou ciente** e **Adiar 5 minutos**); **Controles de Alertas → Ativar/Desativar** liga os avisos de
 pausa do .exe (desativados: o .exe só mostra lembretes). O alerta no computador fica disponível para todas as empresas. Gestores **estendem** (+5/+10/+15 min) ou **encerram** a pausa em andamento em **Equipe em pausa**
 (RPC `controlar_pausa`) e mudam horário e duração na escala; o .exe da pessoa informa a mudança.
-O Web Push (menu do atendente → **Lembretes com o LigaZap fechado**) leva só os lembretes.
+O Web Push (Configurações → Minhas preferências → **Lembretes com o LigaZap fechado**) leva só os lembretes.
 
 ---
 

@@ -2,7 +2,7 @@
  * notificacoes.js
  * Notificações do navegador (área de trabalho), como no IZ.chat e no WhatsApp Web:
  * mensagem nova de paciente, alertas de pausa e lembretes de anotações.
- * Só aparecem com a permissão do navegador e a opção ligada no menu do atendente.
+ * Só aparecem com a permissão do navegador e a opção ligada em Configurações → Minhas preferências.
  */
 const CHAVE = 'ligazap.notificacoes';
 

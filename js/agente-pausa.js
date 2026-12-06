@@ -5,7 +5,7 @@
  * notificações do navegador bloqueadas.
  *
  * É o ÚNICO aviso de pausa do LigaZap (o site não alerta mais a pausa). Aqui ficam:
- *   • a janela "Alerta de pausa no computador" (menu do atendente): baixar o .exe, gerar a configuração
+ *   • a janela "Alerta de pausa no computador" (Configurações → Minhas preferências): baixar o .exe, gerar a configuração
  *     deste computador (arquivo ligazap-alerta.json com um token só do alerta), lista de computadores e remover;
  *   • o estado "o alerta está ativo?" (último contato < 2,5 min), usado pela faixa de aviso quando ninguém está
  *     avisando a pessoa e para os lembretes não tocarem em dobro.

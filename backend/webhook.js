@@ -1366,7 +1366,7 @@ export async function processarAgentePausa({ method, headers = {}, body = '' }) 
   const auth = String(headers.authorization ?? headers.Authorization ?? '');
   const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
   if (!FORMATO_TOKEN_AGENTE.test(token)) {
-    return { status: 401, body: { erro: 'token_invalido', mensagem: 'Configuração inválida. Gere uma nova no LigaZap: menu do atendente → Alerta de pausa no computador.' } };
+    return { status: 401, body: { erro: 'token_invalido', mensagem: 'Configuração inválida. Gere uma nova no LigaZap: Configurações → Minhas preferências → Alerta de pausa no computador.' } };
   }
   const hash = crypto.createHash('sha256').update(token, 'utf8').digest('hex');
   const versao = String(headers['x-ligazap-agente'] ?? '').replace(/[^0-9A-Za-z.\-]/g, '').slice(0, 20) || null;

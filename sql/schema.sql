@@ -2895,7 +2895,7 @@ begin
                            -- Executável antigo: pede a atualização uma vez por dia (aparece como lembrete em qualquer versão)
                            select jsonb_build_object('chave', 'atualizar:1.3.1:' || (now() at time zone v_em.fuso)::date, 'tag', 'lembrete',
                                     'titulo', 'Atualize o alerta de pausa',
-                                    'corpo', 'Há uma nova versão do alerta de pausa. No LigaZap, abra o menu do atendente → Alerta de pausa '
+                                    'corpo', 'Há uma nova versão do alerta de pausa. No LigaZap, abra Configurações → Minhas preferências → Alerta de pausa '
                                              || 'no computador, baixe o programa novamente e abra o arquivo baixado.',
                                     'quando', now()), now()
                            where privado.fn_versao_antiga(p_versao, '1.3.1')) x), '[]'::jsonb));

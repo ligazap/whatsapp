@@ -568,3 +568,11 @@ select jobname, schedule, active from cron.job;
 - ✅ Correções (dez/2026): o painel não tinha grant em `agentes_pausa.usuario_id`, então a consulta do selo falhava e todos apareciam
   "sem alerta" (agora a coluna é liberada; a RLS já limita a si mesmo ou ao gestor). Avisos aceitam 0 (constraints 0–30 e 0–15):
   aviso antes do fim = 0 desliga, repetir = 0 mostra o excedido uma vez só (exe 1.3.1; versão mínima 1.3.1).
+- ✅ Menu do atendente enxuto (dez/2026, só front + texto do aviso de atualização): o menu ficou com Editar perfil, **Minhas
+  preferências**, Painel do fornecedor, Sair e Equipes (receber fila). Barra lateral ganhou atalhos para Mensagens agendadas
+  (`#rail-agendadas`), Mensagens favoritas (`#rail-favoritas`) e Painel de supervisão (TV) (`#rail-supervisao`, só com
+  `pode('painel_supervisao')`; ícone `tv`); Configurações agora aparece para todos. Seção nova **Minhas preferências**
+  (grupo "Você", `data-todos` = visível para qualquer pessoa; padrão ao abrir para atendente): sons, notificações de mensagens,
+  lembretes com o LigaZap fechado (push), alerta de pausa no computador (selo Ativo/Sem sinal/Não instalado) e instalar o
+  aplicativo, com selo Ligado/Desligado (`marcarPreferencia` no app.js). "Adicionar contato / iniciar conversa" saiu (duplicava
+  o botão + da lista). Textos que apontavam para "menu do atendente → Alerta de pausa" agora dizem Configurações → Minhas preferências.

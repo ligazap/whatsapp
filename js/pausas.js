@@ -505,7 +505,7 @@ const SELO_AGENTE = {
 const seloAgente = (uid) => {
   const [cls, txt] = SELO_AGENTE[situacaoAgente(uid)];
   const antiga = cls !== 'perigo' && versoesAntigas.has(uid)
-    ? `<span class="selo-agente aviso" title="Este computador usa uma versão antiga do alerta. Peça para baixar de novo pelo menu do atendente.">versão antiga</span>` : '';
+    ? `<span class="selo-agente aviso" title="Este computador usa uma versão antiga do alerta. Peça para baixar de novo em Configurações → Minhas preferências.">versão antiga</span>` : '';
   return `<span class="selo-agente ${cls}" title="${escaparHtml(txt)}">${ic('computador', 'ic-so')}${cls === 'ok' ? 'alerta ativo' : cls === 'aviso' ? 'sem sinal' : 'sem alerta'}</span>${antiga}`;
 };
 
