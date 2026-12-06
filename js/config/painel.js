@@ -9,7 +9,7 @@
  *   • supervisor: Atendimento, Equipe e pessoas (sem Usuários) e Agenda (sem Integração);
  *   • atendente: Minhas preferências (todos, item com data-todos) e, com a permissão "gerenciar respostas", Respostas rápidas.
  */
-import { toast, abrirModal } from '../utils.js';
+import { toast, abrirModal, escaparHtml } from '../utils.js';
 import { $ } from './comum.js';
 import { inicializarAlteracoes, inicializarBusca, podeSair, limpar as limparAlteracoes } from './alteracoes.js';
 import { inicializarTextos, atualizarTextos } from './textos.js';
@@ -26,6 +26,7 @@ const MODULOS = {
   primeiros: modulo('primeiros-passos'), empresa: modulo('empresa'), feriados: modulo('feriados'),
   modelos: modulo('modelos'), automacoes: modulo('automacoes'), agenda: modulo('agenda'),
   integracao: modulo('integracao'), historico: modulo('historico'),
+  custos: modulo('custos'), sessao: modulo('sessao'), situacao: modulo('situacao'),
 };
 
 async function carregarSecao(aba) {
@@ -58,6 +59,8 @@ export async function irPara(aba) {
     if (b.dataset.config === aba) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
   });
   document.querySelectorAll('[data-painel-config]').forEach((p) => p.classList.toggle('hidden', p.dataset.painelConfig !== aba));
+  const sel = $('config-secao-celular');
+  if (sel) sel.value = aba;
   document.querySelector('.config-conteudo')?.scrollTo({ top: 0 });
   await carregarSecao(aba);
 }
@@ -87,7 +90,29 @@ function aplicarPermissoes() {
   // Outros elementos marcados como "só administrador" dentro das seções
   document.querySelectorAll('[data-so-admin]:not(.config-item)').forEach((el) => el.classList.toggle('hidden', !admin));
   ajustarGrupos();
+  montarSeletorCelular();
   return { admin, gestor };
+}
+
+/** No celular, o menu lateral vira uma lista de seleção (mesmos grupos e só as seções que a pessoa pode ver). */
+function montarSeletorCelular() {
+  const sel = $('config-secao-celular');
+  if (!sel) return;
+  const partes = [];
+  let grupo = null;
+  for (const el of document.querySelectorAll('.config-nav .config-grupo, .config-nav .config-item')) {
+    if (el.classList.contains('hidden')) continue;
+    if (el.classList.contains('config-grupo')) {
+      if (grupo) partes.push('</optgroup>');
+      grupo = el.textContent.trim();
+      partes.push(`<optgroup label="${escaparHtml(grupo)}">`);
+    } else {
+      const nome = el.querySelector('b')?.textContent.trim() ?? el.dataset.config;
+      partes.push(`<option value="${escaparHtml(el.dataset.config)}">${escaparHtml(nome)}</option>`);
+    }
+  }
+  if (grupo) partes.push('</optgroup>');
+  sel.innerHTML = partes.join('');
 }
 
 /** Abre a janela. Sem `aba`: admin de empresa nova começa por Primeiros passos; senão Dados da empresa. */
@@ -125,6 +150,11 @@ export function inicializarPainelConfig(opcoes) {
   ctx = opcoes;
   secoes = opcoes.secoes ?? {};
   document.querySelectorAll('.config-nav [data-config]').forEach((b) => b.addEventListener('click', () => irPara(b.dataset.config)));
+  $('config-secao-celular')?.addEventListener('change', async (ev) => {
+    const desejada = ev.target.value;
+    await irPara(desejada);
+    ev.target.value = secaoAtual() ?? desejada; // se a pessoa desistiu de sair (alterações não salvas), volta a seleção
+  });
   inicializarTextos({ perfil: opcoes.perfil });
   inicializarAlteracoes();
   limparBusca = inicializarBusca(irPara) ?? limparBusca;

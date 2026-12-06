@@ -64,6 +64,11 @@ aoEnviar(document.getElementById('form-login'), async () => {
 
 // Link de convite: index.html?convite=TOKEN&email=pessoa@empresa.com
 const parametros = new URLSearchParams(location.search);
+// Saída por inatividade (js/inatividade.js): explica por que a pessoa voltou para cá
+if (parametros.get('saiu') === 'inatividade') {
+  toast('Você saiu do LigaZap por inatividade. Entre de novo para continuar.', 'info', 9000);
+  history.replaceState(null, '', location.pathname + (parametros.get('empresa') ? `?empresa=${encodeURIComponent(parametros.get('empresa'))}` : ''));
+}
 const convite = parametros.get('convite') ?? '';
 if (convite) {
   document.getElementById('cad-bloco-empresa').classList.add('hidden');

@@ -934,10 +934,10 @@ select teste.ok('o computador recebe as chaves (pausas desligadas, alertas ligad
                         and a ->> 'corpo' not like '%inicie a pausa%')
    from (select public.agente_pausa_estado(encode(sha256(convert_to(:'tk_chave', 'UTF8')), 'hex')) as e) x));
 select teste.ok('executável antigo recebe o pedido de atualização (uma vez por dia); o novo e o sem versão, não',
-  (select exists (select 1 from jsonb_array_elements(e -> 'alertas') a where a ->> 'chave' like 'atualizar:1.3.1:%' and a ->> 'tag' = 'lembrete')
+  (select exists (select 1 from jsonb_array_elements(e -> 'alertas') a where a ->> 'chave' like 'atualizar:1.3.2:%' and a ->> 'tag' = 'lembrete')
    from (select public.agente_pausa_estado(encode(sha256(convert_to(:'tk_chave', 'UTF8')), 'hex'), '1.1.0') as e) x)
   and (select not exists (select 1 from jsonb_array_elements(e -> 'alertas') a where a ->> 'chave' like 'atualizar:%')
-   from (select public.agente_pausa_estado(encode(sha256(convert_to(:'tk_chave', 'UTF8')), 'hex'), '1.3.1') as e) x));
+   from (select public.agente_pausa_estado(encode(sha256(convert_to(:'tk_chave', 'UTF8')), 'hex'), '1.3.2') as e) x));
 select teste.falha('"Iniciar pausa agora" pelo computador é recusado com as pausas desligadas',
   format($$select public.agente_pausa_acao(%L, 'iniciar', %L)$$, encode(sha256(convert_to(:'tk_chave', 'UTF8')), 'hex'), :'esc_chave'), 'pausas estão desativadas');
 select teste.ok('"Adiar 5 min" continua valendo com as pausas desligadas',
@@ -1732,6 +1732,75 @@ reset role;
 select teste.ok('conector: desligar remove os bloqueios da integração',
   not exists (select 1 from public.agenda_bloqueios where empresa_id = :'emp' and origem = 'integracao')
   and (select ativado_em is null from public.integracoes_api where empresa_id = :'emp'));
+
+-- Modo sem custo: envios que a Meta cobraria (marketing/autenticação sempre; utilidade fora da janela) ficam barrados
+set role service_role;
+insert into public.modelos_mensagem (empresa_id, canal_id, meta_id, nome, idioma, categoria, status, corpo, qtd_parametros, suportado)
+values (:'emp', :'canal', 'msc1', 'promo_msc', 'pt_BR', 'MARKETING', 'APPROVED', 'Promoção do mês!', 0, true) returning id as mod_mkt \gset
+insert into public.contatos (empresa_id, nome, ddi, numero_telefone) values
+  (:'emp', 'Paciente Modo Aberto', '55', '84966600001'), (:'emp', 'Paciente Modo Fechado', '55', '84966600002');
+reset role;
+select id as c_msc_aberto from public.contatos where numero_telefone = '84966600001' \gset
+select id as c_msc_fechado from public.contatos where numero_telefone = '84966600002' \gset
+set role service_role;
+insert into public.atendimentos (empresa_id, contato_id, canal_id, status, encerrado_em, ultima_msg_cliente_em)
+values (:'emp', :'c_msc_aberto', :'canal', 'encerrado', now(), now() - interval '1 hour');
+reset role;
+update public.empresas set modo_sem_custo = true where id = :'emp';
+select teste.ok('modo sem custo: utilidade fora da janela é cobrada, dentro dela não; marketing sempre',
+  privado.fn_envio_cobrado(:'emp', :'modelo', :'c_msc_fechado') and not privado.fn_envio_cobrado(:'emp', :'modelo', :'c_msc_aberto')
+  and privado.fn_envio_cobrado(:'emp', :'mod_mkt', :'c_msc_aberto'));
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select teste.falha('modo sem custo: iniciar conversa com quem não escreveu há 24 h é barrado',
+  format($$select public.criar_atendimento('55', '84966600002', %L, null, null, %L, array['Ana', '123'])$$, :'canal', :'modelo'),
+  'não escreve há mais de 24 horas');
+select teste.ok('modo sem custo: a recusa não deixa conversa aberta nem mensagem pendente',
+  not exists (select 1 from public.atendimentos where contato_id = :'c_msc_fechado'));
+select teste.falha('modo sem custo: modelo de marketing é barrado mesmo com a janela aberta',
+  format($$select public.criar_atendimento('55', '84966600001', %L, null, null, %L, null)$$, :'canal', :'mod_mkt'),
+  'modelos de marketing');
+select teste.passa('modo sem custo: modelo de utilidade com a janela aberta sai (é grátis)',
+  format($$select public.criar_atendimento('55', '84966600001', %L, null, null, %L, array['Ana', '123'])$$, :'canal', :'modelo'));
+select teste.falha('modo sem custo: agendar com modelo de marketing é barrado',
+  format($$select public.criar_agendamento(now() + interval '1 hour', %L, null, array[%L]::uuid[], null, %L, null)$$,
+         :'canal', :'c_msc_aberto', :'mod_mkt'), 'modelos de marketing');
+select public.criar_agendamento(now() + interval '1 hour', :'canal', null, array[:'c_msc_aberto', :'c_msc_fechado']::uuid[],
+  null, :'modelo', array['{{nome}}', '77']) as ag_msc \gset
+reset role;
+update public.agendamentos set enviar_em = now() - interval '1 minute' where id = :'ag_msc';
+select privado.fn_processar_agendamentos();
+select teste.ok('modo sem custo: o agendamento envia a quem tem a janela aberta e pula quem seria cobrado',
+  (select status = 'enviado' from public.agendamento_destinos where agendamento_id = :'ag_msc' and contato_id = :'c_msc_aberto')
+  and (select status = 'ignorado' and detalhe like 'Modo sem custo%' from public.agendamento_destinos
+        where agendamento_id = :'ag_msc' and contato_id = :'c_msc_fechado'));
+-- Só o administrador muda a chave
+update public.usuarios set funcao = 'atendente' where email = 'sergio@loja-a.com';
+select set_config('request.jwt.claim.sub', teste.uid('sergio@loja-a.com'), false);
+set role authenticated;
+update public.empresas set modo_sem_custo = false where id = :'emp';
+select teste.falha('situação do sistema: atendente não vê', $$select public.situacao_sistema()$$, 'Apenas administradores');
+reset role;
+update public.usuarios set funcao = 'admin' where email = 'sergio@loja-a.com';
+select teste.ok('modo sem custo: atendente não desliga a chave', (select modo_sem_custo from public.empresas where id = :'emp'));
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select public.situacao_sistema() as sit \gset
+select teste.ok('situação do sistema: administrador vê canais, envios, agendamentos, alertas e espaço, sem nomes de pacientes',
+  (:'sit'::jsonb ?& array['canais', 'envios', 'ultimos_erros', 'agendamentos', 'alertas_pausa', 'espaco'])
+  and (:'sit'::jsonb ->> 'modo_sem_custo')::boolean
+  and jsonb_array_length(:'sit'::jsonb -> 'canais') >= 1
+  and (:'sit'::jsonb -> 'agendamentos' ->> 'ignorados_7d')::int >= 1
+  and :'sit' not like '%Paciente Modo%');
+update public.empresas set modo_sem_custo = false where id = :'emp';
+select teste.passa('modo sem custo: com a chave desligada pelo administrador, iniciar conversa fora da janela volta a funcionar',
+  format($$select public.criar_atendimento('55', '84966600002', %L, null, null, %L, array['Ana', '123'])$$, :'canal', :'modelo'));
+select teste.falha('saída por inatividade: menos de 5 minutos é recusado',
+  $$update public.empresas set sessao_inatividade_min = 3 where id = privado.fn_empresa_atual()$$, 'empresas_sessao_inatividade_min_check');
+select teste.passa('saída por inatividade: administrador define 30 minutos',
+  $$update public.empresas set sessao_inatividade_min = 30 where id = (select empresa_id from public.usuarios where email = 'ana@loja-a.com')$$);
+reset role;
+select teste.ok('saída por inatividade: valor gravado', (select sessao_inatividade_min = 30 from public.empresas where id = :'emp'));
 
 \o
 \pset footer off

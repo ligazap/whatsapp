@@ -50,6 +50,8 @@
       <a id="rail-supervisao" href="supervisao.html" target="_blank" rel="noopener" class="rail-btn hidden" title="Painel de supervisão (TV), abre em outra aba"><span data-icone="tv"></span></a>
       <div class="flex-1"></div>
       <button class="rail-btn" data-view="configuracoes" title="Configurações e preferências"><span data-icone="ajustes"></span></button>
+      <button id="btn-ajuda" class="rail-btn relative" title="Ajuda e novidades"><span data-icone="ajuda"></span>
+        <span id="rail-ajuda-ponto" class="rail-ponto hidden" title="Novidades no LigaZap"></span></button>
       <button id="btn-tema" class="rail-btn" title="Alternar tema claro/escuro"><span data-icone="tema"></span></button>
       <button id="btn-sair" class="rail-btn" title="Sair"><span data-icone="sair"></span></button>
     </nav>
@@ -190,6 +192,7 @@
             </button>
             <button id="btn-buscar-chat" class="btn-icone" title="Pesquisar na conversa"><span data-icone="busca"></span></button>
             <button id="btn-historico" class="btn-icone" title="Histórico de atendimentos do contato"><span data-icone="historico"></span></button>
+            <button id="btn-exportar-chat" class="btn-icone" title="Exportar conversa (PDF), para anexar ao prontuário"><span data-icone="documento"></span></button>
             <button id="btn-transferir" class="btn-icone hidden" title="Transferir"><span data-icone="transferir"></span></button>
             <button id="btn-editar-chat" class="btn-icone hidden" title="Editar contato"><span data-icone="nota"></span></button>
             <button id="btn-marcar-consulta" class="btn-icone hidden" title="Marcar consulta"><span data-icone="calendario"></span></button>
@@ -220,9 +223,11 @@
         <footer class="chat-rodape">
           <div id="aviso-janela" class="hidden aviso-janela">
             <span class="aviso-janela-icone" data-icone="cadeado" data-icone-classe="w-3.5 h-3.5"></span>
-            <span>A janela de 24 horas de atendimento está fechada. Pela política do WhatsApp Business, só é possível enviar um
+            <span id="aviso-janela-normal">A janela de 24 horas de atendimento está fechada. Pela política do WhatsApp Business, só é possível enviar um
               <button type="button" class="aviso-janela-link" data-abrir-modelo>modelo de mensagem aprovado pela Meta</button>.
               Quando o cliente responder, a conversa é liberada novamente.</span>
+            <span id="aviso-janela-sem-custo" class="hidden">A janela de 24 horas de atendimento está fechada. Com o <b>modo sem custo</b> ligado, a empresa
+              não envia mensagens que a Meta cobra: quando o cliente escrever, a conversa é liberada novamente.</span>
           </div>
           <div id="citacao-barra" class="citacao-barra hidden">
             <div class="min-w-0 flex-1">
@@ -611,7 +616,10 @@
               <button type="button" class="categoria-ini" data-categoria-ini="UTILITY" style="--cat:#ea580c"><b>Utilidade</b><span>$$$</span></button>
               <button type="button" class="categoria-ini" data-categoria-ini="MARKETING" style="--cat:#dc2626"><b>Marketing</b><span>$$$$</span></button>
             </div>
-            <p class="dica">A conversa sempre começa com um modelo aprovado pela Meta. O custo varia conforme a categoria e a tabela da Meta.</p>
+            <p id="dica-custo-ini" class="dica">A conversa sempre começa com um modelo aprovado pela Meta. O custo varia conforme a categoria e a tabela da Meta.</p>
+            <p id="aviso-sem-custo-ini" class="config-alerta hidden"><span data-icone="info" data-icone-classe="ic"></span><span><b>Modo sem custo ligado.</b>
+              Só é possível iniciar conversa com quem escreveu nas últimas 24 h, usando um modelo de utilidade (grátis nesse caso).
+              Marketing e autenticação são cobrados pela Meta em todo envio.</span></p>
           </div>
         </div>
 
@@ -803,6 +811,9 @@
           <label class="rotulo" for="agendar-modelo">Modelo aprovado</label>
           <select id="agendar-modelo" class="campo campo-sm"></select>
           <p id="agendar-marketing" class="config-alerta hidden"><span data-icone="alerta" data-icone-classe="ic"></span>Modelo de <b>marketing</b>: envie só para quem autorizou receber mensagens da empresa. Bloqueios e denúncias derrubam a qualidade do número e podem levar a Meta a restringir os envios.</p>
+          <p id="agendar-sem-custo" class="config-alerta hidden"><span data-icone="info" data-icone-classe="ic"></span><span><b>Modo sem custo ligado:</b>
+            a mensagem só sai para quem escreveu nas últimas 24 h (grátis nesse caso); os demais contatos ficam como "ignorado".
+            Modelos de marketing e autenticação não aparecem porque a Meta cobra em todo envio.</span></p>
           <div id="agendar-campos" class="space-y-2"></div>
           <div class="previa-modelo"><span id="agendar-previa"></span></div>
           <p class="dica">Mensagens agendadas usam sempre um modelo aprovado pela Meta, que chega mesmo fora da janela de 24 h. Use {{nome}} em uma variável para incluir o primeiro nome de cada contato.</p>
@@ -1162,6 +1173,10 @@
         <button type="button" class="btn-icone -mr-2 -mt-1" data-fechar-modal title="Fechar (Esc)"><span data-icone="fechar"></span></button>
       </header>
       <div class="config-corpo">
+        <div class="config-nav-celular">
+          <label for="config-secao-celular" class="rotulo">Seção</label>
+          <select id="config-secao-celular" class="campo"></select>
+        </div>
         <nav class="config-nav" aria-label="Seções das configurações">
           <div class="config-busca">
             <span data-icone="busca" data-icone-classe="w-4 h-4"></span>
@@ -1242,6 +1257,10 @@
             <span class="config-item-icone" data-icone="modelo" data-icone-classe="w-5 h-5"></span>
             <span class="min-w-0"><b>Modelos de mensagem</b><small>Criar e acompanhar na Meta</small></span>
           </button>
+          <button type="button" class="config-item" data-config="custos" data-so-admin>
+            <span class="config-item-icone" data-icone="moeda" data-icone-classe="w-5 h-5"></span>
+            <span class="min-w-0"><b>Custos da Meta</b><small>Modo sem custo e o que é cobrado</small></span>
+          </button>
           <p class="config-grupo">Agenda</p>
           <button type="button" class="config-item" data-config="agenda">
             <span class="config-item-icone" data-icone="calendario" data-icone-classe="w-5 h-5"></span>
@@ -1255,6 +1274,14 @@
           <button type="button" class="config-item" data-config="privacidade" data-so-admin>
             <span class="config-item-icone" data-icone="cadeado" data-icone-classe="w-5 h-5"></span>
             <span class="min-w-0"><b>Privacidade (LGPD)</b><small>Prazo de guarda e registro</small></span>
+          </button>
+          <button type="button" class="config-item" data-config="sessao" data-so-admin>
+            <span class="config-item-icone" data-icone="sair" data-icone-classe="w-5 h-5"></span>
+            <span class="min-w-0"><b>Saída por inatividade</b><small>Pedir a senha depois de um tempo parado</small></span>
+          </button>
+          <button type="button" class="config-item" data-config="situacao" data-so-admin>
+            <span class="config-item-icone" data-icone="pulso" data-icone-classe="w-5 h-5"></span>
+            <span class="min-w-0"><b>Situação do sistema</b><small>Número, envios, integrações e alertas</small></span>
           </button>
           <button type="button" class="config-item" data-config="historico" data-so-admin>
             <span class="config-item-icone" data-icone="historico" data-icone-classe="w-5 h-5"></span>
@@ -1917,7 +1944,7 @@
                 <button type="button" id="lem-criar-modelo" class="btn btn-secundario btn-sm">Criar o modelo de lembrete pronto</button>
                 <span class="dica">Vai para análise da Meta (categoria Utilidade). Aprovado, aparece na lista acima.</span>
               </div>
-              <p class="dica">Fora da janela de 24 h a Meta só aceita modelo aprovado, e cada lembrete é uma conversa de utilidade cobrada pela Meta. Não vai para quem pediu para não receber mensagens (SAIR) nem para consultas marcadas há menos de 2 horas.</p>
+              <p class="dica">Fora da janela de 24 h a Meta só aceita modelo aprovado, e cada lembrete é uma mensagem de utilidade cobrada pela Meta. Com o <b>modo sem custo</b> ligado (Configurações → Custos da Meta), o lembrete só vai para quem escreveu nas últimas 24 h. Não vai para quem pediu para não receber mensagens (SAIR) nem para consultas marcadas há menos de 2 horas.</p>
             </div>
             <div class="config-salvar"><button type="button" id="btn-salvar-lembrete" class="btn btn-primario btn-sm">Salvar lembrete</button></div>
           </section>
@@ -2052,6 +2079,71 @@
             <div id="int-registros" class="int-registros"></div>
           </section>
           </div>
+        </div>
+
+        <div data-painel-config="custos" class="config-painel hidden">
+          <header class="config-topo">
+            <div><h4>Custos da Meta</h4><p>O WhatsApp Business é grátis para <b>responder</b> o paciente. A Meta cobra quando a <b>empresa inicia</b> a mensagem com um modelo
+              fora da janela de 24 h, e sempre nos modelos de marketing e de autenticação. O modo sem custo impede esses envios.</p></div>
+            <span class="config-quem" title="Quem pode alterar esta seção">Altera: administrador</span>
+          </header>
+          <section class="config-bloco">
+            <div id="controle-custo" class="controle-mestre"></div>
+          </section>
+          <section class="config-bloco">
+            <div class="config-bloco-topo"><h5>O que a Meta cobra</h5><p>Janela de 24 h = o tempo desde a última mensagem que o paciente enviou.</p></div>
+            <div class="tabela-rolavel">
+            <table class="tabela-custos">
+              <thead><tr><th>Situação</th><th>Custo na Meta</th><th>Com o modo sem custo</th></tr></thead>
+              <tbody>
+                <tr><td>Responder o paciente dentro da janela de 24 h (texto, áudio, arquivos)</td><td><span class="selo-custo gratis">Grátis</span></td><td>Liberado</td></tr>
+                <tr><td>Mensagens automáticas: saudação, fila, fora do expediente, pesquisa de satisfação, assistente</td><td><span class="selo-custo gratis">Grátis</span></td><td>Liberado (só saem com a janela aberta)</td></tr>
+                <tr><td>Modelo de <b>utilidade</b> com a janela aberta</td><td><span class="selo-custo gratis">Grátis</span></td><td>Liberado</td></tr>
+                <tr><td>Modelo de <b>utilidade</b> com a janela fechada: iniciar conversa, mensagem agendada, lembrete na véspera</td><td><span class="selo-custo pago">Cobrado</span></td><td>Bloqueado</td></tr>
+                <tr><td>Modelo de <b>marketing</b></td><td><span class="selo-custo pago">Cobrado sempre</span></td><td>Bloqueado</td></tr>
+                <tr><td>Modelo de <b>autenticação</b> (códigos de acesso)</td><td><span class="selo-custo pago">Cobrado sempre</span></td><td>Bloqueado</td></tr>
+              </tbody>
+            </table>
+            </div>
+            <p class="text-xs text-suave mt-2">Os preços e as regras são da Meta e podem mudar; a tabela oficial fica no WhatsApp Manager. Sem forma de pagamento cadastrada na Meta,
+              os envios cobrados falham de qualquer jeito: o modo sem custo evita o erro e explica o motivo para a equipe.</p>
+          </section>
+        </div>
+
+        <div data-painel-config="sessao" class="config-painel hidden">
+          <header class="config-topo">
+            <div><h4>Saída por inatividade</h4><p>Protege os computadores compartilhados (recepção, por exemplo): depois de um tempo sem usar o LigaZap, a pessoa sai e
+              precisa entrar de novo com a senha. Um aviso aparece 1 minuto antes, com a opção de continuar.</p></div>
+            <span class="config-quem" title="Quem pode alterar esta seção">Altera: administrador · Vale para: todos</span>
+          </header>
+          <section class="config-bloco" data-salvavel="sessao">
+            <div class="config-bloco-topo"><h5>Tempo sem uso</h5><p>Conta como uso mexer o mouse, digitar ou tocar na tela em qualquer aba do LigaZap aberta no computador. Uma transcrição de ligação em andamento também conta.</p></div>
+            <form id="form-sessao" class="flex flex-wrap items-end gap-3">
+              <label class="text-sm">Sair depois de
+                <select id="sessao-minutos" class="campo campo-sm block mt-1 w-56">
+                  <option value="">Nunca (desligado)</option>
+                  <option value="10">10 minutos</option>
+                  <option value="15">15 minutos</option>
+                  <option value="30">30 minutos</option>
+                  <option value="60">1 hora</option>
+                  <option value="120">2 horas</option>
+                  <option value="240">4 horas</option>
+                  <option value="480">8 horas</option>
+                </select></label>
+              <button type="submit" class="btn btn-primario btn-sm">Salvar</button>
+            </form>
+            <p class="text-xs text-suave mt-2">As conversas, os agendamentos e o alerta de pausa no computador continuam funcionando normalmente; só a tela do LigaZap é fechada.</p>
+          </section>
+        </div>
+
+        <div data-painel-config="situacao" class="config-painel hidden">
+          <header class="config-topo">
+            <div><h4>Situação do sistema</h4><p>Um resumo para saber se está tudo funcionando: o número do WhatsApp, os envios, as mensagens agendadas, a integração
+              da agenda e o alerta de pausa. Não mostra nomes nem textos de pacientes.</p></div>
+            <span class="config-quem" title="Quem pode ver esta seção">Vê: administrador</span>
+          </header>
+          <div class="flex justify-end"><button type="button" id="btn-situacao-atualizar" class="btn btn-secundario btn-sm"><span data-icone="repetir" data-icone-classe="ic"></span>Atualizar</button></div>
+          <div id="situacao-conteudo" class="situacao-grade"></div>
         </div>
 
         <div data-painel-config="historico" class="config-painel hidden">

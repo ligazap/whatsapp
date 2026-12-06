@@ -8,6 +8,7 @@
 import { supabase } from './supabase-client.js';
 import { toast, abrirModal, fecharModal, escaparHtml, debounce } from './utils.js';
 import { montarCampos, lerParametros, validarParametros, JANELA_MS } from './modelos.js';
+import { modoSemCusto, categoriaCobrada } from './empresa-atual.js';
 
 /** DDIs disponíveis. min/max = quantidade de dígitos do número nacional. */
 export const DDIS = [
@@ -77,7 +78,15 @@ let janelaAte = null;         // até quando a janela de 24 h está aberta
 const modeloEscolhido = () => ctx.obterModelos().find((m) => m.id === modeloId);
 
 function aplicarTipoInicial() {
-  document.querySelectorAll('[data-categoria-ini]').forEach((b) => b.classList.toggle('ativa', b.dataset.categoriaIni === categoria));
+  // Modo sem custo: marketing e autenticação ficam travados (a Meta cobra em todo envio)
+  const semCusto = modoSemCusto();
+  document.querySelectorAll('[data-categoria-ini]').forEach((b) => {
+    b.disabled = semCusto && categoriaCobrada(b.dataset.categoriaIni);
+    b.title = b.disabled ? 'Bloqueado pelo modo sem custo: a Meta cobra por este tipo de mensagem.' : '';
+    b.classList.toggle('ativa', b.dataset.categoriaIni === categoria);
+  });
+  $('aviso-sem-custo-ini').classList.toggle('hidden', !semCusto);
+  $('dica-custo-ini').classList.toggle('hidden', semCusto);
   renderizarCartoes();
 }
 
@@ -130,8 +139,14 @@ async function atualizarJanela() {
     } else {
       el.className = 'sessao-janela fechada';
       texto.textContent = data ? 'Janela fechada: o cliente não escreve há mais de 24 h.' : 'Sem conversa recente com este número.';
+      if (modoSemCusto()) texto.textContent += ' Com o modo sem custo, não é possível iniciar a conversa agora.';
     }
   }
+  // Modo sem custo: com a janela fechada a mensagem seria cobrada, então o botão fica travado
+  const consultado = el.className === 'sessao-janela fechada' && !texto.textContent.startsWith('Informe');
+  const travar = modoSemCusto() && consultado;
+  $('btn-criar-atendimento').disabled = travar;
+  $('btn-criar-atendimento').title = travar ? 'Modo sem custo: aguarde o paciente escrever (janela de 24 h fechada).' : '';
 }
 
 export function abrirModalAtendimento(preset = {}) {

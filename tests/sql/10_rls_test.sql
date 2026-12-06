@@ -7,6 +7,11 @@
 \o /dev/null
 set client_min_messages = warning;
 
+-- Os testes antigos enviam modelos sem janela de 24 h aberta: aqui o modo sem custo começa desligado
+-- (em produção o padrão é ligado). Os testes do modo ligam a chave quando precisam.
+alter table public.empresas alter column modo_sem_custo set default false;
+update public.empresas set modo_sem_custo = false;
+
 create schema teste;
 grant usage on schema teste to public;
 create table teste.resultados (n serial primary key, nome text, ok boolean, detalhe text);

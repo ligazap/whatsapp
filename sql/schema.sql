@@ -882,6 +882,17 @@ alter table public.empresas add column if not exists alerta_pausa_previa_min int
 -- As duas são independentes: com as pausas desligadas, a escala continua avisando o horário pelo alerta do computador.
 alter table public.empresas add column if not exists pausas_ativas boolean not null default true;
 alter table public.empresas add column if not exists alertas_pausa_ativos boolean not null default true;
+
+-- Modo sem custo (dez/2026): a empresa não gasta com a Meta. Barra os envios cobrados por mensagem: modelos de
+-- marketing e de autenticação sempre, e modelos de utilidade fora da janela de 24 h (dentro dela a Meta não cobra).
+-- Responder o paciente dentro da janela continua livre. Padrão ligado; só o administrador desliga.
+alter table public.empresas add column if not exists modo_sem_custo boolean not null default true;
+-- Saída por inatividade do painel (computadores compartilhados): pede a senha de novo depois de N minutos sem uso.
+-- Nulo = desligado. O controle é do navegador; o banco só guarda a escolha da empresa.
+alter table public.empresas add column if not exists sessao_inatividade_min integer;
+alter table public.empresas drop constraint if exists empresas_sessao_inatividade_min_check;
+alter table public.empresas add constraint empresas_sessao_inatividade_min_check
+  check (sessao_inatividade_min is null or sessao_inatividade_min between 5 and 480);
 -- Controle do gestor sobre a pausa em andamento (o alerta do computador informa o operador)
 alter table public.pausas_registro add column if not exists ajustado_por_nome text check (char_length(ajustado_por_nome) <= 120);
 alter table public.pausas_registro add column if not exists encerrado_por_nome text check (char_length(encerrado_por_nome) <= 120);
@@ -2893,12 +2904,12 @@ begin
                            where c.usuario_id = v_u.id and c.tag in ('pausa-previa', 'pausa-escala', 'lembrete')
                            union all
                            -- Executável antigo: pede a atualização uma vez por dia (aparece como lembrete em qualquer versão)
-                           select jsonb_build_object('chave', 'atualizar:1.3.1:' || (now() at time zone v_em.fuso)::date, 'tag', 'lembrete',
+                           select jsonb_build_object('chave', 'atualizar:1.3.2:' || (now() at time zone v_em.fuso)::date, 'tag', 'lembrete',
                                     'titulo', 'Atualize o alerta de pausa',
                                     'corpo', 'Há uma nova versão do alerta de pausa. No LigaZap, abra Configurações → Minhas preferências → Alerta de pausa '
                                              || 'no computador, baixe o programa novamente e abra o arquivo baixado.',
                                     'quando', now()), now()
-                           where privado.fn_versao_antiga(p_versao, '1.3.1')) x), '[]'::jsonb));
+                           where privado.fn_versao_antiga(p_versao, '1.3.2')) x), '[]'::jsonb));
 end $$;
 
 -- Botões da janela do executável: "Iniciar pausa agora" e "Adiar 5 min" na pausa da escala da própria pessoa.
@@ -3534,6 +3545,9 @@ begin
   if coalesce(array_length(v_params, 1), 0) <> v_modelo.qtd_parametros then
     raise exception 'O modelo "%" precisa de % variável(is).', v_modelo.nome, v_modelo.qtd_parametros using errcode = '22023';
   end if;
+  -- Modo sem custo: não deixa sair mensagem que a Meta cobraria
+  perform privado.fn_exigir_envio_gratuito(v_modelo,
+    (select contato_id from public.atendimentos where id = p_atendimento_id));
 
   v_texto := coalesce(v_modelo.corpo, v_modelo.nome);
   for i in 1 .. coalesce(array_length(v_params, 1), 0) loop
@@ -4376,6 +4390,11 @@ begin
     if coalesce(array_length(p_parametros, 1), 0) <> v_modelo.qtd_parametros then
       raise exception 'O modelo "%" precisa de % variável(is).', v_modelo.nome, v_modelo.qtd_parametros using errcode = '22023';
     end if;
+    -- Modo sem custo: marketing e autenticação são sempre cobrados; utilidade só sai para quem estiver com a janela aberta
+    if privado.fn_modo_sem_custo(v_eu.empresa_id) and privado.fn_categoria_cobrada(v_modelo.categoria) then
+      raise exception 'Modo sem custo ligado: modelos de % são cobrados pela Meta em todo envio. Use um modelo de utilidade ou peça ao administrador para desligar o modo sem custo (Configurações → Custos da Meta).',
+        privado.fn_categoria_nome(v_modelo.categoria) using errcode = '22023';
+    end if;
   end if;
 end $$;
 
@@ -4583,6 +4602,13 @@ begin
          where contato_id = d.contato_id and canal_id = ag.canal_id and status in ('pendente', 'ativo') for update;
         select max(ultima_msg_cliente_em) into v_jan from public.atendimentos
          where contato_id = d.contato_id and canal_id = ag.canal_id;
+
+        if ag.tipo = 'modelo' and privado.fn_envio_cobrado(ag.empresa_id, ag.modelo_id, d.contato_id) then
+          update public.agendamento_destinos set status = 'ignorado', processado_em = now(),
+                 detalhe = 'Modo sem custo: este envio seria cobrado pela Meta (janela de 24 h fechada ou modelo de marketing).'
+           where id = d.id;
+          continue;
+        end if;
 
         if ag.tipo = 'texto' and (v_jan is null or v_jan < now() - interval '24 hours') then
           update public.agendamento_destinos set status = 'ignorado', processado_em = now(),
@@ -6697,6 +6723,8 @@ begin
        order by q.inicio limit 200
        for update of q skip locked
     loop
+      -- Modo sem custo: só lembra quem está com a janela de 24 h aberta (de graça); os outros ficam sem lembrete
+      if privado.fn_envio_cobrado(e.id, v_mod.id, c.contato_id) then continue; end if;
       select a.id into v_at from public.atendimentos a
        where a.contato_id = c.contato_id and a.canal_id = v_mod.canal_id and a.status <> 'encerrado'
        order by a.criado_em desc limit 1;
@@ -6745,6 +6773,124 @@ begin
     array_to_string(array(select jsonb_array_elements_text(v_r -> 'respostas')), E'\n\n'))) -> 'interativo'));
 end $$;
 
+
+-- -----------------------------------------------------------------------------
+-- Modo sem custo (dez/2026): o que a Meta cobra
+--   • marketing e autenticação: todo envio de modelo;
+--   • utilidade: só fora da janela de 24 h (dentro dela é grátis); categoria desconhecida conta como utilidade;
+--   • resposta livre dentro da janela: grátis (não passa por aqui).
+-- -----------------------------------------------------------------------------
+create or replace function privado.fn_modo_sem_custo(p_empresa_id uuid)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select coalesce((select modo_sem_custo from public.empresas where id = p_empresa_id), true);
+$$;
+
+create or replace function privado.fn_categoria_cobrada(p_categoria text)
+returns boolean language sql immutable set search_path = '' as $$
+  select upper(coalesce(p_categoria, '')) in ('MARKETING', 'AUTHENTICATION');
+$$;
+
+create or replace function privado.fn_categoria_nome(p_categoria text)
+returns text language sql immutable set search_path = '' as $$
+  select case upper(coalesce(p_categoria, '')) when 'MARKETING' then 'marketing' when 'AUTHENTICATION' then 'autenticação'
+              when 'UTILITY' then 'utilidade' else 'categoria desconhecida' end;
+$$;
+
+-- Janela de 24 h aberta para o contato no canal (o cliente escreveu há menos de 24 h)?
+create or replace function privado.fn_janela_aberta(p_contato_id uuid, p_canal_id uuid)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select coalesce((select max(ultima_msg_cliente_em) from public.atendimentos
+                    where contato_id = p_contato_id and canal_id = p_canal_id), '-infinity') > now() - interval '24 hours';
+$$;
+
+-- Este envio de modelo seria cobrado e a empresa está no modo sem custo?
+create or replace function privado.fn_envio_cobrado(p_empresa_id uuid, p_modelo_id uuid, p_contato_id uuid)
+returns boolean language plpgsql stable security definer set search_path = '' as $$
+declare v_m public.modelos_mensagem;
+begin
+  if not privado.fn_modo_sem_custo(p_empresa_id) then return false; end if;
+  select * into v_m from public.modelos_mensagem where id = p_modelo_id;
+  if not found then return false; end if;
+  return privado.fn_categoria_cobrada(v_m.categoria) or not privado.fn_janela_aberta(p_contato_id, v_m.canal_id);
+end $$;
+
+-- Usada no envio de modelo pelo painel (iniciar conversa, modelo no chat e agendamentos): recusa com o motivo
+create or replace function privado.fn_exigir_envio_gratuito(p_modelo public.modelos_mensagem, p_contato_id uuid)
+returns void language plpgsql stable security definer set search_path = '' as $$
+begin
+  if not privado.fn_modo_sem_custo(p_modelo.empresa_id) then return; end if;
+  if privado.fn_categoria_cobrada(p_modelo.categoria) then
+    raise exception 'Modo sem custo ligado: modelos de % são cobrados pela Meta em todo envio. Use um modelo de utilidade com o paciente que escreveu nas últimas 24 h, ou peça ao administrador para desligar o modo sem custo (Configurações → Custos da Meta).',
+      privado.fn_categoria_nome(p_modelo.categoria) using errcode = '22023';
+  end if;
+  if not privado.fn_janela_aberta(p_contato_id, p_modelo.canal_id) then
+    raise exception 'Modo sem custo ligado: este paciente não escreve há mais de 24 horas, e a Meta cobra pela mensagem iniciada pela empresa. Aguarde o paciente escrever ou peça ao administrador para desligar o modo sem custo (Configurações → Custos da Meta).'
+      using errcode = '22023';
+  end if;
+end $$;
+
+-- -----------------------------------------------------------------------------
+-- Situação do sistema (dez/2026, só administrador): um resumo para saber se está tudo funcionando.
+-- Nunca devolve texto de mensagem nem nome de paciente: só contagens, horários, protocolos e motivos de erro.
+-- -----------------------------------------------------------------------------
+create or replace function public.situacao_sistema()
+returns jsonb language plpgsql stable security definer set search_path = '' as $$
+declare
+  v_eu public.usuarios := privado.fn_exigir_usuario();
+  v_e  uuid := v_eu.empresa_id;
+begin
+  if v_eu.funcao <> 'admin' then
+    raise exception 'Apenas administradores veem a situação do sistema.' using errcode = '42501';
+  end if;
+  return jsonb_build_object(
+    'agora', now(),
+    'modo_sem_custo', privado.fn_modo_sem_custo(v_e),
+    'canais', (select coalesce(jsonb_agg(jsonb_build_object(
+        'nome', c.nome, 'status', c.status, 'qualidade', c.meta_qualidade, 'situacao_meta', c.meta_status,
+        'verificado_em', c.meta_verificado_em, 'erro', c.meta_erro,
+        'token', exists (select 1 from public.canais_segredos s
+                          where s.canal_id = c.id and (s.token_vault_id is not null or s.token_meta is not null)),
+        'ultima_recebida', (select max(a.ultima_msg_cliente_em) from public.atendimentos a where a.canal_id = c.id),
+        'ultima_enviada', (select max(m.enviado_em) from public.mensagens m join public.atendimentos a on a.id = m.atendimento_id
+                            where a.canal_id = c.id and m.remetente_tipo = 'atendente'
+                              and m.status_leitura in ('enviada', 'entregue', 'lida')
+                              and m.enviado_em > now() - interval '30 days')
+      ) order by c.nome), '[]') from public.canais c where c.empresa_id = v_e),
+    'envios', (select jsonb_build_object(
+        'erros_24h', count(*) filter (where m.status_leitura = 'erro' and m.enviado_em > now() - interval '24 hours'),
+        'erros_7d', count(*) filter (where m.status_leitura = 'erro'),
+        'presos', count(*) filter (where m.status_leitura in ('pendente', 'enviando') and m.enviado_em < now() - interval '5 minutes'))
+      from public.mensagens m
+      where m.empresa_id = v_e and m.remetente_tipo = 'atendente' and m.enviado_em > now() - interval '7 days'),
+    'ultimos_erros', (select coalesce(jsonb_agg(jsonb_build_object('em', x.enviado_em, 'protocolo', x.codigo_ticket,
+                                                                   'motivo', left(coalesce(x.erro_detalhe, 'Sem detalhe'), 200))
+                                                order by x.enviado_em desc), '[]')
+      from (select m.enviado_em, m.erro_detalhe, a.codigo_ticket
+              from public.mensagens m join public.atendimentos a on a.id = m.atendimento_id
+             where m.empresa_id = v_e and m.remetente_tipo = 'atendente' and m.status_leitura = 'erro'
+               and m.enviado_em > now() - interval '7 days'
+             order by m.enviado_em desc limit 5) x),
+    'agendamentos', (select jsonb_build_object(
+        'falhas_7d', count(*) filter (where d.status = 'falhou'),
+        'ignorados_7d', count(*) filter (where d.status = 'ignorado'),
+        'enviados_7d', count(*) filter (where d.status = 'enviado'))
+      from public.agendamento_destinos d where d.empresa_id = v_e and d.processado_em > now() - interval '7 days'),
+    'integracao', (select jsonb_build_object('ativa', i.ativo, 'ultimo_erro', i.ultimo_erro, 'ultimo_erro_em', i.ultimo_erro_em,
+        'falhas_24h', (select count(*) from public.integracao_registros r
+                        where r.empresa_id = v_e and not r.ok and r.criado_em > now() - interval '24 hours'))
+      from public.integracoes_api i where i.empresa_id = v_e),
+    'alertas_pausa', jsonb_build_object(
+        'usuarios', (select count(*) from public.usuarios u where u.empresa_id = v_e and u.ativo),
+        'com_alerta', (select count(distinct u.id) from public.usuarios u
+                        where u.empresa_id = v_e and u.ativo and privado.fn_agente_online(u.id)),
+        'ativos', (select alertas_pausa_ativos from public.empresas where id = v_e)),
+    'espaco', jsonb_build_object(
+        'arquivos', (select count(*) from public.mensagens m where m.empresa_id = v_e and m.midia_caminho is not null),
+        'arquivos_mb', (select round(coalesce(sum(m.midia_tamanho), 0) / 1048576.0, 1) from public.mensagens m
+                         where m.empresa_id = v_e and m.midia_caminho is not null))
+  );
+end $$;
+
 -- -----------------------------------------------------------------------------
 -- 6. PRIVILÉGIOS (camada extra além da RLS)
 --    Começa do zero e libera só o necessário, coluna a coluna.
@@ -6778,7 +6924,7 @@ grant update (nome, saudacao_automatica, fila_mensagem, fila_intervalo_min,
               assistente_lgpd, assistente_privacidade_url, assistente_exigir_cpf, assistente_emergencia,
               assistente_urgente_departamento_id,
               botoes_interativos, lembrete_ativo, lembrete_hora, lembrete_modelo_id, lembrete_variaveis,
-              assistente_modo, assistente_pedido_sem_horario) on public.empresas to authenticated;
+              assistente_modo, assistente_pedido_sem_horario, modo_sem_custo, sessao_inatividade_min) on public.empresas to authenticated;
 grant select                        on public.menu_opcoes to authenticated;
 grant select, delete                on public.feriados to authenticated;
 grant insert (data, nome, anual), update (data, nome, anual) on public.feriados to authenticated;
@@ -6922,7 +7068,7 @@ grant execute on function
   public.dispensar_pausa(uuid, boolean), public.salvar_transcricao(uuid, text),
   public.postergar_pausa(uuid, integer), public.gerar_agente_pausa(text), public.revogar_agente_pausa(uuid),
   public.definir_alerta_pausa(integer, integer, integer), public.controlar_pausa(uuid, text, integer),
-  public.definir_controles_pausa(boolean, boolean),
+  public.definir_controles_pausa(boolean, boolean), public.situacao_sistema(),
   public.fornecedor_eu(), public.fornecedor_empresas(), public.fornecedor_criar_empresa(text, text, uuid, int),
   public.fornecedor_atualizar_empresa(uuid, text, uuid, int, date, boolean), public.fornecedor_convite_admin(uuid, text),
   public.fornecedor_planos(), public.fornecedor_salvar_plano(uuid, text, numeric, numeric, boolean), public.minha_licenca(),

@@ -485,7 +485,7 @@ async function carregarAgentes() {
   }
 }
 /** Versão do .exe abaixo da atual (o próprio alerta pede a atualização uma vez por dia). */
-const VERSAO_ATUAL_AGENTE = [1, 3, 1];
+const VERSAO_ATUAL_AGENTE = [1, 3, 2];
 function versaoAntiga(v) {
   const p = String(v).split('.').map(Number);
   if (p.length !== 3 || p.some(Number.isNaN)) return false;

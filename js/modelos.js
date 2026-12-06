@@ -7,6 +7,7 @@
  */
 import { supabase } from './supabase-client.js';
 import { escaparHtml } from './utils.js';
+import { modelosPermitidos } from './empresa-atual.js';
 
 export const JANELA_MS = 24 * 60 * 60 * 1000;
 
@@ -32,7 +33,8 @@ const ROTULO_CATEGORIA = { UTILITY: 'Utilidade', MARKETING: 'Marketing', AUTHENT
 
 /** Preenche um <select> com os modelos do canal. Retorna quantos há. */
 export function preencherSeletor(select, modelos, canalId) {
-  const doCanal = modelos.filter((m) => m.canal_id === canalId);
+  // Modo sem custo: modelos de marketing e autenticação (cobrados em todo envio) nem aparecem
+  const doCanal = modelosPermitidos(modelos).filter((m) => m.canal_id === canalId);
   select.innerHTML = doCanal.length
     ? '<option value="" disabled selected>Selecione o modelo</option>' +
       doCanal.map((m) => `<option value="${m.id}">${escaparHtml(m.nome)} · ${escaparHtml(m.idioma)}` +

@@ -48,6 +48,8 @@ ligazap/
 │   ├── integracao.sql       # Aviso ao backend (pg_net) e varredura (pg_cron)
 │   └── seed.sql             # Dados de teste para UMA empresa
 ├── docs/INTEGRACAO-AGENDA.md # Contrato da agenda para a TI do hospital (caixa de saída, IA paga depois)
+├── docs/manual/             # Manuais rápidos (atendente e gestor)
+├── docs/lgpd/               # Modelos de documentos da LGPD (revisão jurídica)
 ├── tests/sql/               # Testes de segurança do banco (Postgres local e CI)
 ├── .github/workflows/       # CI: testes + publicação só do front-end no Pages
 └── backend/
@@ -186,6 +188,12 @@ A cada minuto, uma **varredura** (`pg_cron`) cobre falhas: reenvia mensagens pen
 - **Agenda e assistente virtual (gratuito, por regras):** ⚙️ Configurações → Agenda e assistente: cadastre especialidades, convênios, profissionais, grade semanal e bloqueios, teste no simulador e ligue o assistente (admin). Ele responde o paciente no WhatsApp 24 h: marca, mostra, confirma, remarca e cancela consultas e passa para a equipe quando o paciente pede um atendente. Pede o aceite da LGPD antes de usar dados, faz triagem de emergência (SAMU 192 / CVV 188, conversa marcada como URGENTE), entende frases soltas ("cardiologista amanhã de manhã"), responde pela base de conhecimento, agenda exames com preparo, consultas para outra pessoa e pede CPF (opcional, mascarado). No **modo solicitação** o paciente deixa um pedido (especialidade, convênio, período preferido) e a equipe encaixa o horário em **Agenda → Pedidos**; no modo agenda, quando não há horário livre, o pedido também é registrado. As opções saem como botões e listas do WhatsApp, e o lembrete na véspera (modelo aprovado com Confirmar/Remarcar/Cancelar) é configurado no mesmo lugar. A equipe acompanha na aba **Agenda** e vê o resumo do assistente no topo do chat. Integração com o sistema do hospital: [`docs/INTEGRACAO-AGENDA.md`](docs/INTEGRACAO-AGENDA.md).
 - **Integração da agenda sem código:** ⚙️ Configurações → Integração da agenda (admin): URL **https** da API do hospital, autenticação (token, chave em cabeçalho ou usuário e senha; o segredo fica no Vault) e as operações em JSON. As consultas marcadas, remarcadas e canceladas e os pedidos vão para lá; especialidades, convênios, profissionais e horários ocupados vêm de lá. Tem "Testar" (mostra o que chegou já mapeado), "Sincronizar agora", situação e diário das chamadas sem dados do paciente. Detalhes na seção 4A do mesmo documento.
 
+- **Modo sem custo (padrão ligado):** ⚙️ Configurações → Custos da Meta (admin). O LigaZap só envia o que a Meta não cobra: respostas dentro da janela de 24 h, mensagens automáticas e modelos de utilidade com a janela aberta. Iniciar conversa, agendamentos e lembrete na véspera para quem não escreveu nas últimas 24 h são recusados pelo banco, e os modelos de marketing e autenticação ficam escondidos. A tabela da seção mostra o que é grátis e o que é cobrado.
+- **Situação do sistema:** ⚙️ Configurações → Situação do sistema (admin): número do WhatsApp, envios com erro, agendamentos, integração, alertas de pausa e espaço dos arquivos, sem dados de pacientes.
+- **Saída por inatividade:** ⚙️ Configurações → Saída por inatividade (admin): depois de 5 min a 8 h sem uso (contado em todas as abas), o LigaZap avisa 1 min antes e pede a senha de novo. Não sai durante uma transcrição de ligação.
+- **Exportar conversa (PDF):** botão no topo do chat; abre a impressão do navegador (Salvar como PDF) com mensagens e anotações, para anexar ao prontuário.
+- **Ajuda e Novidades:** botão **?** da barra lateral, com o passo a passo da tela aberta e o que mudou em cada versão. Manuais de uma página em [`docs/manual/`](docs/manual/README.md) e modelos de Termos de uso, Política de privacidade e Acordo de tratamento de dados em [`docs/lgpd/`](docs/lgpd/README.md) (para revisão jurídica).
+
 ### 7. Modelos de mensagem (templates)
 Pela regra da Meta, a empresa só pode mandar **texto livre** até 24 h depois da última mensagem do cliente. Fora dessa janela, e para **iniciar** conversas, é preciso um **modelo aprovado**.
 
@@ -235,7 +243,7 @@ cd backend && cp .env.example .env && npm install && npm run dev
 ```
 
 ### Testes
-Banco: roda `schema.sql` e `integracao.sql` (duas vezes cada, para provar que são reexecutáveis), o `seed.sql` e mais de 600 verificações de RLS e integração num Postgres local, com uma imitação mínima do Supabase (`tests/sql/00_supabase_stub.sql`):
+Banco: roda `schema.sql` e `integracao.sql` (duas vezes cada, para provar que são reexecutáveis), o `seed.sql` e mais de 700 verificações de RLS e integração num Postgres local, com uma imitação mínima do Supabase (`tests/sql/00_supabase_stub.sql`):
 
 ```bash
 PGHOST=localhost PGUSER=postgres tests/sql/run.sh

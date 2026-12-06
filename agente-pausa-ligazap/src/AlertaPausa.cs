@@ -35,14 +35,14 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("LigaZap - Alerta de pausa")]
 [assembly: AssemblyDescription("Alerta de pausa do LigaZap na área de trabalho")]
 [assembly: AssemblyProduct("LigaZap")]
-[assembly: AssemblyVersion("1.3.1.0")]
-[assembly: AssemblyFileVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.3.2.0")]
+[assembly: AssemblyFileVersion("1.3.2.0")]
 
 namespace LigaZap
 {
     static class Programa
     {
-        public const string Versao = "1.3.1";
+        public const string Versao = "1.3.2";
         public const string NomeExe = "LigaZap-Alerta-Pausa.exe";
 
         [STAThread]
@@ -137,7 +137,7 @@ namespace LigaZap
             c.Computador = Json.Str(d, "computador");
             if (c.Token == null || !FormatoToken.IsMatch(c.Token) || c.Api == null || !c.Api.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
             {
-                erro = "A configuração está incompleta. Gere uma nova no LigaZap: menu do atendente → Alerta de pausa no computador.";
+                erro = "A configuração está incompleta. Gere uma nova no LigaZap: Configurações → Minhas preferências → Alerta de pausa no computador.";
                 return null;
             }
             return c;
@@ -234,7 +234,7 @@ namespace LigaZap
             {
                 DialogResult r = MessageBox.Show(
                     "Para ligar o alerta de pausa, escolha o arquivo de configuração deste computador.\n\n" +
-                    "Ele é gerado no LigaZap: menu do atendente → Alerta de pausa no computador → Gerar configuração. " +
+                    "Ele é gerado no LigaZap: Configurações → Minhas preferências → Alerta de pausa no computador → Gerar configuração. " +
                     "O nome começa com \"ligazap-alerta\".",
                     "LigaZap - Alerta de pausa", MessageBoxButtons.OKCancel, MessageBoxIcon.Information);
                 if (r != DialogResult.OK) return null;
@@ -664,7 +664,7 @@ namespace LigaZap
                         Tipo = "perigo", Selo = "CONFIGURAÇÃO",
                         Titulo = "Alerta de pausa desligado",
                         Texto = "O LigaZap recusou a configuração deste computador (desligada no painel, vencida ou acesso desativado). " +
-                                "Gere uma nova no LigaZap: menu do atendente → Alerta de pausa no computador, e abra o alerta novamente.",
+                                "Gere uma nova no LigaZap: Configurações → Minhas preferências → Alerta de pausa no computador, e abra o alerta novamente.",
                     }.Botao("abrir", "Abrir o LigaZap").Botao("ok", "Fechar"));
                 }
                 return;

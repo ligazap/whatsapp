@@ -92,7 +92,7 @@ export async function obterPerfil() {
 
   const { data, error } = await supabase
     .from('usuarios')
-    .select('id, empresa_id, nome, codinome, ramal, email, funcao, avatar_url, status_online, pausa_motivo, pausa_desde, pausa_limite_min, pausa_motivo_id, empresa:empresas ( id, nome, alerta_espera_min )')
+    .select('id, empresa_id, nome, codinome, ramal, email, funcao, avatar_url, status_online, pausa_motivo, pausa_desde, pausa_limite_min, pausa_motivo_id, empresa:empresas ( id, nome, alerta_espera_min, modo_sem_custo, sessao_inatividade_min )')
     .eq('supabase_auth_id', user.id)
     .single();
   if (error) throw error;

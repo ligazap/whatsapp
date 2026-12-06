@@ -108,7 +108,7 @@ avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy co
 
 ### Testes (rode antes de todo commit que mexa no código)
 ```bash
-tests/sql/run.sh                 # banco: 306 de segurança + 397 de integração (Postgres local do hook)
+tests/sql/run.sh                 # banco: 306 de segurança + 411 de integração (Postgres local do hook)
 cd backend && npm test           # webhook + conector: 79 testes, com Supabase falso e Meta simulada
 ```
 O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem.
@@ -576,3 +576,15 @@ select jobname, schedule, active from cron.job;
   lembretes com o LigaZap fechado (push), alerta de pausa no computador (selo Ativo/Sem sinal/Não instalado) e instalar o
   aplicativo, com selo Ligado/Desligado (`marcarPreferencia` no app.js). "Adicionar contato / iniciar conversa" saiu (duplicava
   o botão + da lista). Textos que apontavam para "menu do atendente → Alerta de pausa" agora dizem Configurações → Minhas preferências.
+- ✅ **Modo 100% gratuito** (dez/2026): `empresas.modo_sem_custo` (padrão **ligado**; Configurações → Custos da Meta, só admin).
+  O banco recusa o que a Meta cobra: `privado.fn_exigir_envio_gratuito` em `fn_inserir_modelo` (marketing/autenticação sempre;
+  utilidade com a janela de 24 h fechada, `fn_janela_aberta`), `fn_validar_agendamento` recusa marketing/autenticação,
+  `fn_processar_agendamentos` marca "ignorado" e `fn_enviar_lembretes_consulta` pula quem tem a janela fechada (`fn_envio_cobrado`).
+  O painel esconde/trava o que é pago (`js/empresa-atual.js`: `modoSemCusto`, `modelosPermitidos`). Testes ligam o modo como
+  desligado no topo do `10_rls_test.sql`. **Situação do sistema** (RPC `situacao_sistema()`, admin; `js/config/situacao.js`, sem
+  dados de pacientes). **Saída por inatividade** (`empresas.sessao_inatividade_min` 5–480, nulo = desligado; `js/inatividade.js`,
+  atividade compartilhada entre abas por `localStorage` `ligazap.atividade`, aviso 1 min antes, não sai com transcrição ativa).
+  **Exportar conversa (PDF)** pela impressão do navegador (`js/exportar-conversa.js`, `#area-impressao`). Configurações no celular
+  viram uma lista de seleção (`.config-nav-celular`). **Ajuda e Novidades** (`js/ajuda.js`, botão "?" da barra lateral): ao lançar algo
+  visível, acrescente uma entrada no topo de `NOVIDADES` (versão nova = ponto no botão e abre 1x). Exe 1.3.2 (textos apontam para
+  Minhas preferências; versão mínima 1.3.2). Manuais em `docs/manual/` e modelos LGPD em `docs/lgpd/` (para revisão jurídica).

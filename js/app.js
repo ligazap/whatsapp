@@ -38,6 +38,10 @@ import { iniciarAlertaDemora } from './demora.js';
 import { chaveMarca } from './marcas.js';
 import * as push from './push.js';
 import { inicializarAtencao, verificarPermissoes } from './atencao.js';
+import { definirEmpresa, modoSemCusto } from './empresa-atual.js';
+import { iniciarInatividade } from './inatividade.js';
+import { exportarConversa } from './exportar-conversa.js';
+import { inicializarAjuda, abrirAjuda, temNovidade } from './ajuda.js';
 import { janelaAberta, carregarModelos, preencherSeletor, montarCampos, lerParametros, validarParametros } from './modelos.js';
 import {
   escaparHtml, iniciais, corAvatar, formatarTelefone, formatarHora,
@@ -107,6 +111,17 @@ async function iniciar() {
 
   try {
     estado.perfil = await obterPerfil();
+    definirEmpresa(estado.perfil.empresa);
+    iniciarInatividade({
+      minutos: () => estado.perfil.empresa?.sessao_inatividade_min,
+      emUso: () => !document.getElementById('rail-transcricao-ponto')?.classList.contains('hidden'),
+    });
+    // Chaves que o administrador pode mudar com a equipe conectada (modo sem custo, saída por inatividade)
+    setInterval(async () => {
+      const { data } = await supabase.from('empresas').select('modo_sem_custo, sessao_inatividade_min')
+        .eq('id', estado.perfil.empresa_id).maybeSingle();
+      if (data && estado.perfil.empresa) Object.assign(estado.perfil.empresa, data);
+    }, 5 * 60 * 1000);
   } catch (e) {
     console.error(e);
     return mostrarErroFatal(
@@ -777,11 +792,13 @@ function renderizarCabecalho() {
   // Janela de 24 h fechada: só modelo aprovado
   const janela = janelaAberta(a);
   mostrar('aviso-janela', pode && !janela);
+  mostrar('aviso-janela-normal', !modoSemCusto());
+  mostrar('aviso-janela-sem-custo', modoSemCusto());
   const input = $('input-mensagem');
   input.disabled = pode && !janela;
   input.placeholder = janela
     ? 'Digite uma mensagem ou / para respostas rápidas'
-    : 'Janela de 24 h fechada: use o botão de modelo';
+    : modoSemCusto() ? 'Janela de 24 h fechada: aguarde o cliente escrever' : 'Janela de 24 h fechada: use o botão de modelo';
   $('btn-emoji').disabled = pode && !janela;
   $('btn-modelo').classList.toggle('text-destaque', pode && !janela);
   // Fora da janela, o rascunho não pode ser enviado: some do campo (e não fica cortado atrás do aviso)
@@ -1149,6 +1166,9 @@ const modeloEscolhido = () => estado.modelos.find((m) => m.id === $('modelo-esco
 async function abrirModalModelo() {
   const a = atual();
   if (!a || !podeResponder(a)) return;
+  if (modoSemCusto() && !janelaAberta(a)) {
+    return toast('Modo sem custo ligado: fora da janela de 24 h a Meta cobra pela mensagem. Aguarde o cliente escrever (o administrador pode mudar isso em Configurações → Custos da Meta).', 'aviso', 8000);
+  }
   await atualizarModelos();
   const qtd = preencherSeletor($('modelo-escolha'), estado.modelos, a.canal_id);
   montarCampos(null, $('modelo-campos'), $('modelo-previa'));
@@ -1365,8 +1385,11 @@ async function abrirAtendimentoPorId(id) {
   await selecionarAtendimento(id);
 }
 
+let viewAtual = 'atendimentos';
+
 /** Alterna entre os módulos Atendimentos e Contatos. */
 function trocarView(v) {
+  viewAtual = v;
   for (const modulo of ['contatos', 'relatorios', 'agenda', 'lembretes', 'transcricao']) {
     document.body.classList.toggle(`modo-${modulo}`, v === modulo);
     $(`view-${modulo}`).classList.toggle('hidden', v !== modulo);
@@ -1971,6 +1994,7 @@ function vincularEventos() {
   inicializarConfigHorarios({ perfil: () => estado.perfil });
   $('btn-modelo').addEventListener('click', abrirModalModelo);
   $('btn-historico').addEventListener('click', abrirHistorico);
+  $('btn-exportar-chat').addEventListener('click', () => exportarConversa(atual(), estado.perfil));
   $('chat-mensagens').addEventListener('click', cliqueNasMensagens);
   $('citacao-cancelar').addEventListener('click', cancelarCitacao);
   $('historico-lista').addEventListener('click', abrirDoHistorico);
@@ -2063,6 +2087,7 @@ function vincularEventos() {
   });
   $('btn-filtros').addEventListener('click', () => $('painel-filtros').classList.toggle('hidden'));
   $('btn-tema').addEventListener('click', alternarTema);
+  configurarAjuda();
   $('lista-atendimentos').addEventListener('click', (ev) => {
     const menu = ev.target.closest('[data-menu]');
     if (menu) { ev.stopPropagation(); abrirMenuContexto(menu); return; }
@@ -2100,4 +2125,22 @@ function vincularEventos() {
   document.addEventListener('keydown', (ev) => {
     if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'k') { ev.preventDefault(); $('busca').focus(); }
   });
+}
+
+// ---------------------------------------------------------------------------
+// Ajuda e Novidades (botão "?" da barra lateral)
+// ---------------------------------------------------------------------------
+function configurarAjuda() {
+  const ponto = $('rail-ajuda-ponto');
+  const atualizarPonto = () => ponto.classList.toggle('hidden', !temNovidade());
+  inicializarAjuda({
+    telaAtual: () => (document.querySelector('#modal-convite:not(.hidden)') ? 'configuracoes' : viewAtual),
+    aoVerNovidades: atualizarPonto,
+  });
+  $('btn-ajuda').addEventListener('click', () => abrirAjuda());
+  atualizarPonto();
+  // Depois de uma atualização, mostra as novidades uma vez (sem atrapalhar quem já está numa janela)
+  if (temNovidade()) {
+    setTimeout(() => { if (!document.querySelector('.modal:not(.hidden)')) abrirAjuda({ aba: 'novidades' }); }, 2500);
+  }
 }

@@ -12,6 +12,7 @@ import { supabase } from './supabase-client.js';
 import { escaparHtml, toast, abrirModal, fecharModal, formatarDataHora, debounce, formatarTelefone, confirmar, ic } from './utils.js';
 import { preencherSeletor, montarCampos, lerParametros, validarParametros } from './modelos.js';
 import { contatosDoCsv, variacoes } from './agendamentos-csv.js';
+import { modoSemCusto } from './empresa-atual.js';
 
 const $ = (id) => document.getElementById(id);
 const MAX_CONTATOS = 500;
@@ -200,6 +201,7 @@ function avisarMarketing(m) {
 
 function atualizarModelos() {
   preencherSeletor($('agendar-modelo'), ctx.modelos(), $('agendar-canal').value);
+  $('agendar-sem-custo').classList.toggle('hidden', !modoSemCusto());
   montarCampos(null, $('agendar-campos'), $('agendar-previa'));
   avisarMarketing(null);
 }
