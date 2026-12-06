@@ -345,8 +345,8 @@ function renderizarTiposAlerta() {
     ['pausa', 'Horário da pausa', `No horário da escala: mensagem formal com o horário de início e fim, ${pausas ? 'com os botões <b>Iniciar pausa agora</b> e <b>Adiar 5 minutos</b>' : 'só com <b>Estou ciente</b> e <b>Adiar 5 minutos</b> (as pausas do LigaZap estão desativadas, então não há pausa para iniciar)'}.`, ligado],
     ['repetir', 'Novo horário', 'Depois de <b>Adiar 5 minutos</b>, avisa de novo no novo horário e informa quantas vezes a pausa já foi adiada.', ligado],
     ['play', 'Início da pausa', 'Ao iniciar, informa o motivo, o limite e o horário previsto de retorno.', ligado && pausas],
-    ['alerta', 'Fim próximo', `${iv.aviso} min antes do fim do limite, avisa que a pausa está terminando.`, ligado && pausas],
-    ['alerta', 'Tempo excedido', `Passou do limite: janela vermelha com o tempo excedido, repetida a cada ${iv.repetir} min até a pessoa voltar.`, ligado && pausas],
+    ['alerta', 'Fim próximo', iv.aviso > 0 ? `${iv.aviso} min antes do fim do limite, avisa que a pausa está terminando.` : 'Desligado (0 min).', ligado && pausas && iv.aviso > 0],
+    ['alerta', 'Tempo excedido', `Passou do limite: janela vermelha com o tempo excedido, ${iv.repetir > 0 ? `repetida a cada ${iv.repetir} min até a pessoa voltar` : 'mostrada uma vez (repetição desligada)'}.`, ligado && pausas],
     ['usuarios', 'Supervisão', 'Quando um gestor estende ou encerra a pausa (em <b>Equipe em pausa</b>), o computador da pessoa informa a mudança.', ligado && pausas],
     ['nota', 'Lembretes pessoais', 'Os lembretes criados por cada atendente aparecem no horário marcado. Continuam mesmo com os alertas de pausa desativados.', true],
   ];
@@ -485,7 +485,7 @@ async function carregarAgentes() {
   }
 }
 /** Versão do .exe abaixo da atual (o próprio alerta pede a atualização uma vez por dia). */
-const VERSAO_ATUAL_AGENTE = [1, 3, 0];
+const VERSAO_ATUAL_AGENTE = [1, 3, 1];
 function versaoAntiga(v) {
   const p = String(v).split('.').map(Number);
   if (p.length !== 3 || p.some(Number.isNaN)) return false;

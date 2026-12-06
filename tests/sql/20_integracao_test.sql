@@ -781,7 +781,22 @@ reset role;
 update public.usuarios set funcao = 'admin' where email = 'sergio@loja-a.com';
 select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
 set role authenticated;
-select teste.falha('intervalo de repetição fora de 1 a 15 é recusado', $$select public.definir_alerta_pausa(5, 0)$$, 'de 1 a 15');
+select teste.falha('repetição acima de 15 é recusada', $$select public.definir_alerta_pausa(5, 16)$$, '0 (avisa uma vez) a 15');
+select teste.falha('aviso antes do fim acima de 30 é recusado', $$select public.definir_alerta_pausa(31, 2)$$, '0 (desligado) a 30');
+select teste.passa('0 desliga o aviso antes do fim e a repetição do excedido', $$select public.definir_alerta_pausa(0, 0, 0)$$);
+reset role;
+select teste.ok('os zeros ficam gravados', (select alerta_pausa_aviso_min = 0 and alerta_pausa_repetir_min = 0 and alerta_pausa_previa_min = 0 from public.empresas where id = :'emp'));
+set role service_role;
+select teste.ok('o computador recebe os zeros', (select (e ->> 'aviso_antes_min')::int = 0 and (e ->> 'repetir_min')::int = 0
+   from (select public.agente_pausa_estado(encode(sha256(convert_to(:'tk_agente', 'UTF8')), 'hex')) as e) x));
+reset role;
+select set_config('request.jwt.claim.sub', teste.uid('sergio@loja-a.com'), false);
+set role authenticated;
+select teste.ok('gestor vê de quem é cada computador com alerta (selo por pessoa)',
+  exists (select 1 from public.agentes_pausa where usuario_id = :'u_push'));
+reset role;
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
 select teste.passa('gestor muda os intervalos do alerta', $$select public.definir_alerta_pausa(3, 1)$$);
 select teste.passa('a pessoa desliga o computador', format($$select public.revogar_agente_pausa(%L)$$, :'ag_id'));
 reset role;
@@ -919,10 +934,10 @@ select teste.ok('o computador recebe as chaves (pausas desligadas, alertas ligad
                         and a ->> 'corpo' not like '%inicie a pausa%')
    from (select public.agente_pausa_estado(encode(sha256(convert_to(:'tk_chave', 'UTF8')), 'hex')) as e) x));
 select teste.ok('executável antigo recebe o pedido de atualização (uma vez por dia); o novo e o sem versão, não',
-  (select exists (select 1 from jsonb_array_elements(e -> 'alertas') a where a ->> 'chave' like 'atualizar:1.3.0:%' and a ->> 'tag' = 'lembrete')
+  (select exists (select 1 from jsonb_array_elements(e -> 'alertas') a where a ->> 'chave' like 'atualizar:1.3.1:%' and a ->> 'tag' = 'lembrete')
    from (select public.agente_pausa_estado(encode(sha256(convert_to(:'tk_chave', 'UTF8')), 'hex'), '1.1.0') as e) x)
   and (select not exists (select 1 from jsonb_array_elements(e -> 'alertas') a where a ->> 'chave' like 'atualizar:%')
-   from (select public.agente_pausa_estado(encode(sha256(convert_to(:'tk_chave', 'UTF8')), 'hex'), '1.3.0') as e) x));
+   from (select public.agente_pausa_estado(encode(sha256(convert_to(:'tk_chave', 'UTF8')), 'hex'), '1.3.1') as e) x));
 select teste.falha('"Iniciar pausa agora" pelo computador é recusado com as pausas desligadas',
   format($$select public.agente_pausa_acao(%L, 'iniciar', %L)$$, encode(sha256(convert_to(:'tk_chave', 'UTF8')), 'hex'), :'esc_chave'), 'pausas estão desativadas');
 select teste.ok('"Adiar 5 min" continua valendo com as pausas desligadas',

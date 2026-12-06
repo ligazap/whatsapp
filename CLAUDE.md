@@ -108,7 +108,7 @@ avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy co
 
 ### Testes (rode antes de todo commit que mexa no código)
 ```bash
-tests/sql/run.sh                 # banco: 306 de segurança + 392 de integração (Postgres local do hook)
+tests/sql/run.sh                 # banco: 306 de segurança + 397 de integração (Postgres local do hook)
 cd backend && npm test           # webhook + conector: 79 testes, com Supabase falso e Meta simulada
 ```
 O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem.
@@ -530,7 +530,7 @@ select jobname, schedule, active from cron.job;
   (funciona sem rede), espera crescente 20 s→2 min, config cifrada por DPAPI em `%APPDATA%\LigaZap\alerta-pausa.dat`, cópia em
   `%LOCALAPPDATA%\LigaZap\` e HKCU Run. Tabela `agentes_pausa` (só hash; painel lê as colunas sem `token_hash`, a própria pessoa ou
   gestor), RPCs `gerar_agente_pausa(nome)` (token aparece uma vez, até 5 por pessoa, 1 ano), `revogar_agente_pausa(id)` e
-  `definir_alerta_pausa(aviso 1–30, repetir 1–15)` em `empresas.alerta_pausa_aviso_min`/`_repetir_min`. `privado.fn_agente_online`
+  `definir_alerta_pausa(aviso 0–30, repetir 0–15; 0 desliga)` em `empresas.alerta_pausa_aviso_min`/`_repetir_min`. `privado.fn_agente_online`
   (sinal < 2 min) suprime o Web Push da pausa e alimenta `painel_supervisao.alerta_desktop`. Painel: `js/agente-pausa.js` (menu do
   atendente → "Alerta de pausa no computador": baixar, gerar `ligazap-alerta.json`, lista e remover; `agenteAtivo()`), faixa em
   `js/atencao.js` (no Windows, sem o .exe ativo) e `definirAgentePausa` em `js/alertas.js` (com o .exe ativo, avisos de pausa sem
@@ -563,5 +563,8 @@ select jobname, schedule, active from cron.job;
   tempos, cada aviso, instalação e alerta por pessoa), cada uma com Ativar/Desativar. Exe 1.2.0 lê `alertas_ativos`/`pausas_ativas`.
   Pausas desligadas: `agente_pausa_estado` manda a escala em `escala_adiar` (não em `escala_id`), então nenhuma versão oferece
   "Iniciar pausa agora"; textos da escala sem "inicie a pausa". Exe 1.3.0: botões padronizados ("Estou ciente", "Adiar 5 minutos";
-  ação principal primeiro); `privado.fn_versao_antiga(versao, '1.3.0')` faz o estado pedir a atualização 1x por dia (tag lembrete);
+  ação principal primeiro); `privado.fn_versao_antiga(versao, '1.3.1')` faz o estado pedir a atualização 1x por dia (tag lembrete);
   Controles de Alertas marca "versão antiga" por pessoa. Ao lançar versão nova do .exe, suba a mínima no SQL e em `js/pausas.js`.
+- ✅ Correções (dez/2026): o painel não tinha grant em `agentes_pausa.usuario_id`, então a consulta do selo falhava e todos apareciam
+  "sem alerta" (agora a coluna é liberada; a RLS já limita a si mesmo ou ao gestor). Avisos aceitam 0 (constraints 0–30 e 0–15):
+  aviso antes do fim = 0 desliga, repetir = 0 mostra o excedido uma vez só (exe 1.3.1; versão mínima 1.3.1).

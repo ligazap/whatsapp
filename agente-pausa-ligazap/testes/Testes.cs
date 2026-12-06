@@ -140,6 +140,16 @@ namespace LigaZap
             r8.Decidir(Pausa(t0, 15, 5, 2), t0, t0, "");
             Estado antiga = new Estado(); antiga.EncerradaEm = t0.AddMinutes(-30);
             Conferir("encerramento de uma pausa anterior não confunde", r8.Decidir(antiga, t0.AddMinutes(5), t0.AddMinutes(5), "").Acao == AcaoAlerta.Encerrou);
+            Console.WriteLine("Zero desliga (aviso antes do fim = 0; repetir = 0)");
+            RegrasPausa rz = new RegrasPausa();
+            Estado z = Pausa(t0, 15, 0, 0);
+            Func<double, AcaoAlerta> emz = delegate (double min) { DateTime t = t0.AddMinutes(min); return rz.Decidir(z, t, t, "").Acao; };
+            emz(0.1);
+            Conferir("aviso antes do fim = 0: nada até o limite", emz(10) == AcaoAlerta.Nada && emz(14.5) == AcaoAlerta.Nada);
+            Conferir("repetir = 0: o excedido avisa uma vez e depois só atualiza o texto",
+                emz(15.1) == AcaoAlerta.Estouro && emz(20) == AcaoAlerta.AtualizarEstouro && emz(40) == AcaoAlerta.AtualizarEstouro);
+            Estado zj = Estado.DeJson("{\"em_pausa\":false,\"aviso_antes_min\":0,\"repetir_min\":0,\"alertas\":[]}", recebido);
+            Conferir("lê 0 do servidor sem trocar por 1", zj.AvisoAntesMin == 0 && zj.RepetirMin == 0);
             Decisao di = new RegrasPausa().Decidir(Pausa(t0, 15, 5, 2), t0.AddMinutes(0.1), t0, "");
             Conferir("início: mensagem formal com o retorno previsto", di.Acao == AcaoAlerta.Inicio
                 && di.Texto.StartsWith("Prezado(a) Ana, sua pausa (Almoço) foi registrada às ") && di.Texto.Contains("Durante a pausa, você não receberá novos atendimentos."));

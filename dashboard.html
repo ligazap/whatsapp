@@ -1502,12 +1502,15 @@
                 <input id="alerta-pausa-previa" class="campo campo-sm w-24 block mt-1" type="number" min="0" max="60" required
                   title="0 desliga o aviso antes da pausa" /></label>
               <label class="text-sm">Avisar antes do fim (min)
-                <input id="alerta-pausa-aviso" class="campo campo-sm w-24 block mt-1" type="number" min="1" max="30" required /></label>
+                <input id="alerta-pausa-aviso" class="campo campo-sm w-24 block mt-1" type="number" min="0" max="30" required
+                  title="0 desliga o aviso antes do fim" /></label>
               <label class="text-sm">Repetir depois do limite a cada (min)
-                <input id="alerta-pausa-repetir" class="campo campo-sm w-24 block mt-1" type="number" min="1" max="15" required /></label>
+                <input id="alerta-pausa-repetir" class="campo campo-sm w-24 block mt-1" type="number" min="0" max="15" required
+                  title="0 avisa o tempo excedido uma vez só" /></label>
               <button type="submit" class="btn btn-primario btn-sm">Salvar</button>
             </form>
-            <p class="text-xs text-suave mt-2">O aviso antes da pausa vem com 10 minutos por padrão (0 = desligado).</p>
+            <p class="text-xs text-suave mt-2">Use <b>0</b> para desligar: antes da pausa e antes do fim, 0 = sem esse aviso; na repetição, 0 = o tempo excedido é avisado uma vez só.
+              Padrão: 10 min antes da pausa, 5 min antes do fim e repetir a cada 2 min.</p>
           </section>
           <section class="config-bloco">
             <div class="config-bloco-topo"><h5>Os avisos, um a um</h5></div>

@@ -35,14 +35,14 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("LigaZap - Alerta de pausa")]
 [assembly: AssemblyDescription("Alerta de pausa do LigaZap na área de trabalho")]
 [assembly: AssemblyProduct("LigaZap")]
-[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyVersion("1.3.1.0")]
 [assembly: AssemblyFileVersion("1.1.0.0")]
 
 namespace LigaZap
 {
     static class Programa
     {
-        public const string Versao = "1.3.0";
+        public const string Versao = "1.3.1";
         public const string NomeExe = "LigaZap-Alerta-Pausa.exe";
 
         [STAThread]
@@ -364,8 +364,8 @@ namespace LigaZap
             e.LimiteMin = Json.Int(d, "pausa_limite_min");
             e.AjustadaPor = Json.Str(d, "pausa_ajustada_por");
             int? aviso = Json.Int(d, "aviso_antes_min"), repetir = Json.Int(d, "repetir_min"), previa = Json.Int(d, "previa_min");
-            if (aviso.HasValue) e.AvisoAntesMin = Math.Max(1, Math.Min(30, aviso.Value));
-            if (repetir.HasValue) e.RepetirMin = Math.Max(1, Math.Min(15, repetir.Value));
+            if (aviso.HasValue) e.AvisoAntesMin = Math.Max(0, Math.Min(30, aviso.Value));     // 0 = sem aviso antes do fim
+            if (repetir.HasValue) e.RepetirMin = Math.Max(0, Math.Min(15, repetir.Value));    // 0 = avisa o excedido uma vez só
             if (previa.HasValue) e.PreviaMin = Math.Max(0, Math.Min(60, previa.Value));
             DateTime? agora = Json.Data(d, "agora");
             e.Diferenca = agora.HasValue ? agora.Value - recebidoUtc : TimeSpan.Zero;
@@ -885,8 +885,9 @@ namespace LigaZap
                 "Em pausa: " + pausa + "\n" +
                 (estado != null ? "Alertas de pausa: " + (estado.AlertasAtivos ? "ligados" : "desligados pela empresa (só lembretes)") + "\n" +
                                   "Pausa pelo LigaZap: " + (estado.PausasAtivas ? "ligada" : "desligada pela empresa") + "\n" : "") +
-                (estado != null ? "Aviso " + (estado.PreviaMin > 0 ? estado.PreviaMin + " min antes da pausa, " : "") + estado.AvisoAntesMin +
-                                  " min antes do fim; excedido repetido a cada " + estado.RepetirMin + " min\n" : "") +
+                (estado != null ? "Aviso antes da pausa: " + (estado.PreviaMin > 0 ? estado.PreviaMin + " min" : "desligado") +
+                                  "; antes do fim: " + (estado.AvisoAntesMin > 0 ? estado.AvisoAntesMin + " min" : "desligado") +
+                                  "; excedido: " + (estado.RepetirMin > 0 ? "repete a cada " + estado.RepetirMin + " min" : "avisa uma vez") + "\n" : "") +
                 "Início com o Windows: " + (Instalacao.IniciaComWindows ? "ligado" : "desligado") + "\n" +
                 "Versão: " + Programa.Versao,
                 MessageBoxIcon.Information);
@@ -998,7 +999,7 @@ namespace LigaZap
 
             DateTime fim = fimPrevisto.Value;
             TimeSpan resta = fim - agoraServidor;
-            if (!avisouFim && resta > TimeSpan.Zero && resta <= TimeSpan.FromMinutes(e.AvisoAntesMin) && e.LimiteMin.Value > e.AvisoAntesMin)
+            if (!avisouFim && e.AvisoAntesMin > 0 && resta > TimeSpan.Zero && resta <= TimeSpan.FromMinutes(e.AvisoAntesMin) && e.LimiteMin.Value > e.AvisoAntesMin)
             {
                 avisouFim = true;
                 int min = (int)Math.Ceiling(resta.TotalMinutes);
@@ -1017,7 +1018,7 @@ namespace LigaZap
                            "Solicitamos o retorno imediato ao LigaZap. O tempo excedente fica registrado e é acompanhado pela supervisão." + notaConexao;
             Decisao de = new Decisao(AcaoAlerta.AtualizarEstouro, titulo, texto);
             de.Desde = e.Desde; de.Fim = fim;
-            if (ultimoEstouroUtc == DateTime.MinValue || agoraLocalUtc - ultimoEstouroUtc >= TimeSpan.FromMinutes(e.RepetirMin))
+            if (ultimoEstouroUtc == DateTime.MinValue || (e.RepetirMin > 0 && agoraLocalUtc - ultimoEstouroUtc >= TimeSpan.FromMinutes(e.RepetirMin)))
             {
                 ultimoEstouroUtc = agoraLocalUtc;
                 de.Acao = AcaoAlerta.Estouro;

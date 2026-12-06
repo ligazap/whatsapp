@@ -17,13 +17,13 @@ minimizada, com o navegador fechado ou com as notificações do navegador bloque
 | Pessoa voltou da pausa | A janela fecha sozinha |
 
 Todas as mensagens são formais ("Prezado(a) Ana, …"). P, N e M são da empresa: Configurações → **Controles de Alertas** → **Quando os avisos chegam**
-(só gestores, RPC `definir_alerta_pausa(aviso, repetir, previa)`; P = 0 desliga o aviso prévio). Pausa com limite menor ou
+(só gestores, RPC `definir_alerta_pausa(aviso, repetir, previa)`; P = 0 desliga o aviso prévio, N = 0 desliga o aviso antes do fim e M = 0 mostra o excedido uma vez só; o 0 vale a partir da 1.3.1). Pausa com limite menor ou
 igual a N não recebe o aviso antes do fim, só o do limite.
 
 Chaves da empresa (1.2.0): o estado traz `alertas_ativos` e `pausas_ativas`. Alertas desativados = o .exe não conta a pausa
 nem avisa a escala, só lembretes (a bandeja e **Situação** informam). Pausas desativadas = o horário da escala chega com
 **Estou ciente** e **Adiar 5 minutos**, sem **Iniciar pausa agora** (o servidor manda a escala em `escala_adiar`, então nem as
-versões antigas oferecem iniciar). Executável abaixo da 1.3.0 recebe, uma vez por dia, o aviso "Atualize o alerta de pausa".
+versões antigas oferecem iniciar). Executável abaixo da 1.3.1 recebe, uma vez por dia, o aviso "Atualize o alerta de pausa".
 Padrão dos botões (1.3.0): a ação principal vem primeiro, em destaque; avisos informativos usam **Estou ciente**.
 
 ## Como funciona

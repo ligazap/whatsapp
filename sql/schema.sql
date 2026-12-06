@@ -868,6 +868,11 @@ alter table public.empresas add column if not exists alerta_pausa_aviso_min int 
   check (alerta_pausa_aviso_min between 1 and 30);
 alter table public.empresas add column if not exists alerta_pausa_repetir_min int not null default 2
   check (alerta_pausa_repetir_min between 1 and 15);
+-- 0 desliga: aviso antes do fim = 0 → sem aviso; repetir = 0 → o excedido avisa uma vez só
+alter table public.empresas drop constraint if exists empresas_alerta_pausa_aviso_min_check;
+alter table public.empresas add constraint empresas_alerta_pausa_aviso_min_check check (alerta_pausa_aviso_min between 0 and 30);
+alter table public.empresas drop constraint if exists empresas_alerta_pausa_repetir_min_check;
+alter table public.empresas add constraint empresas_alerta_pausa_repetir_min_check check (alerta_pausa_repetir_min between 0 and 15);
 -- Aviso prévio da pausa da escala: N min antes do horário (0 = sem aviso prévio)
 alter table public.empresas add column if not exists alerta_pausa_previa_min int not null default 10
   check (alerta_pausa_previa_min between 0 and 60);
@@ -2782,11 +2787,11 @@ begin
   if not privado.fn_is_gestor() then
     raise exception 'Apenas administradores e supervisores mudam o alerta de pausa.' using errcode = '42501';
   end if;
-  if p_aviso_min is null or p_aviso_min not between 1 and 30 then
-    raise exception 'Avise de 1 a 30 minutos antes do fim.' using errcode = '22023';
+  if p_aviso_min is null or p_aviso_min not between 0 and 30 then
+    raise exception 'O aviso antes do fim vai de 0 (desligado) a 30 minutos.' using errcode = '22023';
   end if;
-  if p_repetir_min is null or p_repetir_min not between 1 and 15 then
-    raise exception 'Repita o aviso de 1 a 15 minutos.' using errcode = '22023';
+  if p_repetir_min is null or p_repetir_min not between 0 and 15 then
+    raise exception 'A repetição do aviso de tempo excedido vai de 0 (avisa uma vez) a 15 minutos.' using errcode = '22023';
   end if;
   if p_previa_min is null or p_previa_min not between 0 and 60 then
     raise exception 'O aviso antes da pausa vai de 0 (desligado) a 60 minutos.' using errcode = '22023';
@@ -2888,12 +2893,12 @@ begin
                            where c.usuario_id = v_u.id and c.tag in ('pausa-previa', 'pausa-escala', 'lembrete')
                            union all
                            -- Executável antigo: pede a atualização uma vez por dia (aparece como lembrete em qualquer versão)
-                           select jsonb_build_object('chave', 'atualizar:1.3.0:' || (now() at time zone v_em.fuso)::date, 'tag', 'lembrete',
+                           select jsonb_build_object('chave', 'atualizar:1.3.1:' || (now() at time zone v_em.fuso)::date, 'tag', 'lembrete',
                                     'titulo', 'Atualize o alerta de pausa',
                                     'corpo', 'Há uma nova versão do alerta de pausa. No LigaZap, abra o menu do atendente → Alerta de pausa '
                                              || 'no computador, baixe o programa novamente e abra o arquivo baixado.',
                                     'quando', now()), now()
-                           where privado.fn_versao_antiga(p_versao, '1.3.0')) x), '[]'::jsonb));
+                           where privado.fn_versao_antiga(p_versao, '1.3.1')) x), '[]'::jsonb));
 end $$;
 
 -- Botões da janela do executável: "Iniciar pausa agora" e "Adiar 5 min" na pausa da escala da própria pessoa.
@@ -6833,7 +6838,8 @@ grant update (titulo, detalhe, quando, urgencia, contato_id, concluido_em, avisa
 grant select                        on public.pausas_dispensas to authenticated;
 grant select (escala_id, data, ate, vezes) on public.pausas_adiamentos to authenticated;
 -- agentes_pausa: nunca o token_hash
-grant select (id, nome, criado_em, expira_em, ultimo_uso_em, versao, revogado_em) on public.agentes_pausa to authenticated;
+-- usuario_id: o gestor vê quem está com o alerta ativo (Controles de Alertas, monitor de pausas e escala)
+grant select (id, usuario_id, nome, criado_em, expira_em, ultimo_uso_em, versao, revogado_em) on public.agentes_pausa to authenticated;
 grant select                        on public.agendamentos, public.agendamento_destinos to authenticated;
 
 grant select, delete                on public.convites to authenticated;
