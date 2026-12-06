@@ -17,6 +17,9 @@ import { listaMarcas, MARCAS, logoValida, formatoChave } from './marcas.js';
 import { escaparHtml, toast, abrirModal, fecharModal, registrarModaisGlobais, hidratarIcones, formatarDataHora, confirmar } from './utils.js';
 import { comEspera, mensagemErro } from './config/comum.js';
 
+// Os imports deram certo: avisa o vigia de carregamento (js/vigia-carga.js).
+document.documentElement.setAttribute('data-iniciado', '');
+
 const $ = (id) => document.getElementById(id);
 const estado = { empresas: [], planos: [], marcas: [], registros: [], aba: 'empresas' };
 let editando = null;      // empresa aberta em "Gerenciar"

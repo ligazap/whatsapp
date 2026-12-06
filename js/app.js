@@ -48,6 +48,9 @@ import {
   formatarSeparador, formatarDataHora, debounce, toast, abrirModal, fecharModal,
   registrarModaisGlobais, hidratarIcones, icone, ic, comIconeDeMidia, tocarNotificacao, tocarAlerta, confirmar, perguntar, conteudoAvatar, fotoQuadrada } from './utils.js';
 
+// Os imports deram certo: avisa o vigia de carregamento (js/vigia-carga.js).
+document.documentElement.setAttribute('data-iniciado', '');
+
 // ---------------------------------------------------------------------------
 // Estado
 // ---------------------------------------------------------------------------

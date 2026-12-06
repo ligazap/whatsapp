@@ -9,6 +9,9 @@ import { supabase } from './supabase-client.js';
 import { exigirSessao, obterPerfil } from './auth.js';
 import { escaparHtml, ic } from './utils.js';
 
+// Os imports deram certo: avisa o vigia de carregamento (js/vigia-carga.js).
+document.documentElement.setAttribute('data-iniciado', '');
+
 const $ = (id) => document.getElementById(id);
 let dados = null;
 let recebidoEm = 0;     // relógio local quando os dados chegaram

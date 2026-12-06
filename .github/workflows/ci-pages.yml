@@ -90,6 +90,8 @@ jobs:
         run: |
           mkdir _site
           cp -r index.html dashboard.html fornecedor.html supervisao.html sw.js manifest.webmanifest .nojekyll css js img som _site/
+          # ?v=<commit> em todos os módulos e CSS: o navegador nunca mistura arquivo novo com antigo do cache
+          node scripts/versionar-site.mjs _site "${GITHUB_SHA::7}"
 
       - uses: actions/download-artifact@v4
         with:

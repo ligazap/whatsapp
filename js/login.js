@@ -8,6 +8,9 @@ import { estaConfigurado, NOME_PRODUTO } from './supabase-client.js';
 import { toast, hidratarIcones } from './utils.js';
 import { chaveMarca, marcaImediata, carregarMarca, montarMarca, logoValida } from './marcas.js';
 
+// Os imports deram certo: avisa o vigia de carregamento (js/vigia-carga.js).
+document.documentElement.setAttribute('data-iniciado', '');
+
 document.getElementById('ano').textContent = new Date().getFullYear();
 document.querySelectorAll('[data-nome-produto]').forEach((el) => { el.textContent = NOME_PRODUTO; });
 
