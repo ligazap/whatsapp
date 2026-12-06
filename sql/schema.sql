@@ -2705,7 +2705,7 @@ begin
                          from privado.fn_alertas_pausa_candidatos() c where c.usuario_id = v_eu.id), '[]'::jsonb));
 end $$;
 
--- "Postergar 5 min" da escala: grava o novo horário (só a própria escala, só hoje, a partir de 10 min antes)
+-- "Postergar 5 min" da escala: grava o novo horário de hoje (só a própria escala; de 1 a 30 min a partir de agora)
 create or replace function public.postergar_pausa(p_escala_id uuid, p_minutos integer default 5)
 returns timestamptz language plpgsql security definer set search_path = '' as $$
 declare
