@@ -93,6 +93,7 @@ O LigaZap é vendido por **licença**: **não existe auto-cadastro**. Todo acess
   O link vale por **7 dias**, é de **uso único** e só funciona com o **mesmo e-mail** do convite. O banco guarda apenas o *hash* do token.
 - **Desligar alguém:** Configurações → Usuários e convites → desmarcar **Acesso**. A pessoa perde o acesso na hora.
 - **Suspender um cliente:** Painel do fornecedor → Gerenciar → **Suspender acesso** (pede confirmação). Ninguém da empresa acessa mais nada e as automações dela param; os dados ficam guardados.
+- **Excluir um cliente de vez:** com o acesso suspenso, Gerenciar → **Excluir empresa** e digite o nome da empresa. Apaga contatos, conversas, arquivos, usuários (com as contas de login), números, tokens e configurações. Não dá para desfazer: exporte antes o que o cliente pedir.
 
 ---
 

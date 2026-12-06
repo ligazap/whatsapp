@@ -1828,6 +1828,54 @@ select teste.passa('saída por inatividade: administrador define 30 minutos',
 reset role;
 select teste.ok('saída por inatividade: valor gravado', (select sessao_inatividade_min = 30 from public.empresas where id = :'emp'));
 
+-- Excluir empresa cliente (fornecedor). Fica no FIM: apaga a Loja A inteira.
+insert into storage.objects (bucket_id, name) values ('midias', :'emp' || '/teste/arquivo.jpg');
+select vault.create_secret('segredo-de-teste', 'teste_excluir_empresa') as vault_extra \gset
+insert into public.canais_segredos (canal_id, token_vault_id)
+select c.id, :'vault_extra'::uuid from public.canais c
+ where c.empresa_id = :'emp' and not exists (select 1 from public.canais_segredos s where s.canal_id = c.id) limit 1;
+create temp table exc_antes as
+  select (select array_agg(supabase_auth_id) from public.usuarios where empresa_id = :'emp') as auth_a,
+         (select array_agg(s.token_vault_id) from public.canais_segredos s join public.canais c on c.id = s.canal_id where c.empresa_id = :'emp') as vault_a,
+         (select count(*) from public.usuarios u join public.empresas e on e.id = u.empresa_id where e.id <> :'emp') as usuarios_outras,
+         (select count(*) from public.atendimentos where empresa_id = :'emp') as atend_a;
+grant select on exc_antes to authenticated;
+insert into privado.fornecedores (auth_user_id) values (teste.uid('bruno@loja-b.com')::uuid) on conflict do nothing;
+select set_config('request.jwt.claim.sub', teste.uid('bruno@loja-b.com'), false);
+set role authenticated;
+select teste.falha('excluir empresa: só empresa suspensa',
+  format($$select public.fornecedor_excluir_empresa(%L, 'Loja A')$$, :'emp'), 'Suspenda');
+reset role;
+update public.empresas set ativa = false where id = :'emp';
+set role authenticated;
+select teste.falha('excluir empresa: o nome digitado tem de ser igual',
+  format($$select public.fornecedor_excluir_empresa(%L, 'Loja')$$, :'emp'), 'Digite o nome');
+select teste.falha('excluir empresa: nunca a própria',
+  $$select public.fornecedor_excluir_empresa(privado.fn_empresa_atual(), 'x')$$, 'empresa em que trabalha');
+select public.fornecedor_excluir_empresa(:'emp', '  loja a ') as exc \gset
+reset role;
+select teste.ok('excluir empresa: resumo com números, sem dados de pacientes',
+  (:'exc'::jsonb ->> 'nome') = 'Loja A' and (:'exc'::jsonb ->> 'atendimentos')::int = (select atend_a from exc_antes)
+  and (:'exc'::jsonb ->> 'arquivos')::int >= 1);
+select teste.ok('excluir empresa: nenhuma linha de nenhuma tabela da empresa sobra (exceto a fila de arquivos)',
+  not exists (
+    with lista as materialized (
+      select c.table_schema as s, c.table_name as t from information_schema.columns c
+        join information_schema.tables tb using (table_schema, table_name)
+       where c.column_name = 'empresa_id' and tb.table_type = 'BASE TABLE' and c.table_schema in ('public', 'privado')
+         and c.table_name not in ('midias_remover', 'fornecedor_registros'))
+    select 1 from lista
+     where (xpath('/row/n/text()', query_to_xml(format('select count(*) as n from %I.%I where empresa_id = %L', s, t, :'emp'), false, true, '')))[1]::text::int > 0)
+  and not exists (select 1 from public.empresas where id = :'emp'));
+select teste.ok('excluir empresa: contas de login e tokens do Vault apagados',
+  not exists (select 1 from auth.users where id = any ((select auth_a from exc_antes)::uuid[]))
+  and not exists (select 1 from vault.secrets where id = any ((select vault_a from exc_antes)::uuid[])));
+select teste.ok('excluir empresa: arquivos na fila do backend e outras empresas intactas',
+  exists (select 1 from public.midias_remover where caminho = :'emp' || '/teste/arquivo.jpg')
+  and (select count(*) from public.usuarios u where u.empresa_id <> :'emp') = (select usuarios_outras from exc_antes));
+select teste.ok('excluir empresa: fica no registro do fornecedor',
+  exists (select 1 from privado.fornecedor_registros where acao = 'excluiu_empresa' and detalhe ->> 'empresa_id' = :'emp'));
+
 \o
 \pset footer off
 select case when ok then '✅' else '❌' end as " ", nome as teste,

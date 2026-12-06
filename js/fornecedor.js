@@ -14,7 +14,7 @@
 import { supabase } from './supabase-client.js';
 import { exigirSessao, urlBase } from './auth.js';
 import { listaMarcas, MARCAS, logoValida, formatoChave } from './marcas.js';
-import { escaparHtml, toast, abrirModal, fecharModal, registrarModaisGlobais, hidratarIcones, formatarDataHora, confirmar } from './utils.js';
+import { escaparHtml, toast, abrirModal, fecharModal, registrarModaisGlobais, hidratarIcones, formatarDataHora, confirmar, perguntar } from './utils.js';
 import { comEspera, mensagemErro } from './config/comum.js';
 
 // Os imports deram certo: avisa o vigia de carregamento (js/vigia-carga.js).
@@ -238,6 +238,13 @@ function preencherEmpresa() {
   b.className = `btn btn-sm ${e.ativa ? 'btn-secundario text-red-600' : 'btn-primario'}`;
   b.disabled = e.minha && e.ativa;
   b.title = b.disabled ? 'Você não pode suspender a empresa em que trabalha.' : '';
+  const x = $('btn-forn-excluir');
+  x.disabled = e.minha || e.ativa;
+  $('forn-emp-excluir').innerHTML = e.minha
+    ? 'Esta é a empresa em que você trabalha: não pode ser excluída.'
+    : e.ativa
+      ? 'Apaga <b>tudo</b> da empresa, sem volta. Para liberar, primeiro <b>suspenda o acesso</b> acima.'
+      : 'Apaga de vez contatos, conversas, arquivos, usuários (e as contas de login), números e configurações. <b>Não dá para desfazer.</b>';
 }
 function atualizarValorEditar() {
   const p = estado.planos.find((x) => x.id === $('forn-ed-plano').value);
@@ -264,6 +271,20 @@ async function alternarAcesso() {
   const suspender = editando.ativa;
   if (suspender && !await confirmar(`Suspender "${editando.nome}"?\n\nNinguém da empresa conseguirá entrar e as automações param até você reativar. Os dados ficam guardados.`)) return;
   if (await atualizarEmpresa(!suspender)) toast(suspender ? 'Acesso suspenso.' : 'Acesso reativado.', 'sucesso', 2500);
+}
+async function excluirEmpresa() {
+  const e = editando;
+  if (!e || e.ativa || e.minha) return;
+  const digitado = await perguntar(
+    `Excluir "${e.nome}" de vez?\n\nSerão apagados os usuários com as contas de login (${e.usuarios ?? 0} ${(e.usuarios ?? 0) === 1 ? 'ativo' : 'ativos'} agora), todos os contatos, conversas, arquivos, números e configurações. Não dá para desfazer. Se o cliente pediu os dados (LGPD), exporte antes.\n\nPara confirmar, digite o nome da empresa:`,
+    { placeholder: e.nome, ok: 'Excluir de vez', perigo: true, exigir: e.nome.trim().toUpperCase(), max: 120 });
+  if (digitado == null) return;
+  const { data, error } = await supabase.rpc('fornecedor_excluir_empresa', { p_empresa_id: e.id, p_confirmacao: digitado });
+  if (error) return toast(mensagemErro(error), 'erro', 7000);
+  editando = null;
+  fecharModal($('modal-forn-empresa'));
+  toast(`"${data?.nome ?? e.nome}" foi excluída. ${data?.arquivos ? `${data.arquivos} arquivo(s) serão apagados do armazenamento em instantes.` : ''}`, 'sucesso', 6000);
+  await recarregar('empresas', 'marcas', 'registros');
 }
 async function convidar() {
   const email = $('forn-ed-convite').value.trim().toLowerCase();
@@ -574,17 +595,19 @@ async function salvarPlano() {
 // ---------------------------------------------------------------- Registro
 const ACOES = {
   criou_empresa: 'Criou a empresa', alterou_empresa: 'Alterou a empresa', suspendeu_empresa: 'Suspendeu o acesso',
-  reativou_empresa: 'Reativou o acesso', convidou_admin: 'Gerou convite de administrador',
+  reativou_empresa: 'Reativou o acesso', excluiu_empresa: 'Excluiu a empresa', convidou_admin: 'Gerou convite de administrador',
   criou_plano: 'Criou o plano', alterou_plano: 'Alterou o plano',
   criou_marca: 'Criou a tela de entrada', alterou_marca: 'Alterou a tela de entrada', apagou_marca: 'Apagou a tela de entrada',
 };
+// Empresa excluída não existe mais: o nome fica guardado no próprio registro.
+const nomeNoRegistro = (r) => r.empresa_nome ?? (r.acao === 'excluiu_empresa' && typeof r.detalhe?.nome === 'string' ? r.detalhe.nome : '');
 function renderizarRegistros() {
   const termo = $('forn-busca-registro').value.trim().toLowerCase();
-  const lista = estado.registros.filter((r) => !termo || `${ACOES[r.acao] ?? r.acao} ${r.empresa_nome ?? ''} ${r.email ?? ''} ${r.detalhe?.email ?? ''} ${r.detalhe?.marca ?? ''}`.toLowerCase().includes(termo));
+  const lista = estado.registros.filter((r) => !termo || `${ACOES[r.acao] ?? r.acao} ${nomeNoRegistro(r)} ${r.email ?? ''} ${r.detalhe?.email ?? ''} ${r.detalhe?.marca ?? ''}`.toLowerCase().includes(termo));
   $('forn-registros').innerHTML = lista.length ? lista.map((r) => `
     <div class="forn-registro">
       <span class="forn-registro-quando">${escaparHtml(formatarDataHora(r.criado_em))}</span>
-      <span class="min-w-0 flex-1"><b>${escaparHtml(ACOES[r.acao] ?? r.acao)}</b>${r.empresa_nome ? ` · ${escaparHtml(r.empresa_nome)}` : ''}
+      <span class="min-w-0 flex-1"><b>${escaparHtml(ACOES[r.acao] ?? r.acao)}</b>${nomeNoRegistro(r) ? ` · ${escaparHtml(nomeNoRegistro(r))}` : ''}
         ${r.detalhe?.email ? ` · ${escaparHtml(r.detalhe.email)}` : ''}${r.detalhe?.marca ? ` <code class="forn-chave">?empresa=${escaparHtml(r.detalhe.marca)}</code>` : ''}</span>
       <small class="text-suave truncate">${escaparHtml(r.email ?? '')}</small>
     </div>`).join('') : `<div class="forn-vazio">${termo ? 'Nada com esse filtro.' : 'Nenhuma ação ainda.'}</div>`;
@@ -629,6 +652,7 @@ function ligarEventos() {
   $('forn-ed-licencas').addEventListener('input', atualizarValorEditar);
   clique('btn-forn-convidar', convidar, 'Gerando…');
   clique('btn-forn-acesso', alternarAcesso, 'Aguarde…');
+  clique('btn-forn-excluir', excluirEmpresa, 'Excluindo…');
 
   envio('form-forn-plano', salvarPlano);
   $('btn-forn-plano-cancelar').addEventListener('click', limparPlano);

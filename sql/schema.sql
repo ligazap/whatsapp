@@ -3427,6 +3427,68 @@ begin
       'licenca_ate', case when v_antes.licenca_ate is distinct from p_licenca_ate then jsonb_build_object('de', v_antes.licenca_ate, 'para', p_licenca_ate) end)));
 end $$;
 
+-- Excluir empresa cliente DE VEZ (fornecedor). Sem volta: apaga contatos, conversas, usuários e configurações
+-- (FKs com cascata), as contas de login dos usuários, os tokens do Vault e põe os arquivos do Storage na fila
+-- midias_remover (o backend apaga). Travas: só empresa já SUSPENSA, nome digitado igual, nunca a própria
+-- empresa nem uma com fornecedor. O registro do fornecedor guarda só nome e números, nunca dados de pacientes.
+create or replace function public.fornecedor_excluir_empresa(p_empresa_id uuid, p_confirmacao text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_emp public.empresas; v_auth uuid[]; v_vault uuid[]; v_arquivos int; v_resumo jsonb;
+begin
+  perform privado.fn_exigir_fornecedor();
+  select * into v_emp from public.empresas where id = p_empresa_id for update;
+  if not found then raise exception 'Empresa não encontrada.' using errcode = '22023'; end if;
+  if exists (select 1 from public.usuarios u where u.empresa_id = p_empresa_id and u.supabase_auth_id = auth.uid()) then
+    raise exception 'Você não pode excluir a empresa em que trabalha.' using errcode = '22023';
+  end if;
+  if v_emp.ativa then
+    raise exception 'Suspenda o acesso da empresa antes de excluí-la.' using errcode = '22023';
+  end if;
+  if lower(btrim(coalesce(p_confirmacao, ''))) is distinct from lower(btrim(v_emp.nome)) then
+    raise exception 'Digite o nome da empresa exatamente como aparece para confirmar.' using errcode = '22023';
+  end if;
+  if exists (select 1 from public.usuarios u join privado.fornecedores f on f.auth_user_id = u.supabase_auth_id
+              where u.empresa_id = p_empresa_id) then
+    raise exception 'Há um fornecedor nesta empresa. Tire-o da lista de fornecedores antes de excluir.' using errcode = '22023';
+  end if;
+
+  select array_agg(u.supabase_auth_id) filter (where u.supabase_auth_id is not null) into v_auth
+    from public.usuarios u where u.empresa_id = p_empresa_id;
+  select array_agg(x) filter (where x is not null) into v_vault from (
+    select s.token_vault_id as x from public.canais_segredos s join public.canais c on c.id = s.canal_id where c.empresa_id = p_empresa_id
+    union all
+    select i.segredo_vault_id from public.integracoes_api i where i.empresa_id = p_empresa_id) t;
+  v_resumo := jsonb_build_object(
+    'nome', v_emp.nome,
+    'usuarios', (select count(*) from public.usuarios where empresa_id = p_empresa_id),
+    'contatos', (select count(*) from public.contatos where empresa_id = p_empresa_id),
+    'atendimentos', (select count(*) from public.atendimentos where empresa_id = p_empresa_id),
+    'canais', (select count(*) from public.canais where empresa_id = p_empresa_id));
+
+  -- Arquivos: a fila não tem FK, então sobrevive à exclusão; o backend apaga pelo Storage.
+  insert into public.midias_remover (caminho, empresa_id)
+  select o.name, p_empresa_id from storage.objects o
+   where o.bucket_id = 'midias' and o.name like p_empresa_id::text || '/%'
+     and not exists (select 1 from public.midias_remover r where r.caminho = o.name);
+  get diagnostics v_arquivos = row_count;
+
+  -- Sem auditoria de configuração/LGPD durante a exclusão: os registros seriam apagados com a empresa.
+  perform set_config('ligazap.excluindo_empresa', p_empresa_id::text, true);
+  delete from public.empresas where id = p_empresa_id;
+  perform set_config('ligazap.excluindo_empresa', '', true);
+
+  if v_vault is not null then delete from vault.secrets where id = any (v_vault); end if;
+  if v_auth is not null then
+    delete from auth.users au where au.id = any (v_auth)
+      and not exists (select 1 from public.usuarios u where u.supabase_auth_id = au.id);
+  end if;
+
+  v_resumo := v_resumo || jsonb_build_object('arquivos', v_arquivos);
+  perform privado.fn_registrar_fornecedor('excluiu_empresa', null, v_resumo || jsonb_build_object('empresa_id', p_empresa_id));
+  return v_resumo;
+end $$;
+
 -- Para o administrador do cliente: o próprio plano, licenças em uso e valor mensal
 create or replace function public.minha_licenca()
 returns table (plano text, valor_base numeric, valor_atendente numeric, licencas int, em_uso int,
@@ -3613,6 +3675,8 @@ create or replace function privado.fn_atendimento_sinal()
 returns trigger language plpgsql security definer set search_path = '' as $$
 declare r public.atendimentos := coalesce(new, old);
 begin
+  -- Empresa sendo excluída (fornecedor_excluir_empresa): o sinal sumiria junto e quebraria a FK
+  if tg_op = 'DELETE' and current_setting('ligazap.excluindo_empresa', true) = r.empresa_id::text then return null; end if;
   insert into public.atendimentos_sinais (atendimento_id, empresa_id, status, alterado_em)
   values (r.id, r.empresa_id, r.status, clock_timestamp())
   on conflict (atendimento_id) do update
@@ -4314,6 +4378,8 @@ create or replace function privado.fn_registrar_lgpd(p_empresa uuid, p_acao text
 returns void language plpgsql security definer set search_path = '' as $$
 declare v_id uuid := privado.fn_usuario_atual_id();
 begin
+  -- Empresa sendo excluída (fornecedor_excluir_empresa): o registro sumiria junto e quebraria a FK
+  if current_setting('ligazap.excluindo_empresa', true) = p_empresa::text then return; end if;
   insert into public.registros_lgpd (empresa_id, usuario_id, usuario_nome, acao, contato_id, detalhe)
   values (p_empresa, v_id, (select nome from public.usuarios where id = v_id), p_acao, p_contato, coalesce(p_detalhe, '{}'));
 end $$;
@@ -7261,6 +7327,7 @@ grant execute on function
   public.definir_controles_pausa(boolean, boolean), public.situacao_sistema(),
   public.fornecedor_eu(), public.fornecedor_empresas(), public.fornecedor_criar_empresa(text, text, uuid, int),
   public.fornecedor_atualizar_empresa(uuid, text, uuid, int, date, boolean), public.fornecedor_convite_admin(uuid, text),
+  public.fornecedor_excluir_empresa(uuid, text),
   public.fornecedor_planos(), public.fornecedor_salvar_plano(uuid, text, numeric, numeric, boolean), public.minha_licenca(),
   public.fornecedor_registros(int),
   public.fornecedor_marcas(), public.fornecedor_salvar_marca(text, uuid, jsonb, boolean), public.fornecedor_apagar_marca(text),

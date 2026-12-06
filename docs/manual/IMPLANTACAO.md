@@ -141,7 +141,8 @@ Os manuais [do gestor e administrador](GESTOR.md) e [do atendente](ATENDENTE.md)
 - **Mensalmente:** confira no Painel do fornecedor usuários × licenças, atendimentos e a validade; emita a cobrança.
 - **Mais atendentes:** *Gerenciar → Licenças*. Não dá para reduzir abaixo do que já está em uso.
 - **Inadimplência ou fim do contrato:** *Gerenciar → Suspender acesso*. Ao encerrar de vez, combine com o cliente a
-  exportação dos dados (LGPD) antes de apagar.
+  exportação dos dados (LGPD) e depois use *Gerenciar → Excluir empresa* (só com o acesso já suspenso; pede o nome da
+  empresa e apaga tudo, inclusive contas de login e arquivos, sem volta).
 - **Troca de responsável:** novo convite de administrador no Painel do fornecedor.
 - **Token:** gire o token do usuário do sistema se ele vazar ou alguém sair da sua equipe; o administrador grava o novo em *Canais*.
 

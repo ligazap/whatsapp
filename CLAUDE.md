@@ -108,7 +108,7 @@ avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy co
 
 ### Testes (rode antes de todo commit que mexa no código)
 ```bash
-tests/sql/run.sh                 # banco: 365 de segurança + 416 de integração (Postgres local do hook)
+tests/sql/run.sh                 # banco: 365 de segurança + 424 de integração (Postgres local do hook)
 cd backend && npm test           # webhook + conector: 81 testes, com Supabase falso e Meta simulada
 ```
 O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem.
@@ -360,7 +360,10 @@ select jobname, schedule, active from cron.job;
   fornecedor"); depois do login, `paginaDestino` só aceita a lista fechada `DESTINOS` de `js/auth.js` (sem redirecionamento aberto);
   `exigirSessao(destino)` devolve ao login com o destino. **Painel do fornecedor reformulado** (`fornecedor.html` + `js/fornecedor.js`):
   indicadores, abas Empresas/Telas de entrada/Planos/Registro com contadores, busca e filtro de situação (ativa/vencendo/vencida/
-  suspensa), janela "Gerenciar" (uso, contrato, tela de entrada, convite, suspender com confirmação) e editor de tela com prévia ao
+  suspensa), janela "Gerenciar" (uso, contrato, tela de entrada, convite, suspender com confirmação, **excluir empresa**: RPC
+  `fornecedor_excluir_empresa(id, nome digitado)` só para empresa já suspensa, nunca a própria nem com fornecedor dentro; apaga tudo
+  pelas FKs em cascata, as contas em `auth.users`, os segredos do Vault e põe os arquivos do bucket `midias` na fila `midias_remover`;
+  durante a cascata `ligazap.excluindo_empresa` faz `fn_registrar_lgpd` e `fn_atendimento_sinal` não gravarem nada) e editor de tela com prévia ao
   vivo (computador/celular), alterações não salvas e Ctrl+S. Campo vazio = texto da "padrao". `MARCAS` embutidas (padrao, liga) valem quando o banco
   não tem a chave ou o backend não responde. Guia de venda e implantação: `docs/manual/IMPLANTACAO.md`.
 - ✅ Opt-out (`contatos.opt_out_em`/`opt_out_origem`): mensagem inteira "SAIR"/"PARAR"/"STOP"/"descadastrar"/"não quero receber"
