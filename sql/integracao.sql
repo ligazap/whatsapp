@@ -219,7 +219,7 @@ begin
   if v_i.base_url is null then
     raise exception 'Salve a URL base antes de testar.' using errcode = '22023';
   end if;
-  if p_operacao not in ('listarEspecialidades', 'listarConvenios', 'listarProfissionais', 'listarOcupados')
+  if p_operacao not in ('listarEspecialidades', 'listarConvenios', 'listarProfissionais', 'listarGrade', 'listarOcupados')
      or not coalesce(v_i.operacoes ? p_operacao, false) then
     raise exception 'Escolha uma operação de consulta já salva (listar…).' using errcode = '22023';
   end if;

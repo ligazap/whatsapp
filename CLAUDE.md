@@ -530,6 +530,10 @@ select jobname, schedule, active from cron.job;
   só chama o backend se `privado.fn_ha_integracao_pendente()`; `testar_integracao`/`sincronizar_integracao` no `integracao.sql`.
   Backend recusa http, IP interno (DNS resolvido antes), redirecionamento, > 1 MB; diário `integracao_registros` (30 dias) sem
   corpo nem dados do paciente. Contrato: `docs/INTEGRACAO-AGENDA.md` seção 4A.
+- ✅ Conector: **grade da agenda externa** (dez/2026). Operação opcional `listarGrade` (lida junto com os cadastros, depois dos
+  profissionais) → RPC `integracao_aplicar_grade(empresa, itens)` (só service_role): para profissionais com `externo_id`, troca a grade
+  inteira pela de lá (`agenda_grade.origem = 'integracao'`); leitura com erro não mexe na grade. Políticas de `agenda_grade` só deixam o
+  painel inserir/alterar/apagar `origem = 'equipe'`; Agenda e assistente mostra a grade de lá só para leitura. Usada pelo LigaSystem.
 - ✅ Aviso de pausa fora da tela (dez/2026). **Aba minimizada:** `js/atencao.js` (título piscando "(!) …", faixa "Enquanto
   você estava em outra janela" ao voltar, `#btn-pausa` pulsando com `btn-atencao`/`pausa-alerta`, faixa fixa `#aviso-alertas`
   quando a permissão está bloqueada/não pedida ou o push está desligado; "Agora não" adia 8 h, mas bloqueado não some);
