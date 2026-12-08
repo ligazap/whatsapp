@@ -111,7 +111,8 @@ avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy co
 tests/sql/run.sh                 # banco: 368 de segurança + 430 de integração (Postgres local do hook)
 cd backend && npm test           # webhook + conector: 86 testes, com Supabase falso e Meta simulada
 ```
-O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem.
+O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem. O job `contrato-ligasystem`
+roda o teste de contrato da API do LigaSystem (`ligazap/agendamento`) com este `backend/conector.js`; não trava a publicação.
 **Mudou classes do Tailwind no HTML/JS?** Rode `npm run css` e versione `css/tailwind.css`: o CI confere
 se o arquivo está em dia. O `tailwind.css` vem depois do `style.css` (a mesma ordem do antigo CDN).
 

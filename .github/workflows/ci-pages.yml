@@ -55,6 +55,40 @@ jobs:
           npm ci --no-audit --no-fund
           npm test
 
+  # Contrato com o LigaSystem (ligazap/agendamento, público): a API real dele + este conector.js, num Postgres local.
+  # Fora do "needs" de publicar: uma quebra do lado de lá avisa no PR, mas não trava a publicação do painel.
+  contrato-ligasystem:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      PGHOST: localhost
+      PGPORT: '5432'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: ligazap/agendamento
+          path: ligasystem
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Contrato do conector com a API do LigaSystem
+        working-directory: ligasystem
+        run: |
+          npm ci --no-audit --no-fund
+          PGUSER=postgres PGPASSWORD=postgres psql -q -v ON_ERROR_STOP=1 -d postgres -f db/roles.sql
+          cp .env.example .env
+          npm run db:reset
+          npm run ligazap:contract -- "$GITHUB_WORKSPACE/backend/conector.js"
+
   # LigaZap-Alerta-Pausa.exe: compila com o csc.exe do .NET Framework 4 (o mesmo do build.cmd que qualquer
   # Windows tem), roda os testes das regras de aviso e entrega o .exe para o site (pasta agente/).
   agente:
