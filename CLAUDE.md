@@ -108,8 +108,8 @@ avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy co
 
 ### Testes (rode antes de todo commit que mexa no código)
 ```bash
-tests/sql/run.sh                 # banco: 368 de segurança + 424 de integração (Postgres local do hook)
-cd backend && npm test           # webhook + conector: 81 testes, com Supabase falso e Meta simulada
+tests/sql/run.sh                 # banco: 368 de segurança + 430 de integração (Postgres local do hook)
+cd backend && npm test           # webhook + conector: 86 testes, com Supabase falso e Meta simulada
 ```
 O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem.
 **Mudou classes do Tailwind no HTML/JS?** Rode `npm run css` e versione `css/tailwind.css`: o CI confere
@@ -530,6 +530,9 @@ select jobname, schedule, active from cron.job;
   só chama o backend se `privado.fn_ha_integracao_pendente()`; `testar_integracao`/`sincronizar_integracao` no `integracao.sql`.
   Backend recusa http, IP interno (DNS resolvido antes), redirecionamento, > 1 MB; diário `integracao_registros` (30 dias) sem
   corpo nem dados do paciente. Contrato: `docs/INTEGRACAO-AGENDA.md` seção 4A.
+- ✅ Conector: **remarcação em um aviso só** (dez/2026). Com `remarcarAgendamento` configurada, o `cancelada` da consulta antiga
+  (o que tem um `remarcada` com `dados.anterior_id` = ela) é marcado processado sem envio; `anterior_externo_id` é lido de
+  `consultas` na hora do envio e o `remarcada` espera enquanto a antiga tem evento pendente. Sem a operação, nada muda.
 - ✅ Conector: **grade da agenda externa** (dez/2026). Operação opcional `listarGrade` (lida junto com os cadastros, depois dos
   profissionais) → RPC `integracao_aplicar_grade(empresa, itens)` (só service_role): para profissionais com `externo_id`, troca a grade
   inteira pela de lá (`agenda_grade.origem = 'integracao'`); leitura com erro não mexe na grade. Políticas de `agenda_grade` só deixam o

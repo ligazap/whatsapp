@@ -51,7 +51,11 @@ export function criarSupabaseFalso(inicial = {}) {
     update(dados) { this.op = 'update'; this.dados = dados; return this; }
     upsert(dados, opcoes = {}) { this.op = 'upsert'; this.dados = dados; this.opcoes = opcoes; return this; }
     delete() { this.op = 'delete'; return this; }
-    eq(c, v) { this.filtros.push((r) => r[c] === v); return this; }
+    eq(c, v) {
+      const [col, chave] = c.split('->>');   // "dados->>chave": texto do campo JSON
+      this.filtros.push(chave ? (r) => r[col]?.[chave] != null && String(r[col][chave]) === String(v) : (r) => r[c] === v);
+      return this;
+    }
     in(c, vs) { this.filtros.push((r) => vs.includes(r[c])); return this; }
     is(c, v) { this.filtros.push((r) => (r[c] ?? null) === v); return this; }
     lt(c, v) { this.filtros.push((r) => r[c] != null && r[c] < v); return this; }
