@@ -15,7 +15,7 @@ const TRADUCOES = {
   'Invalid login credentials': 'E-mail ou senha incorretos.',
   'Email not confirmed': 'Confirme seu e-mail antes de entrar (verifique a caixa de entrada).',
   'User already registered': 'Este e-mail já está cadastrado.',
-  'Password should be at least 6 characters': 'A senha deve ter pelo menos 6 caracteres.',
+  'Password should be at least': 'A senha deve ter pelo menos 8 caracteres.',   // Auth do Supabase: mínimo 8 (dez/2026)
   'Unable to validate email address: invalid format': 'Formato de e-mail inválido.',
   'Email rate limit exceeded': 'Muitas tentativas. Aguarde alguns minutos e tente novamente.',
   'New password should be different from the old password.': 'A nova senha deve ser diferente da anterior.',
