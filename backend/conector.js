@@ -263,6 +263,19 @@ async function processarEventos(ctx, fuso) {
     if (ev.proxima_tentativa_em && new Date(ev.proxima_tentativa_em).getTime() > agora) { travadas.add(ev.consulta_id); continue; }
     let operacao = OPERACAO_DO_EVENTO[ev.tipo];
     const temRemarcar = Boolean(cfg.operacoes.remarcarAgendamento);
+    const d = ev.dados ?? {};
+    // Remarcação vira um aviso só: com "remarcar" configurado, o "cancelada" da consulta antiga não é enviado
+    // (o remarcarAgendamento da nova já troca a antiga lá; mandar os dois deixava a antiga cancelada antes de remarcar).
+    if (ev.tipo === 'cancelada' && temRemarcar) {
+      const { data: rem } = await db.from('agenda_eventos').select('id').eq('empresa_id', cfg.empresa_id)
+        .eq('tipo', 'remarcada').eq('dados->>anterior_id', ev.consulta_id).limit(1);
+      if (rem?.length) {
+        await db.from('agenda_eventos').update({ processado_em: new Date().toISOString(), erro: null, proxima_tentativa_em: null }).eq('id', ev.id);
+        continue;
+      }
+    }
+    // A remarcação espera a consulta antiga chegar lá (o id dela é lido na hora do envio, não na hora da remarcação)
+    if (ev.tipo === 'remarcada' && d.anterior_id && travadas.has(d.anterior_id)) { travadas.add(ev.consulta_id); continue; }
     if (ev.tipo === 'remarcada' && !temRemarcar) operacao = 'criarAgendamento';   // sem "remarcar": cancela a antiga e cria a nova
     if (!cfg.operacoes[operacao]) {
       await db.from('agenda_eventos').update({ processado_em: new Date().toISOString(), erro: null }).eq('id', ev.id);
@@ -275,7 +288,11 @@ async function processarEventos(ctx, fuso) {
         idsExternos(db, 'profissionais', [c?.profissional_id]), idsExternos(db, 'especialidades', [c?.especialidade_id]),
         idsExternos(db, 'convenios', [c?.convenio_id]),
       ]);
-      const d = ev.dados ?? {};
+      let anteriorExterno = d.anterior_externo_id ?? null;
+      if (ev.tipo === 'remarcada' && d.anterior_id) {
+        const { data: a } = await db.from('consultas').select('externo_id').eq('id', d.anterior_id).maybeSingle();
+        anteriorExterno = a?.externo_id ?? anteriorExterno;
+      }
       const p = prof.get(c?.profissional_id), e = esp.get(c?.especialidade_id), cv = conv.get(c?.convenio_id);
       const ini = horaLocal(d.inicio, fuso);
       const params = {
@@ -284,7 +301,7 @@ async function processarEventos(ctx, fuso) {
         especialidade_id: e?.externo_id ?? null, especialidade_nome: e?.nome ?? null,
         convenio_id: cv?.externo_id ?? null, convenio_nome: cv?.nome ?? null,
         data: ini.data, hora: ini.hora, inicio_local: ini.local, fim_local: horaLocal(d.fim, fuso).local,
-        motivo: d.motivo ?? null, anterior_externo_id: d.anterior_externo_id ?? null,
+        motivo: d.motivo ?? null, anterior_externo_id: anteriorExterno,
       };
       if (['cancelarAgendamento', 'atualizarStatus'].includes(operacao) && !params.externo_id) {
         throw new ErroConector('A consulta ainda não tem o id do sistema do hospital (o envio dela não deu certo).');

@@ -167,6 +167,45 @@ test('remarcar sem a operação própria: cancela a antiga e cria a nova', async
   assert.equal(db.tabelas.consultas[0].externo_id, 'H-1');
 });
 
+test('remarcar com a operação própria: um aviso só (o "cancelada" da antiga não é enviado)', async () => {
+  const ops = db.tabelas.integracoes_api[0].operacoes;
+  ops.remarcarAgendamento = { metodo: 'POST', caminho: '/agendamentos/{{anterior_externo_id}}/remarcar', corpo: { inicio: '{{inicio}}' } };
+  // A antiga já foi para o hospital, mas o id dela ainda não existia quando o paciente remarcou
+  db.tabelas.consultas[0].externo_id = 'H-OLD';
+  db.tabelas.consultas.push({ id: 'c2', externo_id: null, profissional_id: 'p1', especialidade_id: 'e1', convenio_id: null });
+  db.tabelas.agenda_eventos.push(evento(1, 'cancelada'), evento(2, 'remarcada', { anterior_id: 'c1', anterior_externo_id: null }, { consulta_id: 'c2' }));
+  resposta = () => ({ status: 201, corpo: { id: 'H-NOVA' } });
+  await sincronizarIntegracoes(db, { opcoes });
+  assert.deepEqual(chamadas.map((c) => `${c.method} ${c.url}`), ['POST https://api.hospital.exemplo/v1/agendamentos/H-OLD/remarcar']);
+  assert.equal(db.tabelas.consultas[1].externo_id, 'H-NOVA');
+  assert.ok(db.tabelas.agenda_eventos.every((e) => e.processado_em && !e.erro));
+});
+
+test('remarcar com a operação própria: espera a antiga chegar ao hospital', async () => {
+  db.tabelas.integracoes_api[0].operacoes.remarcarAgendamento = { metodo: 'POST', caminho: '/agendamentos/{{anterior_externo_id}}/remarcar' };
+  db.tabelas.consultas.push({ id: 'c2', externo_id: null, profissional_id: 'p1', especialidade_id: 'e1', convenio_id: null });
+  db.tabelas.agenda_eventos.push(evento(1, 'agendada'), evento(2, 'cancelada'),
+    evento(3, 'remarcada', { anterior_id: 'c1', anterior_externo_id: null }, { consulta_id: 'c2' }));
+  resposta = () => ({ status: 503, corpo: { error: 'fora do ar' } });
+  await sincronizarIntegracoes(db, { opcoes });
+  assert.equal(chamadas.length, 1);                                // só o criar da antiga
+  assert.equal(db.tabelas.agenda_eventos[2].tentativas, 0);        // a remarcação esperou
+  resposta = (url) => ({ status: 201, corpo: url.endsWith('/remarcar') ? { id: 'H-NOVA' } : { dados: { codigo: 'H-OLD' } } });
+  db.tabelas.agenda_eventos[0].proxima_tentativa_em = new Date(Date.now() - 1000).toISOString();
+  await sincronizarIntegracoes(db, { opcoes });
+  assert.deepEqual(chamadas.slice(1).map((c) => `${c.method} ${c.url}`),
+    ['POST https://api.hospital.exemplo/v1/agendamentos', 'POST https://api.hospital.exemplo/v1/agendamentos/H-OLD/remarcar']);
+  assert.ok(db.tabelas.agenda_eventos.every((e) => e.processado_em));
+});
+
+test('cancelamento comum continua sendo enviado com a operação de remarcar configurada', async () => {
+  db.tabelas.integracoes_api[0].operacoes.remarcarAgendamento = { metodo: 'POST', caminho: '/agendamentos/{{anterior_externo_id}}/remarcar' };
+  db.tabelas.consultas[0].externo_id = 'H-OLD';
+  db.tabelas.agenda_eventos.push(evento(1, 'cancelada'));
+  await sincronizarIntegracoes(db, { opcoes });
+  assert.deepEqual(chamadas.map((c) => `${c.method} ${c.url}`), ['DELETE https://api.hospital.exemplo/v1/agendamentos/H-OLD']);
+});
+
 test('pedido de agendamento é enviado uma vez', async () => {
   db.tabelas.integracoes_api[0].operacoes.enviarPedido = { metodo: 'POST', caminho: '/pedidos', corpo: { protocolo: '{{codigo}}', especialidade: '{{especialidade_id}}', fone: '{{telefone}}' } };
   db.tabelas.contatos = [{ id: 'ct1', ddi: '55', numero_telefone: '84999990000' }];

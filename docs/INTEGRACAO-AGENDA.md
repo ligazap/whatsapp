@@ -169,7 +169,7 @@ conector ligado, não leia a caixa de saída por fora (os eventos seriam enviado
 | Operação | Quando | Resposta usada |
 |---|---|---|
 | `criarAgendamento` | evento `agendada` | `campos.externo_id` (padrão `id||codigo`) vira `consultas.externo_id` |
-| `remarcarAgendamento` | evento `remarcada` (sem ela: `cancelarAgendamento` da antiga + `criarAgendamento`) | idem |
+| `remarcarAgendamento` | evento `remarcada` (sem ela: `cancelarAgendamento` da antiga + `criarAgendamento`). Com ela, o evento `cancelada` da consulta antiga **não é enviado** (um aviso só) e `anterior_externo_id` é o id atual da antiga, lido na hora do envio; a remarcação espera a antiga chegar ao hospital | idem |
 | `cancelarAgendamento` | evento `cancelada` | — |
 | `atualizarStatus` | evento `status` (confirmada, realizada, faltou) | — |
 | `enviarPedido` | pedido de agendamento novo (`solicitacoes_agendamento`) | `externo_id` do pedido |
