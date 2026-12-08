@@ -40,9 +40,9 @@ async function recarregar() {
   const [esp, conv, prof, pc, grade, bloq, con] = await Promise.all([
     supabase.from('especialidades').select('id, nome, orientacoes, ativo, tipo, sinonimos').order('nome'),
     supabase.from('convenios').select('id, nome, ativo').order('nome'),
-    supabase.from('profissionais').select('id, nome, registro, especialidade_id, ativo').order('nome'),
+    supabase.from('profissionais').select('id, nome, registro, especialidade_id, ativo, externo_id').order('nome'),
     supabase.from('profissional_convenios').select('profissional_id, convenio_id'),
-    supabase.from('agenda_grade').select('id, profissional_id, dia_semana, hora_inicio, hora_fim, duracao_min').order('dia_semana').order('hora_inicio'),
+    supabase.from('agenda_grade').select('id, profissional_id, dia_semana, hora_inicio, hora_fim, duracao_min, origem').order('dia_semana').order('hora_inicio'),
     supabase.from('agenda_bloqueios').select('id, profissional_id, inicio, fim, motivo').gte('fim', new Date().toISOString()).order('inicio'),
     supabase.from('assistente_conhecimento').select('id, titulo, palavras, resposta, ativo').order('titulo'),
   ]);
@@ -110,6 +110,8 @@ function renderizar() {
 
 function cartaoProfissional(p) {
   const grade = d.grade.filter((g) => g.profissional_id === p.id);
+  // Grade do sistema do hospital: a do profissional veio de lá, ou ele é da integração e a empresa recebe a grade de lá
+  const externa = grade.some((g) => g.origem === 'integracao') || (Boolean(p.externo_id) && d.grade.some((g) => g.origem === 'integracao'));
   const aceitos = new Set(d.pc.filter((x) => x.profissional_id === p.id).map((x) => x.convenio_id));
   return `<article class="prof-cartao ${p.ativo ? '' : 'opacity-70'}" data-prof="${p.id}">
     <div class="flex flex-wrap items-end gap-2">
@@ -124,7 +126,7 @@ function cartaoProfissional(p) {
       <div class="flex flex-wrap gap-1.5">${d.conv.map((c) => `<label class="chip-check"><input type="checkbox" data-prof-conv="${c.id}" ${aceitos.has(c.id) ? 'checked' : ''} data-nao-altera />${escaparHtml(c.nome)}</label>`).join('')}</div></div>` : ''}
     <div class="mt-2">
       <span class="rotulo">Grade semanal</span>
-      ${grade.length ? `<div class="grade-linhas">${grade.map((g) => `
+      ${externa ? gradeExterna(grade) : grade.length ? `<div class="grade-linhas">${grade.map((g) => `
         <div class="grade-linha" data-grade="${g.id}">
           <select class="campo campo-sm" data-grade-campo="dia_semana" aria-label="Dia" data-nao-altera>${DIAS.map((n, i) => `<option value="${i}" ${i === g.dia_semana ? 'selected' : ''}>${n}</option>`).join('')}</select>
           <input type="time" class="campo campo-sm" data-grade-campo="hora_inicio" value="${hm(g.hora_inicio)}" aria-label="Início" data-nao-altera />
@@ -134,7 +136,7 @@ function cartaoProfissional(p) {
           <span class="text-suave text-xs">min</span>
           <button type="button" class="btn-icone" data-grade-apagar title="Tirar este horário">✕</button>
         </div>`).join('')}</div>` : '<p class="text-xs text-suave">Sem horários: este profissional não aparece para agendar.</p>'}
-      <div class="grade-linha grade-nova">
+      ${externa ? '' : `<div class="grade-linha grade-nova">
         <select class="campo campo-sm" data-nova="dia" aria-label="Dia" data-nao-altera><option value="uteis">Seg a sex</option>${DIAS.map((n, i) => `<option value="${i}">${n}</option>`).join('')}</select>
         <input type="time" class="campo campo-sm" data-nova="inicio" value="08:00" aria-label="Início" data-nao-altera />
         <span class="text-suave text-xs">às</span>
@@ -142,9 +144,16 @@ function cartaoProfissional(p) {
         <input type="number" min="5" max="240" step="5" class="campo campo-sm w-20" data-nova="duracao" value="30" aria-label="Minutos por consulta" data-nao-altera />
         <span class="text-suave text-xs">min</span>
         <button type="button" class="btn btn-secundario btn-xs" data-grade-adicionar>Adicionar horário</button>
-      </div>
+      </div>`}
     </div>
   </article>`;
+}
+
+/** Grade que vem do sistema do hospital (integração): só leitura, alterada lá. */
+function gradeExterna(grade) {
+  return `<p class="text-xs text-suave mb-1">Vem do sistema do hospital (Integração da agenda). Para mudar, altere lá.</p>
+    ${grade.length ? `<ul class="text-sm">${grade.map((g) => `<li>${DIAS[g.dia_semana]} · ${hm(g.hora_inicio)} às ${hm(g.hora_fim)} · ${g.duracao_min} min</li>`).join('')}</ul>`
+      : '<p class="text-xs text-suave">Sem horários lá: este profissional não aparece para agendar.</p>'}`;
 }
 
 async function cliqueCadastros(ev) {

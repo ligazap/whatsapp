@@ -1635,6 +1635,7 @@ select teste.falha('conector: painel não lê o segredo', format($$select public
 select teste.falha('conector: painel não aplica catálogo', format($$select public.integracao_aplicar_catalogo(%L, 'convenios', '[]')$$, :'emp'), 'permission denied');
 select teste.falha('conector: painel não aplica horários ocupados',
   format($$select public.integracao_aplicar_ocupados(%L, now(), now() + interval '1 day', '[]')$$, :'emp'), 'permission denied');
+select teste.falha('conector: painel não aplica a grade', format($$select public.integracao_aplicar_grade(%L, '[]')$$, :'emp'), 'permission denied');
 reset role;
 update public.usuarios set funcao = :'f_sergio_int' where email = 'sergio@loja-a.com';
 select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
@@ -1733,6 +1734,37 @@ select teste.ok('conector: nova leitura refaz os bloqueios da janela',
   not exists (select 1 from public.agenda_bloqueios where empresa_id = :'emp' and origem = 'integracao'));
 select teste.falha('conector: janela acima de 91 dias é recusada',
   format($$select public.integracao_aplicar_ocupados(%L, now(), now() + interval '120 days', '[]')$$, :'emp'), 'Janela');
+
+-- Grade do sistema do hospital (listarGrade): substitui a grade dos profissionais da integração e fica só leitura no painel
+create temp table grade_bkp as select * from public.agenda_grade where profissional_id = :'prof_neuro';
+select count(*) as grade_outros_antes from public.agenda_grade
+ where empresa_id = :'emp' and profissional_id in (select id from public.profissionais where externo_id is null) \gset
+select public.integracao_aplicar_grade(:'emp', '[
+  {"profissional_id": "MED-1", "dia_semana": 4, "hora_inicio": "08:00", "hora_fim": "12:00", "duracao_min": 40},
+  {"profissional_id": "MED-X", "dia_semana": 4, "hora_inicio": "08:00", "hora_fim": "12:00", "duracao_min": 40},
+  {"profissional_id": "MED-1", "dia_semana": 9, "hora_inicio": "08:00", "hora_fim": "12:00", "duracao_min": 40},
+  {"profissional_id": "MED-1", "dia_semana": 2, "hora_inicio": "12:00", "hora_fim": "08:00", "duracao_min": 40},
+  {"profissional_id": "MED-1", "dia_semana": 2, "hora_inicio": "x", "hora_fim": "12:00", "duracao_min": 40}]') as gr \gset
+select teste.ok('conector: grade de lá substitui a do profissional; itens inválidos são ignorados',
+  :'gr'::jsonb = '{"grades": 1, "ignorados": 4}'
+  and (select count(*) = 1 and bool_and(origem = 'integracao' and dia_semana = 4 and duracao_min = 40)
+         from public.agenda_grade where profissional_id = :'prof_neuro'), :'gr');
+select teste.ok('conector: grade de quem não é da integração continua igual',
+  (select count(*) from public.agenda_grade where empresa_id = :'emp'
+      and profissional_id in (select id from public.profissionais where externo_id is null)) = :grade_outros_antes);
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+with x as (update public.agenda_grade set duracao_min = 30 where profissional_id = :'prof_neuro' returning 1) select count(*) as gr_upd from x \gset
+with x as (delete from public.agenda_grade where profissional_id = :'prof_neuro' returning 1) select count(*) as gr_del from x \gset
+select teste.falha('conector: painel não cria grade com origem da integração',
+  format($$insert into public.agenda_grade (profissional_id, dia_semana, hora_inicio, hora_fim, duracao_min, origem) values (%L, 1, '08:00', '09:00', 30, 'integracao')$$, :'prof_neuro'),
+  'permission denied');
+reset role;
+select teste.ok('conector: painel não altera nem apaga a grade da integração', :gr_upd = 0 and :gr_del = 0);
+select public.integracao_aplicar_grade(:'emp', '[]') as gr0 \gset
+select teste.ok('conector: sem grade lá, o profissional fica sem horários aqui',
+  not exists (select 1 from public.agenda_grade where profissional_id = :'prof_neuro'), :'gr0');
+insert into public.agenda_grade select * from grade_bkp;
 
 -- Testar e sincronizar agora (chamam o backend)
 select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);

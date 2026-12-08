@@ -1259,6 +1259,8 @@ create unique index if not exists profissionais_externo_idx on public.profission
 -- Bloqueios trazidos do sistema do hospital (horário ocupado lá): refeitos a cada sincronização
 alter table public.agenda_bloqueios add column if not exists origem text not null default 'equipe' check (origem in ('equipe', 'integracao'));
 create index if not exists agenda_bloqueios_integracao_idx on public.agenda_bloqueios (empresa_id, inicio) where origem = 'integracao';
+-- Grade trazida do sistema do hospital (operação listarGrade): só leitura no painel, refeita a cada sincronização do catálogo
+alter table public.agenda_grade add column if not exists origem text not null default 'equipe' check (origem in ('equipe', 'integracao'));
 -- Caixa de saída: tentativas do conector (a integração própria do hospital pode ignorar estas colunas)
 alter table public.agenda_eventos add column if not exists tentativas smallint not null default 0;
 alter table public.agenda_eventos add column if not exists erro text check (erro is null or char_length(erro) <= 300);
@@ -5431,7 +5433,7 @@ alter table public.integracoes_api add column if not exists ativado_em timestamp
 create or replace function privado.fn_integracao_operacoes()
 returns text[] language sql immutable set search_path = '' as $$
   select array['criarAgendamento', 'remarcarAgendamento', 'cancelarAgendamento', 'atualizarStatus', 'enviarPedido',
-               'listarEspecialidades', 'listarConvenios', 'listarProfissionais', 'listarOcupados']
+               'listarEspecialidades', 'listarConvenios', 'listarProfissionais', 'listarGrade', 'listarOcupados']
 $$;
 
 -- Configuração para a tela (admin): nunca devolve o segredo, só se ele existe e quando mudou
@@ -5676,6 +5678,33 @@ begin
   get diagnostics v_n = row_count;
   select count(*) - v_n into v_ign from jsonb_array_elements(p_itens);
   return jsonb_build_object('bloqueios', v_n, 'ignorados', greatest(v_ign, 0));
+end $$;
+
+-- Grade do sistema do hospital (listarGrade). Os profissionais ligados à integração (com externo_id) passam a ter
+-- SÓ a grade de lá: a grade da equipe deles e a grade anterior da integração são trocadas pela lista recebida.
+-- Itens: profissional_id (id lá), dia_semana (0 = domingo), hora_inicio, hora_fim (HH:MM), duracao_min (5–240).
+create or replace function public.integracao_aplicar_grade(p_empresa_id uuid, p_itens jsonb)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_n int := 0; v_total int := 0;
+begin
+  if jsonb_typeof(p_itens) <> 'array' then raise exception 'Grade inválida.' using errcode = '22023'; end if;
+  select count(*) into v_total from jsonb_array_elements(p_itens);
+  delete from public.agenda_grade g
+   where g.empresa_id = p_empresa_id
+     and (g.origem = 'integracao'
+          or g.profissional_id in (select p.id from public.profissionais p where p.empresa_id = p_empresa_id and p.externo_id is not null));
+  insert into public.agenda_grade (empresa_id, profissional_id, dia_semana, hora_inicio, hora_fim, duracao_min, origem)
+  select p_empresa_id, p.id, x.dia, x.ini, x.fim, x.dur, 'integracao'
+  from (select it ->> 'profissional_id' as ext,
+               case when (it ->> 'dia_semana') ~ '^[0-6]$' then (it ->> 'dia_semana')::smallint end as dia,
+               case when (it ->> 'hora_inicio') ~ '^\d{2}:\d{2}(:\d{2})?$' then (it ->> 'hora_inicio')::time end as ini,
+               case when (it ->> 'hora_fim') ~ '^\d{2}:\d{2}(:\d{2})?$' then (it ->> 'hora_fim')::time end as fim,
+               case when (it ->> 'duracao_min') ~ '^\d{1,3}$' then (it ->> 'duracao_min')::smallint end as dur
+          from jsonb_array_elements(p_itens) it limit 5000) x
+  join public.profissionais p on p.empresa_id = p_empresa_id and p.externo_id = x.ext
+  where x.dia is not null and x.ini is not null and x.fim > x.ini and x.dur between 5 and 240;
+  get diagnostics v_n = row_count;
+  return jsonb_build_object('grades', v_n, 'ignorados', greatest(v_total - v_n, 0));
 end $$;
 
 create or replace function privado.fn_ts_ou_nulo(p text)
@@ -7362,9 +7391,11 @@ revoke all on function public.marca_publica(text) from public, anon, authenticat
 grant execute on function public.marca_publica(text) to service_role;
 -- Conector de API: só o backend lê o segredo e aplica o que veio do sistema do hospital
 revoke all on function public.segredo_integracao(uuid), public.integracao_aplicar_catalogo(uuid, text, jsonb),
-  public.integracao_aplicar_ocupados(uuid, timestamptz, timestamptz, jsonb) from public, anon, authenticated;
+  public.integracao_aplicar_ocupados(uuid, timestamptz, timestamptz, jsonb), public.integracao_aplicar_grade(uuid, jsonb)
+  from public, anon, authenticated;
 grant execute on function public.segredo_integracao(uuid), public.integracao_aplicar_catalogo(uuid, text, jsonb),
-  public.integracao_aplicar_ocupados(uuid, timestamptz, timestamptz, jsonb) to service_role;
+  public.integracao_aplicar_ocupados(uuid, timestamptz, timestamptz, jsonb), public.integracao_aplicar_grade(uuid, jsonb)
+  to service_role;
 revoke all on function privado.fn_criar_empresa_cliente(text, text) from public, anon, authenticated;
 
 -- O backend (service_role) precisa de acesso total às tabelas
@@ -7694,12 +7725,12 @@ create policy profissional_convenios_delete on public.profissional_convenios for
 create policy agenda_grade_select on public.agenda_grade for select to authenticated
   using (empresa_id = (select privado.fn_empresa_atual()));
 create policy agenda_grade_insert on public.agenda_grade for insert to authenticated
-  with check (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_pode_configurar()));
+  with check (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_pode_configurar()) and origem = 'equipe');
 create policy agenda_grade_update on public.agenda_grade for update to authenticated
-  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_pode_configurar()))
-  with check (empresa_id = (select privado.fn_empresa_atual()));
+  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_pode_configurar()) and origem = 'equipe')
+  with check (empresa_id = (select privado.fn_empresa_atual()) and origem = 'equipe');
 create policy agenda_grade_delete on public.agenda_grade for delete to authenticated
-  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_pode_configurar()));
+  using (empresa_id = (select privado.fn_empresa_atual()) and (select privado.fn_pode_configurar()) and origem = 'equipe');
 create policy agenda_bloqueios_select on public.agenda_bloqueios for select to authenticated
   using (empresa_id = (select privado.fn_empresa_atual()));
 create policy agenda_bloqueios_insert on public.agenda_bloqueios for insert to authenticated

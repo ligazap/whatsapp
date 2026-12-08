@@ -200,6 +200,34 @@ test('catálogo e horários ocupados vão para as RPCs já mapeados', async () =
   assert.equal(chamadas.length, 0);
 });
 
+test('grade semanal (listarGrade) vai para a RPC depois dos profissionais', async () => {
+  Object.assign(db.tabelas.integracoes_api[0], { sincronizar_catalogo: true });
+  db.tabelas.integracoes_api[0].operacoes = {
+    listarProfissionais: { metodo: 'GET', caminho: '/profissionais', lista: 'itens' },
+    listarGrade: { metodo: 'GET', caminho: '/grade', lista: 'itens' },
+  };
+  const ordem = [];
+  let grade;
+  db.rpcRespostas.integracao_aplicar_catalogo = (a) => { ordem.push(a.p_tipo); return { criados: 0 }; };
+  db.rpcRespostas.integracao_aplicar_grade = (a) => { ordem.push('grade'); grade = a; return { grades: 1, ignorados: 0 }; };
+  resposta = (url) => (url.includes('/grade')
+    ? { corpo: { itens: [{ profissionalId: 'MED-9', diaSemana: 4, horaInicio: '08:00', horaFim: '12:00', duracao: 40, extra: 'x' }] } }
+    : { corpo: { itens: [{ id: 'MED-9', nome: 'Dra. Ana', especialidade_id: 'CARD' }] } });
+  await sincronizarIntegracoes(db, { opcoes });
+  assert.deepEqual(ordem, ['profissionais', 'grade']);
+  assert.deepEqual(grade, { p_empresa_id: EMP, p_itens: [{ profissional_id: 'MED-9', dia_semana: 4, hora_inicio: '08:00', hora_fim: '12:00', duracao_min: 40 }] });
+});
+
+test('grade: leitura com erro não chama a RPC (a grade atual fica)', async () => {
+  Object.assign(db.tabelas.integracoes_api[0], { sincronizar_catalogo: true });
+  db.tabelas.integracoes_api[0].operacoes = { listarGrade: { metodo: 'GET', caminho: '/grade', lista: 'itens' } };
+  let chamou = false;
+  db.rpcRespostas.integracao_aplicar_grade = () => { chamou = true; return {}; };
+  resposta = () => ({ status: 503, corpo: { mensagem: 'fora do ar' } });
+  await sincronizarIntegracoes(db, { opcoes });
+  assert.equal(chamou, false);
+});
+
 test('"Testar" grava resultado com exemplo mapeado e só os nomes dos campos', async () => {
   resposta = () => ({ corpo: { content: [{ codigo: 'CARD', descricao: 'Cardiologia', interno: 'x' }] } });
   const r = await testarIntegracao(db, EMP, 'listarEspecialidades', opcoes);

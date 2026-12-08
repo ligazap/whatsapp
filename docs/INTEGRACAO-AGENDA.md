@@ -174,6 +174,7 @@ conector ligado, não leia a caixa de saída por fora (os eventos seriam enviado
 | `atualizarStatus` | evento `status` (confirmada, realizada, faltou) | — |
 | `enviarPedido` | pedido de agendamento novo (`solicitacoes_agendamento`) | `externo_id` do pedido |
 | `listarEspecialidades` / `listarConvenios` / `listarProfissionais` | de hora em hora (se ligado) | `id`, `nome` (+ `tipo`; profissional: `especialidade_id` de lá e `registro`) |
+| `listarGrade` (opcional) | junto com os cadastros | `profissional_id` de lá, `dia_semana` (0 = domingo), `hora_inicio`, `hora_fim`, `duracao_min` → a grade dos profissionais da integração passa a vir **só de lá** (`agenda_grade.origem = 'integracao'`, só leitura no painel) |
 | `listarOcupados` | a cada 5 min, próximos N dias (se ligado) | `profissional_id` de lá, `inicio`, `fim` → bloqueios `origem = 'integracao'` |
 
 **Linguagem de mapeamento:** `{{parametro}}` em caminho, query e corpo (no caminho o valor é codificado para URL);

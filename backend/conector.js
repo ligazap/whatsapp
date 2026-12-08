@@ -6,7 +6,8 @@
  *
  * Saída  (caixa agenda_eventos e pedidos): criarAgendamento, remarcarAgendamento, cancelarAgendamento,
  *          atualizarStatus, enviarPedido.
- * Entrada (sincronização): listarEspecialidades, listarConvenios, listarProfissionais, listarOcupados.
+ * Entrada (sincronização): listarEspecialidades, listarConvenios, listarProfissionais, listarGrade, listarOcupados.
+ *   listarGrade (opcional): a grade semanal dos profissionais passa a vir só do sistema do hospital.
  *
  * Cada operação: { metodo, caminho, query?, corpo?, lista?, campos? }
  *   • "{{param}}" em caminho/query/corpo; "{{status|status}}" traduz pelo mapa valores.status.
@@ -22,7 +23,7 @@ import dns from 'node:dns/promises';
 import net from 'node:net';
 
 export const OPERACOES = ['criarAgendamento', 'remarcarAgendamento', 'cancelarAgendamento', 'atualizarStatus', 'enviarPedido',
-  'listarEspecialidades', 'listarConvenios', 'listarProfissionais', 'listarOcupados'];
+  'listarEspecialidades', 'listarConvenios', 'listarProfissionais', 'listarGrade', 'listarOcupados'];
 
 const CAMPOS_PADRAO = {
   criarAgendamento: { externo_id: 'id||codigo' },
@@ -31,6 +32,8 @@ const CAMPOS_PADRAO = {
   listarEspecialidades: { id: 'id||codigo', nome: 'nome||descricao', tipo: 'tipo' },
   listarConvenios: { id: 'id||codigo', nome: 'nome||descricao' },
   listarProfissionais: { id: 'id||codigo', nome: 'nome', especialidade_id: 'especialidade_id||especialidadeId||especialidade.id', registro: 'registro||crm' },
+  listarGrade: { profissional_id: 'profissional_id||profissionalId||profissional.id', dia_semana: 'dia_semana||diaSemana',
+    hora_inicio: 'hora_inicio||horaInicio||inicio', hora_fim: 'hora_fim||horaFim||fim', duracao_min: 'duracao_min||duracao||duracaoMinutos' },
   listarOcupados: { profissional_id: 'profissional_id||profissionalId||profissional.id', inicio: 'inicio||dataHoraInicio', fim: 'fim||dataHoraFim' },
 };
 const LIMITE_RESPOSTA = 1024 * 1024;
@@ -355,6 +358,15 @@ async function sincronizarCatalogo(ctx) {
       const { data, error } = await db.rpc('integracao_aplicar_catalogo', { p_empresa_id: cfg.empresa_id, p_tipo: tipo, p_itens: r.itens });
       if (error) throw new Error(error.message);
       resumo[tipo] = data;
+    } catch { /* já registrado */ }
+  }
+  // Grade semanal: depois dos profissionais (o vínculo é pelo externo_id deles). Falhou a leitura = a grade atual fica.
+  if (cfg.operacoes.listarGrade) {
+    try {
+      const r = await executar(ctx, 'listarGrade', {});
+      const { data, error } = await db.rpc('integracao_aplicar_grade', { p_empresa_id: cfg.empresa_id, p_itens: r.itens });
+      if (error) throw new Error(error.message);
+      resumo.grade = data;
     } catch { /* já registrado */ }
   }
   await db.from('integracoes_api').update({ catalogo_em: new Date().toISOString() }).eq('empresa_id', cfg.empresa_id);

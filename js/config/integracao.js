@@ -15,7 +15,7 @@ let atual = null;
 
 const LEITURAS = [
   ['listarEspecialidades', 'Especialidades'], ['listarConvenios', 'Convênios'],
-  ['listarProfissionais', 'Profissionais'], ['listarOcupados', 'Horários ocupados'],
+  ['listarProfissionais', 'Profissionais'], ['listarGrade', 'Grade semanal'], ['listarOcupados', 'Horários ocupados'],
 ];
 
 const AJUDA = [
@@ -28,6 +28,7 @@ const AJUDA = [
   ['listarEspecialidades', 'Campos esperados: id, nome e, se houver, tipo ("consulta" ou "exame").', '—'],
   ['listarConvenios', 'Campos esperados: id e nome.', '—'],
   ['listarProfissionais', 'Campos esperados: id, nome, especialidade_id (o id da especialidade lá) e registro.', '—'],
+  ['listarGrade', 'Opcional. A grade semanal passa a vir só de lá (fica só leitura aqui). Campos esperados: profissional_id (id lá), dia_semana (0 = domingo), hora_inicio e hora_fim (HH:MM) e duracao_min.', '—'],
   ['listarOcupados', 'Campos esperados: profissional_id (id lá), inicio e fim (data e hora ISO).', 'dataInicio, dataFim (AAAA-MM-DD, no fuso da empresa), inicio, fim (ISO)'],
 ];
 
