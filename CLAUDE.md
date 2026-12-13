@@ -531,6 +531,13 @@ select jobname, schedule, active from cron.job;
   só chama o backend se `privado.fn_ha_integracao_pendente()`; `testar_integracao`/`sincronizar_integracao` no `integracao.sql`.
   Backend recusa http, IP interno (DNS resolvido antes), redirecionamento, > 1 MB; diário `integracao_registros` (30 dias) sem
   corpo nem dados do paciente. Contrato: `docs/INTEGRACAO-AGENDA.md` seção 4A.
+- ✅ Conector: **eventos de entrada do sistema do hospital** (dez/2026). `POST /api/webhook?empresa=<id>` com
+  `X-LigaSystem-Signature` (HMAC-SHA256 de `t.corpo`, 5 min) → `receberEventoAgenda` (backend) → RPC `receber_evento_agenda`
+  (service_role): `data.mensagem_whatsapp` vira mensagem automática (`fn_enviar_automatica`) na conversa do contato achado pelo
+  telefone (+55, com e sem o 9) só com a janela de 24 h aberta; opt-out, sem contato ou janela fechada só registram; `event_id`
+  deduplica. Segredo por empresa no Vault (`integracoes_api.eventos_vault_id`; RPCs `definir_segredo_eventos_agenda` admin e
+  `segredo_eventos_agenda` service_role). Registro `integracao_eventos_recebidos` (sem telefone nem texto; RLS sem políticas;
+  30 dias). Tela: bloco "Eventos do sistema do hospital" em Integração da agenda. Contrato: `docs/INTEGRACAO-AGENDA.md` seção 4B.
 - ✅ Conector: **remarcação em um aviso só** (dez/2026). Com `remarcarAgendamento` configurada, o `cancelada` da consulta antiga
   (o que tem um `remarcada` com `dados.anterior_id` = ela) é marcado processado sem envio; `anterior_externo_id` é lido de
   `consultas` na hora do envio e o `remarcada` espera enquanto a antiga tem evento pendente. Sem a operação, nada muda.

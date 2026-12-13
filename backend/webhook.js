@@ -12,6 +12,7 @@
  *        • mensagem de atendente com status "pendente" → envia pela Cloud API
  *   4. POST { "tipo": "varredura" } (pg_cron, a cada minuto)
  *   5. POST { "tipo": "sincronizar_modelos" } (pg_cron de hora em hora ou RPC do admin)
+ *   6. POST ?empresa=<id> com X-LigaSystem-Signature — eventos do sistema do hospital (receberEventoAgenda)
  *        • copia os modelos de mensagem (templates) da Meta para modelos_mensagem
  *        • reenvia mensagens que ficaram "pendente" e encerra envios travados
  *
@@ -217,6 +218,12 @@ async function tratarRequisicao({ method, query = {}, headers = {}, rawBody = ''
     }
   }
 
+  // --- Eventos do sistema do hospital (webhook assinado, ver docs/INTEGRACAO-AGENDA.md seção 4B) ---------
+  if (headers['x-ligasystem-signature'] !== undefined) {
+    const r = await receberEventoAgenda({ query, headers, rawBody, corpo });
+    return { status: r.status, body: r.body, registro: { origem: 'agenda-eventos', detalhe: r.detalhe } };
+  }
+
   return { status: 400, body: 'Evento não reconhecido', registro: { origem: 'desconhecida', detalhe: rawBody.slice(0, 200) } };
 }
 
@@ -258,6 +265,55 @@ function assinaturaMetaValida(rawBody, assinatura) {
   }
   const esperada = 'sha256=' + crypto.createHmac('sha256', segredo).update(rawBody, 'utf8').digest('hex');
   return segredoIgual(assinatura, esperada);
+}
+
+// ===========================================================================
+// Eventos do sistema do hospital (LigaSystem e compatíveis)
+// ===========================================================================
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const TOLERANCIA_ASSINATURA_S = 300;
+
+/** X-LigaSystem-Signature: t=<unix>,v1=HMAC_SHA256(segredo, t + "." + corpo) em hex; no máximo 5 min de diferença. */
+export function assinaturaAgendaValida(rawBody, cabecalho, segredo, agora = Date.now()) {
+  if (!segredo || typeof cabecalho !== 'string') return false;
+  const partes = Object.fromEntries(cabecalho.split(',').map((p) => p.trim().split('=')).filter((p) => p.length === 2));
+  const t = Number(partes.t);
+  if (!/^\d{9,11}$/.test(partes.t ?? '') || !/^[0-9a-f]{64}$/.test(partes.v1 ?? '')) return false;
+  if (Math.abs(agora / 1000 - t) > TOLERANCIA_ASSINATURA_S) return false;
+  const esperada = crypto.createHmac('sha256', segredo).update(`${partes.t}.${rawBody}`, 'utf8').digest('hex');
+  return segredoIgual(partes.v1, esperada);
+}
+
+/**
+ * Evento do sistema do hospital com mensagem pronta (`data.mensagem_whatsapp`) para o paciente (`data.paciente.telefone`).
+ * A empresa vem da URL (?empresa=<id>) e o segredo de cada empresa fica no Vault (RPC segredo_eventos_agenda).
+ * O banco decide (RPC receber_evento_agenda): sai como mensagem automática só com a janela de 24 h aberta
+ * (modo gratuito), nunca para quem saiu (opt-out), e o mesmo evento não sai duas vezes.
+ * O diário guarda só o tipo e o resultado, nunca telefone ou texto.
+ */
+async function receberEventoAgenda({ query = {}, headers = {}, rawBody = '', corpo = {} }) {
+  const empresa = String(query.empresa ?? '');
+  if (!UUID.test(empresa)) return { status: 400, body: 'Empresa inválida', detalhe: 'sem ?empresa=<id> válido na URL' };
+  const { data: segredo, error: e1 } = await db().rpc('segredo_eventos_agenda', { p_empresa_id: empresa });
+  if (e1) return { status: 503, body: 'Indisponível', detalhe: `erro ao ler o segredo: ${e1.message}` };
+  if (!segredo) return { status: 401, body: 'Eventos não configurados', detalhe: 'empresa sem segredo de eventos (Configurações → Integração da agenda)' };
+  if (!assinaturaAgendaValida(rawBody, headers['x-ligasystem-signature'], segredo)) {
+    return { status: 401, body: 'Assinatura inválida', detalhe: 'assinatura não confere ou fora do prazo de 5 min' };
+  }
+  const tipo = String(corpo.event_type ?? '');
+  const eventoId = String(corpo.event_id ?? headers['x-ligasystem-event-id'] ?? '');
+  if (!/^[a-z_]+\.[a-z_]+$/.test(tipo) || tipo.length > 60 || !eventoId || eventoId.length > 80) {
+    return { status: 400, body: 'Evento inválido', detalhe: 'sem event_type ou event_id' };
+  }
+  const dados = corpo.data && typeof corpo.data === 'object' ? corpo.data : {};
+  const telefone = dados.paciente?.telefone ?? dados.telefone ?? null;
+  const mensagem = typeof dados.mensagem_whatsapp === 'string' ? dados.mensagem_whatsapp : null;
+  const { data: resultado, error: e2 } = await db().rpc('receber_evento_agenda', {
+    p_empresa_id: empresa, p_evento_id: eventoId, p_tipo: tipo, p_telefone: telefone ? String(telefone) : null, p_mensagem: mensagem,
+  });
+  // 500 faz o sistema do hospital tentar de novo; o banco deduplica pelo event_id
+  if (e2) return { status: 500, body: 'Erro interno', detalhe: `${tipo}: erro: ${e2.message}`.slice(0, 300) };
+  return { status: 200, body: { ok: true, resultado }, detalhe: `${tipo}: ${resultado}` };
 }
 
 // ===========================================================================
