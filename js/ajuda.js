@@ -79,6 +79,10 @@ const TOPICOS = [
 
 /** O que mudou, da mais nova para a mais antiga. `versao` precisa ser única e crescente. */
 export const NOVIDADES = [
+  { versao: '2026.12.14-1', data: '14/12/2026', titulo: 'Lembrete do dia do sistema do hospital', itens: [
+    'O sistema do hospital pode mandar, horas antes, um <b>lembrete do dia</b> para quem ainda não confirmou. O paciente responde <b>1</b> (confirma) ou <b>2</b> (não vem).',
+    'Se a consulta está ligada ao sistema do hospital, o LigaZap confirma ou cancela sozinho e avisa o sistema; senão, a conversa vai para a equipe com o protocolo.',
+  ] },
   { versao: '2026.12.13-1', data: '13/12/2026', titulo: 'Avisos do sistema do hospital', itens: [
     'Em <b>Configurações → Integração da agenda</b>, o bloco <b>Eventos do sistema do hospital</b> mostra o endereço e gera o segredo para o sistema de agenda avisar o LigaZap.',
     'A mensagem pronta (ex.: autorização pedida ao convênio) sai na conversa do paciente como automática, <b>só com a janela de 24 h aberta</b> e nunca para quem pediu para sair.',

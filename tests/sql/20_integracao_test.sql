@@ -1740,6 +1740,61 @@ select teste.ok('eventos: o registro guarda só o tipo e o resultado (sem telefo
   and not exists (select 1 from public.integracao_eventos_recebidos r where r::text like '%' || substr(:'ev_tel', 4) || '%' or r::text like '%Lembrete%')
   and (select count(*) filter (where resultado = 'enviado') = 1 and count(*) filter (where resultado = 'sem_contato') = 2
               and count(*) filter (where resultado = 'janela_fechada') = 1 from public.integracao_eventos_recebidos where empresa_id = :'emp'));
+-- Lembrete do dia: resposta 1 confirma a consulta ligada; 2 de quem não tem consulta ligada vai para a equipe
+update public.atendimentos set ultima_msg_cliente_em = now() - interval '5 minutes' where id = :'ev_at';
+select (:'at_sol'::jsonb ->> 'consulta_id') as ld_cons \gset
+update public.consultas set externo_id = 'LS-AG-77', contato_id = :'ev_ct', status = 'agendada',
+       inicio = now() + interval '3 hours', fim = now() + interval '3 hours 30 minutes' where id = :'ld_cons';
+select count(*) as ld_ev0 from public.agenda_eventos where consulta_id = :'ld_cons' \gset
+set role service_role;
+select public.receber_evento_agenda(:'emp', 'ev-ld-1', 'appointment.same_day_reminder', :'ev_tel', 'Hoje às 10h. Responda 1 ou 2.',
+  jsonb_build_object('id', 'LS-AG-77', 'protocolo', 'ONC-2026-000077', 'inicio', now() + interval '3 hours')) as ld_r1 \gset
+reset role;
+select teste.ok('lembrete do dia: enviado e ligado à consulta pelo id do sistema do hospital', :'ld_r1' = 'enviado'
+  and exists (select 1 from public.integracao_lembretes_dia where empresa_id = :'emp' and externo_id = 'LS-AG-77'
+                and consulta_id = :'ld_cons' and atendimento_id = :'ev_at' and resposta is null), :'ld_r1');
+insert into public.mensagens (atendimento_id, empresa_id, remetente_tipo, conteudo) values (:'ev_at', :'emp', 'cliente', 'oi, tudo bem?');
+select teste.ok('lembrete do dia: outra resposta não mexe na consulta',
+  (select status = 'agendada' from public.consultas where id = :'ld_cons')
+  and (select resposta is null from public.integracao_lembretes_dia where externo_id = 'LS-AG-77'));
+insert into public.mensagens (atendimento_id, empresa_id, remetente_tipo, conteudo) values (:'ev_at', :'emp', 'cliente', ' 1 ');
+select teste.ok('lembrete do dia: "1" confirma, gera o evento para o conector e responde',
+  (select status = 'confirmada' from public.consultas where id = :'ld_cons')
+  and (select count(*) from public.agenda_eventos where consulta_id = :'ld_cons' and tipo = 'status') >= 1
+  and (select count(*) from public.agenda_eventos where consulta_id = :'ld_cons') = :'ld_ev0'::int + 1
+  and (select resposta = 'confirmou' from public.integracao_lembretes_dia where externo_id = 'LS-AG-77')
+  and exists (select 1 from public.mensagens where atendimento_id = :'ev_at' and conteudo like '✅ Presença confirmada para hoje%'));
+insert into public.mensagens (atendimento_id, empresa_id, remetente_tipo, conteudo) values (:'ev_at', :'emp', 'cliente', '2');
+select teste.ok('lembrete do dia: já respondido, um "2" depois não cancela',
+  (select status = 'confirmada' from public.consultas where id = :'ld_cons'));
+set role service_role;
+select public.receber_evento_agenda(:'emp', 'ev-ld-2', 'appointment.same_day_reminder', :'ev_tel', 'Hoje às 11h. Responda 1 ou 2.',
+  jsonb_build_object('id', 'LS-SEM-LIGACAO', 'protocolo', 'ONC-2026-000078', 'inicio', now() + interval '4 hours')) as ld_r2 \gset
+reset role;
+insert into public.mensagens (atendimento_id, empresa_id, remetente_tipo, conteudo) values (:'ev_at', :'emp', 'cliente', '2');
+select teste.ok('lembrete do dia: sem consulta ligada, "2" vai para a equipe com o resumo e o protocolo',
+  :'ld_r2' = 'enviado' and (select resposta = 'equipe' and consulta_id is null from public.integracao_lembretes_dia where externo_id = 'LS-SEM-LIGACAO')
+  and (select assistente_resumo like 'Lembrete do dia: o paciente avisou que não vem%ONC-2026-000078%' from public.atendimentos where id = :'ev_at'));
+set role service_role;
+select public.receber_evento_agenda(:'emp', 'ev-ld-3', 'appointment.same_day_reminder', :'ev_tel', 'Hoje. Responda 1 ou 2.',
+  jsonb_build_object('id', 'LS-AG-77', 'inicio', now() + interval '3 hours')) as ld_r3 \gset
+reset role;
+update public.consultas set status = 'agendada' where id = :'ld_cons';
+insert into public.mensagens (atendimento_id, empresa_id, remetente_tipo, conteudo) values (:'ev_at', :'emp', 'cliente', '2');
+select teste.ok('lembrete do dia: "2" cancela a consulta ligada com o motivo e gera o evento de cancelamento',
+  (select status = 'cancelada' and cancelamento_motivo like '%lembrete do dia%' from public.consultas where id = :'ld_cons')
+  and exists (select 1 from public.agenda_eventos where consulta_id = :'ld_cons' and tipo = 'cancelada')
+  and (select resposta = 'cancelou' from public.integracao_lembretes_dia where externo_id = 'LS-AG-77'));
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select public.ler_integracao() as integ_ld \gset
+select teste.falha('lembrete do dia: painel não lê a tabela', $$select * from public.integracao_lembretes_dia$$, 'permission denied');
+reset role;
+select teste.ok('lembrete do dia: a tela vê o resumo de 7 dias',
+  (:'integ_ld'::jsonb -> 'lembretes_dia' ->> 'enviados')::int = 2 and (:'integ_ld'::jsonb -> 'lembretes_dia' ->> 'cancelaram')::int = 1
+  and (:'integ_ld'::jsonb -> 'lembretes_dia' ->> 'equipe')::int = 1, :'integ_ld'::jsonb ->> 'lembretes_dia');
+update public.agenda_eventos set processado_em = now() where consulta_id = :'ld_cons' and processado_em is null;
+
 set role service_role;
 select teste.falha('eventos: empresa inexistente é recusada',
   $$select public.receber_evento_agenda(gen_random_uuid(), 'ev-x', 'a.b', '+5511999999999', 'oi')$$, 'Empresa não encontrada');
