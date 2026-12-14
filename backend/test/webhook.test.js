@@ -1043,3 +1043,20 @@ test('eventos da agenda: o lembrete do dia leva ao banco só o id, o protocolo e
   await postarEvento(ev.corpo, ev.assinatura);
   assert.equal(recebido.p_dados, null, 'outros eventos não guardam dados');
 });
+
+test('eventos da agenda: ofertas de vaga levam ao banco o tipo, o id, o prazo e (sobreaviso) o slot_token, sem dados do paciente', async () => {
+  let recebido;
+  db.rpcRespostas = { segredo_eventos_agenda: SEG_EV, receber_evento_agenda: (a) => { recebido = a; return 'enviado'; } };
+  let ev = eventoAgenda({ oferta_id: 'of-1', waitlist_id: 'w-1', responder_ate: '2026-12-15T13:00:00.000Z' }, { event_type: 'waitlist.slot_offered' });
+  await postarEvento(ev.corpo, ev.assinatura);
+  assert.deepEqual(recebido.p_dados, { tipo: 'lista_espera', id: 'of-1', responder_ate: '2026-12-15T13:00:00.000Z', slot_token: null });
+  ev = eventoAgenda({ oferta_id: 'of-2', responder_ate: '2026-12-15T14:00:00.000Z' }, { event_type: 'appointment.earlier_slot_offered' });
+  await postarEvento(ev.corpo, ev.assinatura);
+  assert.equal(recebido.p_dados.tipo, 'antecipacao');
+  ev = eventoAgenda({ sobreaviso_id: 'sb-1', slot_token: 'tok-1', vaga: { inicio: '2026-12-15T15:00:00.000Z' } }, { event_type: 'standby.slot_available' });
+  await postarEvento(ev.corpo, ev.assinatura);
+  assert.deepEqual(recebido.p_dados, { tipo: 'sobreaviso', id: 'sb-1', responder_ate: '2026-12-15T15:00:00.000Z', slot_token: 'tok-1' });
+  ev = eventoAgenda({}, { event_type: 'waitlist.slot_offered' });
+  await postarEvento(ev.corpo, ev.assinatura);
+  assert.equal(recebido.p_dados, null, 'oferta sem id não guarda dados');
+});

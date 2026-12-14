@@ -22,7 +22,7 @@
 import dns from 'node:dns/promises';
 import net from 'node:net';
 
-export const OPERACOES = ['criarAgendamento', 'remarcarAgendamento', 'cancelarAgendamento', 'atualizarStatus', 'enviarPedido',
+export const OPERACOES = ['criarAgendamento', 'remarcarAgendamento', 'cancelarAgendamento', 'atualizarStatus', 'enviarPedido', 'responderOferta',
   'listarEspecialidades', 'listarConvenios', 'listarProfissionais', 'listarGrade', 'listarOcupados'];
 
 const CAMPOS_PADRAO = {
@@ -328,6 +328,57 @@ async function processarEventos(ctx, fuso) {
   return enviados;
 }
 
+// Resposta do paciente ("1" ou "2") à oferta de vaga: leva ao sistema do hospital e devolve ao paciente o resultado.
+// A API responde { resultado, mensagem_whatsapp }; sem "resultado", um 2xx vale como feito. Erro 4xx (exceto 408 e 429)
+// não se repete; os outros tentam de novo em 2, 4, 8, 16 min. Esgotou: o paciente é avisado e a equipe assume.
+const MAX_TENTATIVAS_OFERTA = 5;
+const RESULTADOS_OFERTA = ['aceita', 'recusada', 'encerrada', 'indisponivel', 'nao_autorizado', 'nao_encontrada'];
+const MENSAGEM_OFERTA = {
+  aceita: '✅ Pronto! A vaga é sua. Qualquer dúvida, é só responder aqui.',
+  recusada: 'Tudo bem, registramos a sua resposta.',
+  encerrada: 'Essa vaga não está mais disponível. Se abrir outra, avisamos.',
+  falhou: 'Não conseguimos confirmar a sua resposta agora. A recepção vai falar com você.',
+};
+async function concluirOferta(db, empresaId, id, resultado, mensagem) {
+  const { error } = await db.rpc('concluir_oferta_agenda', { p_empresa_id: empresaId, p_id: id, p_resultado: resultado, p_mensagem: mensagem ?? null });
+  if (error) throw new Error(error.message);
+}
+
+async function processarOfertas(ctx) {
+  const { db, cfg } = ctx;
+  if (!cfg.operacoes.responderOferta) return 0;
+  const agora = Date.now();
+  const { data } = await db.from('integracao_ofertas')
+    .select('id, tipo, externo_id, slot_token, telefone, resposta, tentativas, proxima_tentativa_em')
+    .eq('empresa_id', cfg.empresa_id).is('processado_em', null).lt('tentativas', MAX_TENTATIVAS_OFERTA).order('id').limit(100);
+  let feitas = 0;
+  for (const o of (data ?? []).filter((x) => x.resposta).slice(0, 50)) {
+    if (o.proxima_tentativa_em && new Date(o.proxima_tentativa_em).getTime() > agora) continue;
+    try {
+      const r = await executar(ctx, 'responderOferta', {
+        tipo: o.tipo, id: o.externo_id, oferta_id: o.externo_id, resposta: o.resposta, telefone: o.telefone, slot_token: o.slot_token,
+      });
+      const j = r.json && typeof r.json === 'object' && !Array.isArray(r.json) ? r.json : {};
+      const resultado = RESULTADOS_OFERTA.includes(j.resultado) ? j.resultado : (o.resposta === 'aceitar' ? 'aceita' : 'recusada');
+      const msg = [j.mensagem_whatsapp, j.mensagem].find((m) => typeof m === 'string' && m.trim()) ?? MENSAGEM_OFERTA[resultado] ?? null;
+      await concluirOferta(db, cfg.empresa_id, o.id, resultado, msg);
+      feitas += 1;
+    } catch (e) {
+      const n = (o.tentativas ?? 0) + 1;
+      const definitivo = e.status >= 400 && e.status < 500 && ![408, 429].includes(e.status);
+      if (definitivo || n >= MAX_TENTATIVAS_OFERTA) {
+        await db.from('integracao_ofertas').update({ tentativas: n, erro: String(e.message).slice(0, 300) }).eq('id', o.id);
+        await concluirOferta(db, cfg.empresa_id, o.id, 'falhou', MENSAGEM_OFERTA.falhou);
+      } else {
+        await db.from('integracao_ofertas').update({
+          tentativas: n, erro: String(e.message).slice(0, 300), proxima_tentativa_em: new Date(Date.now() + 2 ** n * 60000).toISOString(),
+        }).eq('id', o.id);
+      }
+    }
+  }
+  return feitas;
+}
+
 async function processarPedidos(ctx, fuso) {
   const { db, cfg } = ctx;
   if (!cfg.operacoes.enviarPedido) return 0;
@@ -435,6 +486,7 @@ export async function sincronizarIntegracoes(db, { empresaId = null, opcoes = {}
     if (cfg.sincronizar_ocupados && (cfg.sincronizar_ja || vencido(cfg.ocupados_em, 5))) r.ocupados = await sincronizarOcupados(ctx, fuso);
     r.eventos = await processarEventos(ctx, fuso);
     r.pedidos = await processarPedidos(ctx, fuso);
+    r.ofertas = await processarOfertas(ctx);
     r.erros = ctx.erros.length;
     await db.from('integracoes_api').update({
       sincronizar_ja: false,

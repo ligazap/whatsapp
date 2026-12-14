@@ -1795,6 +1795,66 @@ select teste.ok('lembrete do dia: a tela vê o resumo de 7 dias',
   and (:'integ_ld'::jsonb -> 'lembretes_dia' ->> 'equipe')::int = 1, :'integ_ld'::jsonb ->> 'lembretes_dia');
 update public.agenda_eventos set processado_em = now() where consulta_id = :'ld_cons' and processado_em is null;
 
+-- Ofertas de vaga do sistema do hospital: "1" aceita, "2" recusa
+set role service_role;
+select public.receber_evento_agenda(:'emp', 'ev-of-1', 'waitlist.slot_offered', :'ev_tel', 'Vaga para você. Responda 1 ou 2.',
+  jsonb_build_object('tipo', 'lista_espera', 'id', 'OF-1', 'responder_ate', now() + interval '1 hour')) as of_r1 \gset
+reset role;
+select teste.ok('ofertas: enviada e guardada esperando 1 ou 2, com o telefone do contato', :'of_r1' = 'enviado'
+  and exists (select 1 from public.integracao_ofertas where empresa_id = :'emp' and externo_id = 'OF-1' and tipo = 'lista_espera'
+                and atendimento_id = :'ev_at' and resposta is null and telefone ~ '^\+55' and responder_ate > now()), :'of_r1');
+insert into public.mensagens (atendimento_id, empresa_id, remetente_tipo, conteudo) values (:'ev_at', :'emp', 'cliente', '1');
+select teste.ok('ofertas: sem a operação responderOferta no conector, "1" vai para a equipe com o resumo',
+  (select resposta = 'aceitar' and resultado = 'equipe' and processado_em is not null from public.integracao_ofertas where externo_id = 'OF-1')
+  and (select assistente_resumo like 'Oferta de vaga da lista de espera: o paciente respondeu 1%' from public.atendimentos where id = :'ev_at')
+  and exists (select 1 from public.mensagens where atendimento_id = :'ev_at' and conteudo like '✅ Obrigado! Avisamos a recepção%'));
+update public.integracoes_api set operacoes = operacoes || '{"responderOferta": {"metodo": "POST", "caminho": "/ofertas/responder"}}'
+ where empresa_id = :'emp';
+set role service_role;
+select public.receber_evento_agenda(:'emp', 'ev-of-2', 'appointment.earlier_slot_offered', :'ev_tel', 'Vaga mais cedo. Responda 1 ou 2.',
+  jsonb_build_object('tipo', 'antecipacao', 'id', 'OF-2', 'responder_ate', now() + interval '1 hour')) as of_r2 \gset
+select public.receber_evento_agenda(:'emp', 'ev-of-3', 'standby.slot_available', :'ev_tel', 'Vaga hoje. Responda 1.',
+  jsonb_build_object('tipo', 'sobreaviso', 'id', 'OF-3', 'slot_token', 'tok-123', 'responder_ate', now() - interval '1 minute')) as of_r3 \gset
+select public.receber_evento_agenda(:'emp', 'ev-of-x', 'appointment.reminder', :'ev_tel', 'Lembrete.',
+  jsonb_build_object('tipo', 'lista_espera', 'id', 'OF-X')) as of_rx \gset
+reset role;
+insert into public.mensagens (atendimento_id, empresa_id, remetente_tipo, conteudo) values (:'ev_at', :'emp', 'cliente', ' 2');
+select teste.ok('ofertas: com a operação, "2" fica para o backend na oferta em prazo (a vencida não conta; outro evento não vira oferta)',
+  (select resposta = 'recusar' and resultado is null and processado_em is null from public.integracao_ofertas where externo_id = 'OF-2')
+  and (select resposta is null and slot_token = 'tok-123' from public.integracao_ofertas where externo_id = 'OF-3')
+  and not exists (select 1 from public.integracao_ofertas where externo_id = 'OF-X'));
+select id as of2_id from public.integracao_ofertas where externo_id = 'OF-2' \gset
+select count(*) as of_msgs0 from public.mensagens where atendimento_id = :'ev_at' \gset
+set role service_role;
+select public.concluir_oferta_agenda(:'emp', :of2_id, 'recusada', 'Tudo bem, você mantém o seu horário.') as of_c1 \gset
+select public.concluir_oferta_agenda(:'emp', :of2_id, 'aceita', 'Outra resposta') as of_c2 \gset
+select teste.falha('ofertas: resultado inválido é recusado', $$select public.concluir_oferta_agenda(gen_random_uuid(), 1, 'talvez', null)$$, 'Resultado inválido');
+reset role;
+select teste.ok('ofertas: o backend conclui uma vez, com a mensagem do hospital ao paciente',
+  :'of_c1'::boolean and not :'of_c2'::boolean
+  and (select resultado = 'recusada' and processado_em is not null from public.integracao_ofertas where id = :of2_id)
+  and exists (select 1 from public.mensagens where atendimento_id = :'ev_at' and conteudo = 'Tudo bem, você mantém o seu horário.')
+  and not exists (select 1 from public.mensagens where atendimento_id = :'ev_at' and conteudo = 'Outra resposta'));
+set role service_role;
+select public.receber_evento_agenda(:'emp', 'ev-of-4', 'waitlist.slot_offered', :'ev_tel', 'Outra vaga. Responda 1 ou 2.',
+  jsonb_build_object('tipo', 'lista_espera', 'id', 'OF-4', 'responder_ate', now() + interval '1 hour')) as of_r4 \gset
+reset role;
+insert into public.mensagens (atendimento_id, empresa_id, remetente_tipo, conteudo) values (:'ev_at', :'emp', 'cliente', '1');
+select id as of4_id from public.integracao_ofertas where externo_id = 'OF-4' \gset
+select teste.ok('ofertas: "1" com a operação avisa que está confirmando',
+  (select resposta = 'aceitar' from public.integracao_ofertas where id = :of4_id)
+  and exists (select 1 from public.mensagens where atendimento_id = :'ev_at' and conteudo like '⏳ Recebemos o seu "1"%'));
+set role service_role;
+select public.concluir_oferta_agenda(:'emp', :of4_id, 'falhou', 'Não conseguimos confirmar agora.') as of_c4 \gset
+reset role;
+select teste.ok('ofertas: não confirmada no hospital, a equipe recebe o resumo',
+  :'of_c4'::boolean and (select assistente_resumo like 'Oferta de vaga: a resposta 1 (quer a vaga) não foi confirmada%(falhou)%' from public.atendimentos where id = :'ev_at'));
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select teste.falha('ofertas: painel não lê a tabela', $$select * from public.integracao_ofertas$$, 'permission denied');
+select teste.falha('ofertas: painel não conclui oferta', $$select public.concluir_oferta_agenda(gen_random_uuid(), 1, 'aceita', null)$$, 'permission denied');
+reset role;
+
 set role service_role;
 select teste.falha('eventos: empresa inexistente é recusada',
   $$select public.receber_evento_agenda(gen_random_uuid(), 'ev-x', 'a.b', '+5511999999999', 'oi')$$, 'Empresa não encontrada');
@@ -1824,6 +1884,11 @@ select teste.ok('conector: evento novo pede uma rodada', privado.fn_ha_integraca
 update public.agenda_eventos set tentativas = 1, proxima_tentativa_em = now() + interval '5 minutes' where id = :'ev_novo';
 select teste.ok('conector: espera a hora da nova tentativa', not privado.fn_ha_integracao_pendente());
 update public.agenda_eventos set processado_em = now() where id = :'ev_novo';
+update public.integracao_ofertas set resposta = 'aceitar', respondido_em = now() where externo_id = 'OF-3';
+select teste.ok('conector: resposta a uma oferta pede uma rodada', privado.fn_ha_integracao_pendente());
+update public.integracao_ofertas set tentativas = 1, proxima_tentativa_em = now() + interval '5 minutes' where externo_id = 'OF-3';
+select teste.ok('conector: a resposta à oferta espera a nova tentativa', not privado.fn_ha_integracao_pendente());
+update public.integracao_ofertas set resultado = 'falhou', processado_em = now() where externo_id = 'OF-3';
 
 -- Catálogo do sistema do hospital
 select public.integracao_aplicar_catalogo(:'emp', 'especialidades',

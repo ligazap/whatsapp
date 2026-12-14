@@ -1331,6 +1331,35 @@ create table if not exists public.integracao_lembretes_dia (
 create index if not exists integracao_lembretes_dia_at_idx on public.integracao_lembretes_dia (atendimento_id) where resposta is null;
 create index if not exists integracao_lembretes_dia_consulta_idx on public.integracao_lembretes_dia (consulta_id);
 
+-- Ofertas de vaga do sistema do hospital (waitlist.slot_offered, appointment.earlier_slot_offered, standby.slot_available):
+-- a conversa espera "1" (aceitar) ou "2" (recusar) até o prazo da oferta (no máximo 24 h). Com a operação responderOferta
+-- do conector, o backend leva a resposta ao sistema do hospital e devolve ao paciente a mensagem do resultado; sem ela,
+-- vai para a equipe. Só o banco e o backend gravam. 30 dias.
+create table if not exists public.integracao_ofertas (
+  id                   bigint generated always as identity primary key,
+  empresa_id           uuid not null references public.empresas (id) on delete cascade,
+  atendimento_id       uuid not null references public.atendimentos (id) on delete cascade,
+  tipo                 text not null check (tipo in ('lista_espera', 'antecipacao', 'sobreaviso')),
+  externo_id           text not null check (char_length(externo_id) between 1 and 100),
+  slot_token           text check (slot_token is null or char_length(slot_token) <= 2000),
+  telefone             text not null check (telefone ~ '^\+[0-9]{10,15}$'),
+  responder_ate        timestamptz,
+  enviado_em           timestamptz not null default now(),
+  resposta             text check (resposta is null or resposta in ('aceitar', 'recusar')),
+  respondido_em        timestamptz,
+  resultado            text check (resultado is null or resultado in ('aceita', 'recusada', 'encerrada', 'indisponivel',
+                         'nao_autorizado', 'nao_encontrada', 'equipe', 'falhou')),
+  processado_em        timestamptz,
+  tentativas           smallint not null default 0,
+  proxima_tentativa_em timestamptz,
+  erro                 text check (erro is null or char_length(erro) <= 300),
+  unique (empresa_id, tipo, externo_id),
+  check ((resposta is null) = (respondido_em is null)),
+  check (processado_em is null or (resposta is not null and resultado is not null))
+);
+create index if not exists integracao_ofertas_at_idx on public.integracao_ofertas (atendimento_id);
+create index if not exists integracao_ofertas_pendentes_idx on public.integracao_ofertas (empresa_id) where resposta is not null and processado_em is null;
+
 -- Diário das chamadas do conector: só operação, situação HTTP, tempo e um resumo do erro. Nunca dados do paciente. 30 dias.
 create table if not exists public.integracao_registros (
   id          bigint generated always as identity primary key,
@@ -3146,6 +3175,10 @@ begin
   if new.remetente_tipo = 'cliente' and privado.fn_processar_lembrete(new.atendimento_id, new.dados, new.id) then
     return new;
   end if;
+  -- Resposta 1/2 à oferta de vaga do sistema do hospital (lista de espera, antecipação, sobreaviso)
+  if new.remetente_tipo = 'cliente' and privado.fn_processar_oferta(new.atendimento_id, v_txt) then
+    return new;
+  end if;
   -- Resposta 1/2 ao lembrete do dia do sistema do hospital
   if new.remetente_tipo = 'cliente' and privado.fn_processar_lembrete_dia(new.atendimento_id, v_txt) then
     return new;
@@ -4611,6 +4644,7 @@ begin
   delete from public.integracao_registros where criado_em < now() - interval '30 days';
   delete from public.integracao_eventos_recebidos where recebido_em < now() - interval '30 days';
   delete from public.integracao_lembretes_dia where enviado_em < now() - interval '30 days';
+  delete from public.integracao_ofertas where enviado_em < now() - interval '30 days';
   delete from public.solicitacoes_agendamento where status <> 'pendente' and coalesce(atendido_em, criado_em) < now() - interval '1 year';
 end $$;
 
@@ -5474,7 +5508,7 @@ alter table public.integracoes_api add column if not exists ativado_em timestamp
 -- Operações que o conector entende (ver docs/INTEGRACAO-AGENDA.md, seção "Conector sem código")
 create or replace function privado.fn_integracao_operacoes()
 returns text[] language sql immutable set search_path = '' as $$
-  select array['criarAgendamento', 'remarcarAgendamento', 'cancelarAgendamento', 'atualizarStatus', 'enviarPedido',
+  select array['criarAgendamento', 'remarcarAgendamento', 'cancelarAgendamento', 'atualizarStatus', 'enviarPedido', 'responderOferta',
                'listarEspecialidades', 'listarConvenios', 'listarProfissionais', 'listarGrade', 'listarOcupados']
 $$;
 
@@ -5655,6 +5689,7 @@ returns text language plpgsql security definer set search_path = '' as $$
 declare
   v_d    text := regexp_replace(coalesce(p_telefone, ''), '\D', '', 'g');
   v_num  text; v_vars text[]; v_c public.contatos; v_at uuid; v_res text; v_id bigint; v_ext text; v_ini timestamptz;
+  v_tof  text; v_ate timestamptz;
 begin
   if p_empresa_id is null or not exists (select 1 from public.empresas where id = p_empresa_id) then
     raise exception 'Empresa não encontrada.' using errcode = '22023';
@@ -5702,7 +5737,105 @@ begin
        set atendimento_id = excluded.atendimento_id, consulta_id = excluded.consulta_id, inicio = excluded.inicio,
            enviado_em = now(), resposta = null, respondido_em = null;
   end if;
+  -- Oferta de vaga: a conversa passa a esperar 1 (aceitar) ou 2 (recusar) até o prazo (ver fn_processar_oferta)
+  v_tof := p_dados ->> 'tipo';
+  if v_res = 'enviado' and p_tipo in ('waitlist.slot_offered', 'appointment.earlier_slot_offered', 'standby.slot_available')
+     and v_tof in ('lista_espera', 'antecipacao', 'sobreaviso') and v_ext <> '' then
+    if coalesce(p_dados ->> 'responder_ate', '') ~ '^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}' then
+      begin v_ate := (p_dados ->> 'responder_ate')::timestamptz; exception when others then v_ate := null; end;
+    end if;
+    insert into public.integracao_ofertas (empresa_id, atendimento_id, tipo, externo_id, slot_token, telefone, responder_ate)
+    values (p_empresa_id, v_at, v_tof, v_ext, left(nullif(p_dados ->> 'slot_token', ''), 2000), '+' || v_d,
+            least(coalesce(v_ate, now() + interval '24 hours'), now() + interval '24 hours'))
+    on conflict (empresa_id, tipo, externo_id) do update
+       set atendimento_id = excluded.atendimento_id, slot_token = excluded.slot_token, telefone = excluded.telefone,
+           responder_ate = excluded.responder_ate, enviado_em = now(), resposta = null, respondido_em = null, resultado = null,
+           processado_em = null, tentativas = 0, proxima_tentativa_em = null, erro = null;
+  end if;
   return v_res;
+end $$;
+
+-- Resposta à oferta de vaga: "1" aceita, "2" recusa. true = tratado (não segue para assistente/menu/fila). Com a operação
+-- responderOferta do conector, o backend leva a resposta ao sistema do hospital e responde ao paciente com o resultado
+-- (public.concluir_oferta_agenda); sem ela, a equipe recebe a conversa com o resumo. Um lembrete do dia mais novo
+-- que a oferta tem a vez.
+create or replace function privado.fn_processar_oferta(p_atendimento_id uuid, p_texto text)
+returns boolean language plpgsql security definer set search_path = '' as $$
+declare
+  v_n    int := case when coalesce(p_texto, '') ~ '^\s*1\s*$' then 1 when coalesce(p_texto, '') ~ '^\s*2\s*$' then 2 end;
+  v_o    public.integracao_ofertas;
+  v_emp  public.empresas;
+  v_api  boolean;
+  v_nome text;
+begin
+  if v_n is null then return false; end if;
+  select * into v_o from public.integracao_ofertas
+   where atendimento_id = p_atendimento_id and resposta is null and enviado_em > now() - interval '24 hours'
+     and (responder_ate is null or responder_ate > now())
+   order by enviado_em desc limit 1 for update;
+  if not found then return false; end if;
+  if exists (select 1 from public.integracao_lembretes_dia l
+              where l.atendimento_id = p_atendimento_id and l.resposta is null and l.enviado_em > v_o.enviado_em
+                and l.enviado_em > now() - interval '12 hours' and (l.inicio is null or l.inicio > now())) then
+    return false;
+  end if;
+  select * into v_emp from public.empresas where id = v_o.empresa_id;
+  select coalesce(i.ativo and i.base_url is not null and i.operacoes ? 'responderOferta', false) into v_api
+    from public.integracoes_api i where i.empresa_id = v_o.empresa_id;
+  v_nome := case v_o.tipo when 'lista_espera' then 'vaga da lista de espera' when 'antecipacao' then 'vaga mais cedo' else 'vaga de hoje (sobreaviso)' end;
+  if coalesce(v_api, false) then
+    update public.integracao_ofertas set resposta = case v_n when 1 then 'aceitar' else 'recusar' end, respondido_em = now() where id = v_o.id;
+    perform privado.fn_registrar_sistema(p_atendimento_id, 'Oferta de ' || v_nome || ': o paciente respondeu ' || v_n ||
+      case v_n when 1 then ' (quer a vaga)' else ' (recusou)' end || '. Enviando ao sistema do hospital.');
+    if v_n = 1 then
+      perform privado.fn_enviar_automatica(p_atendimento_id, '⏳ Recebemos o seu "1". Estamos confirmando a vaga e já respondemos aqui.', null::public.usuarios);
+    end if;
+    return true;
+  end if;
+  -- Sem a operação no conector: a equipe registra no sistema do hospital
+  update public.integracao_ofertas set resposta = case v_n when 1 then 'aceitar' else 'recusar' end, respondido_em = now(),
+         resultado = 'equipe', processado_em = now() where id = v_o.id;
+  perform privado.fn_registrar_sistema(p_atendimento_id, 'Oferta de ' || v_nome || ': o paciente ' ||
+    case v_n when 1 then 'quer a vaga' else 'recusou' end || '. Registre no sistema do hospital.');
+  update public.atendimentos set
+         assistente_resumo = left('Oferta de ' || v_nome || ': o paciente ' || case v_n when 1 then 'respondeu 1 e quer a vaga'
+           else 'respondeu 2 e recusou' end || '. Registre no sistema do hospital.', 2000),
+         departamento_id = coalesce(departamento_id, v_emp.assistente_departamento_id)
+   where id = p_atendimento_id;
+  perform privado.fn_enviar_automatica(p_atendimento_id, case v_n when 1 then '✅ Obrigado! Avisamos a recepção, que vai confirmar a vaga com você.'
+    else 'Tudo bem, avisamos a recepção. Obrigado por responder.' end, null::public.usuarios);
+  return false;    -- segue para a fila da equipe
+end $$;
+
+-- Para o BACKEND: o resultado da resposta à oferta no sistema do hospital. Grava, responde ao paciente com a mensagem do
+-- hospital e registra na conversa; se não deu certo, deixa o resumo para a equipe. Idempotente (só a primeira vale).
+create or replace function public.concluir_oferta_agenda(p_empresa_id uuid, p_id bigint, p_resultado text, p_mensagem text)
+returns boolean language plpgsql security definer set search_path = '' as $$
+declare
+  v_o   public.integracao_ofertas;
+  v_emp public.empresas;
+  v_ok  boolean := p_resultado in ('aceita', 'recusada', 'encerrada');
+begin
+  if p_resultado is null or p_resultado not in ('aceita', 'recusada', 'encerrada', 'indisponivel', 'nao_autorizado', 'nao_encontrada', 'falhou') then
+    raise exception 'Resultado inválido.' using errcode = '22023';
+  end if;
+  update public.integracao_ofertas set resultado = p_resultado, processado_em = now(), erro = null, proxima_tentativa_em = null
+   where id = p_id and empresa_id = p_empresa_id and resposta is not null and processado_em is null
+  returning * into v_o;
+  if not found then return false; end if;
+  if btrim(coalesce(p_mensagem, '')) <> '' then
+    perform privado.fn_enviar_automatica(v_o.atendimento_id, left(p_mensagem, 4096), null::public.usuarios);
+  end if;
+  perform privado.fn_registrar_sistema(v_o.atendimento_id, 'Oferta de vaga: resultado no sistema do hospital = ' || p_resultado || '.');
+  if not v_ok then
+    select * into v_emp from public.empresas where id = v_o.empresa_id;
+    update public.atendimentos set
+           assistente_resumo = left('Oferta de vaga: a resposta ' || case v_o.resposta when 'aceitar' then '1 (quer a vaga)' else '2 (recusou)' end ||
+             ' não foi confirmada pelo sistema do hospital (' || p_resultado || '). Fale com o paciente.', 2000),
+           departamento_id = coalesce(departamento_id, v_emp.assistente_departamento_id)
+     where id = v_o.atendimento_id;
+  end if;
+  return true;
 end $$;
 
 -- Resposta ao lembrete do dia: "1" confirma, "2" avisa que não vem. true = tratado (não segue para assistente/menu/fila).
@@ -5774,7 +5907,10 @@ returns boolean language sql stable security definer set search_path = '' as $$
       or exists (select 1 from public.agenda_eventos e where e.empresa_id = i.empresa_id and e.processado_em is null
                  and e.criado_em >= i.ativado_em and e.tentativas < 10 and coalesce(e.proxima_tentativa_em, '-infinity') <= now())
       or (i.operacoes ? 'enviarPedido' and exists (select 1 from public.solicitacoes_agendamento s where s.empresa_id = i.empresa_id
-                 and s.integracao_enviado_em is null and s.criado_em >= i.ativado_em and s.integracao_tentativas < 10))))
+                 and s.integracao_enviado_em is null and s.criado_em >= i.ativado_em and s.integracao_tentativas < 10))
+      or (i.operacoes ? 'responderOferta' and exists (select 1 from public.integracao_ofertas o where o.empresa_id = i.empresa_id
+                 and o.resposta is not null and o.processado_em is null and o.tentativas < 5
+                 and coalesce(o.proxima_tentativa_em, '-infinity') <= now()))))
 $$;
 
 -- Para o BACKEND: catálogo vindo do sistema do hospital. Liga por externo_id (ou pelo mesmo nome, na primeira vez),
@@ -7596,6 +7732,8 @@ revoke all on function public.segredo_eventos_agenda(uuid), public.receber_event
   from public, anon, authenticated;
 grant execute on function public.segredo_eventos_agenda(uuid), public.receber_evento_agenda(uuid, text, text, text, text, jsonb)
   to service_role;
+revoke all on function public.concluir_oferta_agenda(uuid, bigint, text, text) from public, anon, authenticated;
+grant execute on function public.concluir_oferta_agenda(uuid, bigint, text, text) to service_role;
 revoke all on function public.segredo_integracao(uuid), public.integracao_aplicar_catalogo(uuid, text, jsonb),
   public.integracao_aplicar_ocupados(uuid, timestamptz, timestamptz, jsonb), public.integracao_aplicar_grade(uuid, jsonb)
   from public, anon, authenticated;
@@ -7644,6 +7782,7 @@ alter table public.integracoes_api       enable row level security;  -- sem pol�
 alter table public.integracao_registros  enable row level security;  -- sem políticas: só pela RPC ler_integracao
 alter table public.integracao_eventos_recebidos enable row level security;  -- sem políticas: só o backend (RPC) e o resumo de ler_integracao
 alter table public.integracao_lembretes_dia enable row level security;  -- sem políticas: só o banco (RPC e gatilho) e o resumo de ler_integracao
+alter table public.integracao_ofertas enable row level security;        -- sem políticas: só o banco (RPC e gatilho) e o backend
 alter table public.pausas_dispensas      enable row level security;
 alter table public.pausas_adiamentos     enable row level security;
 alter table public.agentes_pausa         enable row level security;
