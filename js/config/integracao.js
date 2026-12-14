@@ -94,6 +94,7 @@ function preencher(d) {
   renderizarSituacao(d);
   renderizarTeste(d.teste);
   renderizarRegistros(d.registros ?? []);
+  renderizarEventos(d);
   const salvas = LEITURAS.filter(([op]) => d.operacoes?.[op]);
   $('int-testar-op').innerHTML = salvas.length
     ? salvas.map(([op, nome]) => `<option value="${op}">${nome} (${op})</option>`).join('')
@@ -113,6 +114,40 @@ function renderizarSituacao(d) {
   ];
   if (d.ultimo_erro) linhas.push(['Último erro', `${escaparHtml(d.ultimo_erro)} <small class="text-suave">(${data(d.ultimo_erro_em)})</small>`]);
   $('int-situacao').innerHTML = linhas.map(([t, v]) => `<div><dt>${t}</dt><dd>${v}</dd></div>`).join('');
+}
+
+// Eventos que o sistema do hospital manda para cá (backend: receberEventoAgenda; banco: receber_evento_agenda)
+const URL_EVENTOS = 'https://whatsapp-ligazap.vercel.app/api/webhook';
+const RESULTADOS_EVENTO = [['enviado', 'enviados'], ['janela_fechada', 'com a janela de 24 h fechada'], ['sem_contato', 'sem contato com esse telefone'],
+  ['opt_out', 'de quem pediu para sair'], ['sem_mensagem', 'sem mensagem para o paciente']];
+function renderizarEventos(d) {
+  $('int-ev-url').textContent = `${URL_EVENTOS}?empresa=${d.empresa_id}`;
+  $('int-ev-situacao').innerHTML = d.tem_segredo_eventos
+    ? `${ic('cadeado', 'ic-tom')} Segredo guardado${d.segredo_eventos_em ? ` em ${escaparHtml(formatarDataHora(d.segredo_eventos_em))}` : ''}`
+    : `${ic('alerta', 'ic-so')} Sem segredo: os eventos são recusados`;
+  $('int-ev-gerar').textContent = d.tem_segredo_eventos ? 'Gerar outro segredo' : 'Gerar segredo';
+  $('int-ev-remover').classList.toggle('hidden', !d.tem_segredo_eventos);
+  const r = d.eventos_recebidos ?? {};
+  const partes = RESULTADOS_EVENTO.filter(([k]) => r[k]).map(([k, txt]) => `${Number(r[k])} ${txt}`);
+  $('int-ev-resumo').textContent = partes.length ? `Últimos 7 dias: ${partes.join(' · ')}.` : 'Nenhum evento recebido nos últimos 7 dias.';
+}
+
+async function gerarSegredoEventos() {
+  if (atual?.tem_segredo_eventos && !(await confirmar('Gerar outro segredo?\n\nO sistema do hospital precisa receber o novo; até lá, os eventos são recusados.', { ok: 'Gerar' }))) return;
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  const segredo = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  const { error } = await supabase.rpc('definir_segredo_eventos_agenda', { p_segredo: segredo });
+  if (error) return toast(error.message, 'erro');
+  await perguntar('Segredo dos eventos\n\nCopie agora e cadastre no sistema do hospital, junto com o endereço. Ele não aparece de novo.',
+    { valor: segredo, ok: 'Copiei' });
+  await recarregar();
+}
+
+async function removerSegredoEventos() {
+  if (!(await confirmar('Remover o segredo dos eventos?\n\nOs eventos do sistema do hospital passam a ser recusados.', { ok: 'Remover', perigo: true }))) return;
+  const { error } = await supabase.rpc('definir_segredo_eventos_agenda', { p_segredo: '' });
+  if (error) return toast(error.message, 'erro');
+  await recarregar();
 }
 
 function renderizarTeste(t) {
@@ -252,6 +287,11 @@ export async function carregar() {
     aoClicar('btn-salvar-integracao', salvar);
     aoClicar('int-segredo', definirSegredo, null);
     aoClicar('int-segredo-remover', removerSegredo, null);
+    aoClicar('int-ev-gerar', gerarSegredoEventos, null);
+    aoClicar('int-ev-remover', removerSegredoEventos, null);
+    $('int-ev-copiar').addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText($('int-ev-url').textContent); toast('Endereço copiado.', 'sucesso'); } catch { toast('Não foi possível copiar.', 'aviso'); }
+    });
     aoClicar('int-testar', testar, 'Testando…');
     aoClicar('int-sincronizar', sincronizar, 'Sincronizando…');
     $('int-exemplo').addEventListener('click', inserirExemplo);

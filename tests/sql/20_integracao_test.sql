@@ -1680,6 +1680,81 @@ select teste.ok('conector: salvar de novo mantém a data em que foi ligado e tro
   and public.segredo_integracao(:'emp') = 'outra-chave-123'
   and (select count(*) = 1 from vault.secrets where name = 'ligazap_integracao_' || :'emp'));
 
+-- ---------------------------------------------------------------- Eventos do sistema do hospital (webhook assinado)
+update public.usuarios set funcao = 'atendente' where email = 'sergio@loja-a.com';
+select set_config('request.jwt.claim.sub', teste.uid('sergio@loja-a.com'), false);
+set role authenticated;
+select teste.falha('eventos: só admin define o segredo', $$select public.definir_segredo_eventos_agenda('segredo-com-mais-de-16')$$, 'administradores');
+select teste.falha('eventos: painel não lê o segredo', format($$select public.segredo_eventos_agenda(%L)$$, :'emp'), 'permission denied');
+select teste.falha('eventos: painel não recebe evento', format($$select public.receber_evento_agenda(%L, 'x', 'a.b', '+5511999999999', 'oi')$$, :'emp'), 'permission denied');
+select teste.falha('eventos: painel não lê os eventos recebidos', $$select * from public.integracao_eventos_recebidos$$, 'permission denied');
+reset role;
+update public.usuarios set funcao = :'f_sergio_int' where email = 'sergio@loja-a.com';
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select teste.falha('eventos: segredo curto é recusado', $$select public.definir_segredo_eventos_agenda('curto')$$, '16 caracteres');
+select public.definir_segredo_eventos_agenda('segredo-dos-eventos-123');
+select public.ler_integracao() as integ_ev \gset
+reset role;
+select teste.ok('eventos: a tela mostra que há segredo, nunca o valor; o segredo fica no Vault',
+  (:'integ_ev'::jsonb ->> 'tem_segredo_eventos')::boolean and :'integ_ev' not like '%segredo-dos-eventos%'
+  and public.segredo_eventos_agenda(:'emp') = 'segredo-dos-eventos-123'
+  and public.segredo_integracao(:'emp') = 'outra-chave-123'
+  and not exists (select 1 from public.config_registros where alteracoes::text like '%segredo-dos-eventos%'));
+
+select a.id as ev_at, a.contato_id as ev_ct, '+' || c.ddi || c.numero_telefone as ev_tel
+  from public.atendimentos a join public.contatos c on c.id = a.contato_id
+ where a.empresa_id = :'emp' and c.ddi = '55' order by a.criado_em desc limit 1 \gset
+update public.atendimentos set ultima_msg_cliente_em = now() - interval '2 days' where contato_id = :'ev_ct';
+update public.atendimentos set ultima_msg_cliente_em = now() - interval '5 minutes' where id = :'ev_at';
+select count(*) as ev_msgs0 from public.mensagens where atendimento_id = :'ev_at' \gset
+set role service_role;
+select public.receber_evento_agenda(:'emp', 'ev-1', 'appointment.authorization_requested', :'ev_tel', 'Pedimos ao convênio a autorização.') as ev_r1 \gset
+select public.receber_evento_agenda(:'emp', 'ev-1', 'appointment.authorization_requested', :'ev_tel', 'Pedimos ao convênio a autorização.') as ev_r1b \gset
+select public.receber_evento_agenda(:'emp', 'ev-2', 'patient.deceased', :'ev_tel', null) as ev_r2 \gset
+select public.receber_evento_agenda(:'emp', 'ev-3', 'appointment.reminder', '+5599988887777', 'Lembrete') as ev_r3 \gset
+select public.receber_evento_agenda(:'emp', 'ev-4', 'appointment.reminder', '+1 555 0100', 'Lembrete') as ev_r4 \gset
+reset role;
+select teste.ok('eventos: com a janela de 24 h aberta, a mensagem sai como automática na conversa', :'ev_r1' = 'enviado'
+  and (select count(*) from public.mensagens where atendimento_id = :'ev_at') = :'ev_msgs0'::int + 1
+  and exists (select 1 from public.mensagens where atendimento_id = :'ev_at' and remetente_nome = 'Automático'
+                and conteudo = 'Pedimos ao convênio a autorização.' and status_leitura = 'pendente'), :'ev_r1');
+select teste.ok('eventos: o mesmo evento de novo não manda outra mensagem', :'ev_r1b' = 'duplicado'
+  and (select count(*) from public.mensagens where atendimento_id = :'ev_at') = :'ev_msgs0'::int + 1);
+select teste.ok('eventos: sem mensagem, telefone desconhecido ou de fora do Brasil só registram',
+  :'ev_r2' = 'sem_mensagem' and :'ev_r3' = 'sem_contato' and :'ev_r4' = 'sem_contato');
+update public.atendimentos set ultima_msg_cliente_em = now() - interval '25 hours' where id = :'ev_at';
+update public.contatos set opt_out_em = now() where id = :'ev_ct';
+set role service_role;
+select public.receber_evento_agenda(:'emp', 'ev-5', 'appointment.reminder', :'ev_tel', 'Lembrete') as ev_r5 \gset
+reset role;
+update public.contatos set opt_out_em = null where id = :'ev_ct';
+set role service_role;
+select public.receber_evento_agenda(:'emp', 'ev-6', 'appointment.reminder', :'ev_tel', 'Lembrete') as ev_r6 \gset
+reset role;
+select teste.ok('eventos: quem saiu (opt-out) não recebe; janela fechada (texto livre seria recusado pela Meta) só registra',
+  :'ev_r5' = 'opt_out' and :'ev_r6' = 'janela_fechada'
+  and (select count(*) from public.mensagens where atendimento_id = :'ev_at') = :'ev_msgs0'::int + 1);
+select teste.ok('eventos: o registro guarda só o tipo e o resultado (sem telefone nem texto) e a tela vê o resumo',
+  (select count(*) = 6 from public.integracao_eventos_recebidos where empresa_id = :'emp')
+  and not exists (select 1 from public.integracao_eventos_recebidos r where r::text like '%' || substr(:'ev_tel', 4) || '%' or r::text like '%Lembrete%')
+  and (select count(*) filter (where resultado = 'enviado') = 1 and count(*) filter (where resultado = 'sem_contato') = 2
+              and count(*) filter (where resultado = 'janela_fechada') = 1 from public.integracao_eventos_recebidos where empresa_id = :'emp'));
+set role service_role;
+select teste.falha('eventos: empresa inexistente é recusada',
+  $$select public.receber_evento_agenda(gen_random_uuid(), 'ev-x', 'a.b', '+5511999999999', 'oi')$$, 'Empresa não encontrada');
+reset role;
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select public.definir_segredo_eventos_agenda('');
+reset role;
+select teste.ok('eventos: remover o segredo apaga do Vault e o backend passa a recusar',
+  public.segredo_eventos_agenda(:'emp') is null and not exists (select 1 from vault.secrets where name = 'ligazap_eventos_agenda_' || :'emp'));
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select public.definir_segredo_eventos_agenda('segredo-dos-eventos-123');
+reset role;
+
 -- Há trabalho? (o pg_cron só chama o backend quando sim)
 select teste.ok('conector: pg_cron agendado', exists (select 1 from cron.job where jobname = 'ligazap-integracoes'));
 select teste.ok('conector: horários ocupados nunca sincronizados = há trabalho', privado.fn_ha_integracao_pendente());

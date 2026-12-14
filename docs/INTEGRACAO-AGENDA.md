@@ -200,6 +200,33 @@ não segue redirecionamento; tempo máximo de 3 a 20 s; resposta de até 1 MB. O
 
 ---
 
+## 4B. Eventos do sistema do hospital (webhook de entrada)
+
+O caminho inverso do conector: o sistema de agenda avisa o LigaZap do que acontece lá (autorização pedida ao convênio,
+comprovante, convite de mutirão, retorno a marcar…) com o texto pronto para o paciente. O LigaSystem já manda neste formato.
+
+**Configurar (admin):** Configurações → Integração da agenda → *Eventos do sistema do hospital*: copie o endereço
+(`https://whatsapp-ligazap.vercel.app/api/webhook?empresa=<id da empresa>`) e gere o segredo (mostrado uma vez só; fica no
+Vault). Cadastre os dois no sistema do hospital (no LigaSystem: a assinatura de webhook da empresa, com `active = true`).
+
+**Requisição:**
+```
+POST /api/webhook?empresa=<id>
+Content-Type: application/json
+X-LigaSystem-Signature: t=<unix>,v1=<hex de HMAC-SHA256(segredo, t + "." + corpo)>
+{ "event_id": "…", "event_type": "appointment.authorization_requested", "data": {
+    "paciente": { "telefone": "+5584999990001" }, "mensagem_whatsapp": "…" } }
+```
+- Assinatura conferida com o segredo da empresa, com até 5 minutos de diferença no `t`. Sem segredo, assinatura errada ou
+  antiga → `401`. Sem `?empresa=` válido → `400`.
+- O banco (RPC `receber_evento_agenda`, só `service_role`) decide e responde `200 { ok, resultado }`:
+  `enviado` (mensagem automática na conversa com a **janela de 24 h aberta**), `janela_fechada` (texto livre fora da janela
+  a Meta não aceita; no modo gratuito não sai modelo pago), `sem_contato` (telefone fora do Brasil ou sem contato), `opt_out`
+  (o paciente pediu para sair), `sem_mensagem` (evento só informativo) ou `duplicado` (o mesmo `event_id` de novo).
+- Erro do banco → `500`: o sistema do hospital tenta de novo, e o `event_id` evita mensagem repetida.
+- Registro `integracao_eventos_recebidos` (30 dias) e diário `webhook_registros` (`origem = 'agenda-eventos'`) guardam só o
+  tipo e o resultado, nunca telefone ou texto. A tela mostra o resumo de 7 dias.
+
 ## 5. Trocar o assistente por regras por uma IA paga (depois)
 
 O ponto de troca é **uma função**: `privado.fn_assistente_passo(empresa, contato, estado, texto, simular, atendimento)`.

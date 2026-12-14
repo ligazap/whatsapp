@@ -972,3 +972,63 @@ test('tela de entrada: devolve os textos com cache; inexistente = 404; falha = 5
   r = await processarMarca({ method: 'POST', url: '/api/marca?chave=liga' });
   assert.equal(r.status, 405);
 });
+
+// ---------------------------------------------------------------- eventos do sistema do hospital
+const EMP_UUID = '11111111-2222-4333-8444-555555555555';
+const SEG_EV = 'segredo-dos-eventos-123';
+function eventoAgenda(dados = {}, extra = {}) {
+  const corpo = JSON.stringify({ event_id: 'ev-1', event_type: 'appointment.authorization_requested', tenant_id: 't', occurred_at: new Date().toISOString(),
+    data: { id: 'ag-1', paciente: { nome: 'Maria', telefone: '+5584999990001' }, mensagem_whatsapp: 'Pedimos a autorização.', ...dados }, ...extra });
+  const t = Math.floor(Date.now() / 1000);
+  const v1 = crypto.createHmac('sha256', SEG_EV).update(`${t}.${corpo}`).digest('hex');
+  return { corpo, assinatura: `t=${t},v1=${v1}`, t };
+}
+const postarEvento = (rawBody, assinatura, empresa = EMP_UUID) =>
+  processarRequisicao({ method: 'POST', query: { empresa }, headers: { 'x-ligasystem-signature': assinatura, 'content-type': 'application/json' }, rawBody });
+
+test('eventos da agenda: assinatura válida chega ao banco com telefone e mensagem; o diário não guarda dados do paciente', async () => {
+  let recebido;
+  db.rpcRespostas = { segredo_eventos_agenda: SEG_EV, receber_evento_agenda: (a) => { recebido = a; return 'enviado'; } };
+  const { corpo, assinatura } = eventoAgenda();
+  const r = await postarEvento(corpo, assinatura);
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body, { ok: true, resultado: 'enviado' });
+  assert.deepEqual(recebido, { p_empresa_id: EMP_UUID, p_evento_id: 'ev-1', p_tipo: 'appointment.authorization_requested',
+    p_telefone: '+5584999990001', p_mensagem: 'Pedimos a autorização.' });
+  const diario = db.tabelas.webhook_registros.at(-1);
+  assert.equal(diario.origem, 'agenda-eventos');
+  assert.equal(diario.detalhe, 'appointment.authorization_requested: enviado');
+  assert.doesNotMatch(JSON.stringify(db.tabelas.webhook_registros), /99990001|Pedimos/);
+});
+
+test('eventos da agenda: assinatura errada, antiga, sem empresa ou sem segredo são recusadas sem chegar ao banco', async () => {
+  let chamou = false;
+  db.rpcRespostas = { segredo_eventos_agenda: SEG_EV, receber_evento_agenda: () => { chamou = true; return 'enviado'; } };
+  const { corpo, assinatura, t } = eventoAgenda();
+  assert.equal((await postarEvento(corpo + ' ', assinatura)).status, 401, 'corpo alterado');
+  const velha = `t=${t - 600},v1=${crypto.createHmac('sha256', SEG_EV).update(`${t - 600}.${corpo}`).digest('hex')}`;
+  assert.equal((await postarEvento(corpo, velha)).status, 401, 'mais de 5 min');
+  const outra = `t=${t},v1=${crypto.createHmac('sha256', 'outro-segredo-qualquer').update(`${t}.${corpo}`).digest('hex')}`;
+  assert.equal((await postarEvento(corpo, outra)).status, 401, 'outro segredo');
+  assert.equal((await postarEvento(corpo, 'lixo')).status, 401, 'cabeçalho mal formado');
+  assert.equal((await postarEvento(corpo, assinatura, 'emp-1')).status, 400, 'empresa não é uuid');
+  assert.equal((await postarEvento(corpo, assinatura, '')).status, 400, 'sem empresa');
+  db.rpcRespostas.segredo_eventos_agenda = null;
+  assert.equal((await postarEvento(corpo, assinatura)).status, 401, 'empresa sem segredo');
+  assert.equal(chamou, false);
+});
+
+test('eventos da agenda: sem mensagem vai nulo; evento inválido = 400; erro do banco = 500 (o hospital reenvia)', async () => {
+  let recebido;
+  db.rpcRespostas = { segredo_eventos_agenda: SEG_EV, receber_evento_agenda: (a) => { recebido = a; return 'sem_mensagem'; } };
+  let ev = eventoAgenda({ mensagem_whatsapp: undefined }, { event_type: 'patient.deceased' });
+  let r = await postarEvento(ev.corpo, ev.assinatura);
+  assert.equal(r.status, 200);
+  assert.equal(recebido.p_mensagem, null);
+  ev = eventoAgenda({}, { event_type: 'invalido' });
+  assert.equal((await postarEvento(ev.corpo, ev.assinatura)).status, 400);
+  db.rpcRespostas.receber_evento_agenda = () => { throw new Error('falhou'); };
+  ev = eventoAgenda();
+  r = await postarEvento(ev.corpo, ev.assinatura);
+  assert.equal(r.status, 500);
+});

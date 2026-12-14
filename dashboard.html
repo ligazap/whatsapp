@@ -2152,6 +2152,17 @@
             <dl id="int-situacao" class="int-situacao"></dl>
           </section>
           <section class="config-bloco config-bloco-largo">
+            <div class="config-bloco-topo"><h5>Eventos do sistema do hospital</h5><p>O sistema de agenda avisa aqui o que acontece lá (autorização pedida, comprovante, convite de mutirão…) com o texto pronto para o paciente. A mensagem sai na conversa como automática <b>só com a janela de 24 h aberta</b> (sem custo da Meta); fora dela, nunca para quem pediu para sair, e o mesmo evento não sai duas vezes.</p></div>
+            <p class="rotulo">Endereço para cadastrar no sistema do hospital</p>
+            <div class="flex flex-wrap items-center gap-2"><code id="int-ev-url" class="text-sm"></code><button type="button" id="int-ev-copiar" class="btn btn-secundario btn-sm">Copiar</button></div>
+            <div class="flex flex-wrap items-center gap-2 mt-3">
+              <span id="int-ev-situacao" class="text-sm"></span>
+              <button type="button" id="int-ev-gerar" class="btn btn-secundario btn-sm">Gerar segredo</button>
+              <button type="button" id="int-ev-remover" class="btn btn-secundario btn-sm hidden">Remover</button>
+            </div>
+            <p id="int-ev-resumo" class="dica mt-2"></p>
+          </section>
+          <section class="config-bloco config-bloco-largo">
             <div class="config-bloco-topo"><h5>Últimas chamadas</h5><p>Só a operação, a resposta HTTP e o tempo; nunca dados do paciente. Guardadas por 30 dias.</p></div>
             <div id="int-registros" class="int-registros"></div>
           </section>

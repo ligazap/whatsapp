@@ -79,6 +79,10 @@ const TOPICOS = [
 
 /** O que mudou, da mais nova para a mais antiga. `versao` precisa ser única e crescente. */
 export const NOVIDADES = [
+  { versao: '2026.12.13-1', data: '13/12/2026', titulo: 'Avisos do sistema do hospital', itens: [
+    'Em <b>Configurações → Integração da agenda</b>, o bloco <b>Eventos do sistema do hospital</b> mostra o endereço e gera o segredo para o sistema de agenda avisar o LigaZap.',
+    'A mensagem pronta (ex.: autorização pedida ao convênio) sai na conversa do paciente como automática, <b>só com a janela de 24 h aberta</b> e nunca para quem pediu para sair.',
+  ] },
   { versao: '2026.12.06-9', data: '06/12/2026', titulo: 'Supervisor configura o dia a dia', itens: [
     'O <b>supervisor</b> agora cria e edita <b>respostas rápidas</b>, <b>etiquetas</b>, <b>motivos</b>, <b>variáveis</b> e <b>equipes</b>, e ajusta os <b>Controles de Pausas</b> e de <b>Alertas</b>.',
     'Horários, feriados, mensagens automáticas, automações e agenda continuam com o gestor e o administrador.',

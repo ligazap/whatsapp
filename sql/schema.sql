@@ -1296,6 +1296,21 @@ create table if not exists public.integracoes_api (
   atualizado_por       uuid references public.usuarios (id) on delete set null
 );
 create index if not exists integracoes_api_atualizado_por_idx on public.integracoes_api (atualizado_por);
+-- Eventos que o sistema do hospital manda para cá (webhook assinado com HMAC; ver docs/INTEGRACAO-AGENDA.md, seção 4B)
+alter table public.integracoes_api add column if not exists eventos_vault_id uuid;
+alter table public.integracoes_api add column if not exists eventos_segredo_em timestamptz;
+
+-- Eventos recebidos do sistema do hospital: só o tipo e o que foi feito (nunca telefone ou texto). Deduplica pelo id
+-- do evento. Só o backend grava (RPC receber_evento_agenda); a tela lê o resumo por ler_integracao. 30 dias.
+create table if not exists public.integracao_eventos_recebidos (
+  id          bigint generated always as identity primary key,
+  empresa_id  uuid not null references public.empresas (id) on delete cascade,
+  evento_id   text not null check (char_length(evento_id) between 1 and 80),
+  tipo        text not null check (char_length(tipo) <= 60 and tipo ~ '^[a-z_]+\.[a-z_]+$'),
+  resultado   text not null check (resultado in ('enviado', 'janela_fechada', 'sem_contato', 'opt_out', 'sem_mensagem')),
+  recebido_em timestamptz not null default now(),
+  unique (empresa_id, evento_id)
+);
 
 -- Diário das chamadas do conector: só operação, situação HTTP, tempo e um resumo do erro. Nunca dados do paciente. 30 dias.
 create table if not exists public.integracao_registros (
@@ -3460,7 +3475,9 @@ begin
   select array_agg(x) filter (where x is not null) into v_vault from (
     select s.token_vault_id as x from public.canais_segredos s join public.canais c on c.id = s.canal_id where c.empresa_id = p_empresa_id
     union all
-    select i.segredo_vault_id from public.integracoes_api i where i.empresa_id = p_empresa_id) t;
+    select i.segredo_vault_id from public.integracoes_api i where i.empresa_id = p_empresa_id
+    union all
+    select i.eventos_vault_id from public.integracoes_api i where i.empresa_id = p_empresa_id) t;
   v_resumo := jsonb_build_object(
     'nome', v_emp.nome,
     'usuarios', (select count(*) from public.usuarios where empresa_id = p_empresa_id),
@@ -4569,6 +4586,7 @@ begin
   delete from public.assistente_eventos where criado_em < now() - interval '2 years';
   -- Diário do conector de API: 30 dias
   delete from public.integracao_registros where criado_em < now() - interval '30 days';
+  delete from public.integracao_eventos_recebidos where recebido_em < now() - interval '30 days';
   delete from public.solicitacoes_agendamento where status <> 'pendente' and coalesce(atendido_em, criado_em) < now() - interval '1 year';
 end $$;
 
@@ -5450,6 +5468,10 @@ begin
     'ativo', coalesce(v_i.ativo, false), 'base_url', v_i.base_url, 'auth_tipo', coalesce(v_i.auth_tipo, 'bearer'),
     'auth_header', coalesce(v_i.auth_header, 'X-Api-Key'), 'auth_usuario', v_i.auth_usuario,
     'tem_segredo', v_i.segredo_vault_id is not null, 'segredo_em', v_i.segredo_em,
+    'empresa_id', v_eu.empresa_id, 'tem_segredo_eventos', v_i.eventos_vault_id is not null, 'segredo_eventos_em', v_i.eventos_segredo_em,
+    'eventos_recebidos', (select coalesce(jsonb_object_agg(r.resultado, r.n), '{}') from (
+                            select resultado, count(*) as n from public.integracao_eventos_recebidos
+                             where empresa_id = v_eu.empresa_id and recebido_em > now() - interval '7 days' group by resultado) r),
     'operacoes', v_ops, 'valores', coalesce(v_i.valores, '{}'), 'timeout_s', coalesce(v_i.timeout_s, 8),
     'sincronizar_catalogo', coalesce(v_i.sincronizar_catalogo, false), 'sincronizar_ocupados', coalesce(v_i.sincronizar_ocupados, false),
     'ocupados_dias', coalesce(v_i.ocupados_dias, 30), 'catalogo_em', v_i.catalogo_em, 'ocupados_em', v_i.ocupados_em,
@@ -5560,6 +5582,85 @@ returns text language sql stable security definer set search_path = '' as $$
   select d.decrypted_secret from public.integracoes_api i join vault.decrypted_secrets d on d.id = i.segredo_vault_id
   where i.empresa_id = p_empresa_id
 $$;
+
+-- Segredo dos eventos que o sistema do hospital manda para cá (admin): vai para o Vault e nunca volta para a tela
+create or replace function public.definir_segredo_eventos_agenda(p_segredo text)
+returns void language plpgsql security definer set search_path = '' as $$
+declare v_eu public.usuarios := privado.fn_exigir_usuario(); v_id uuid; v_s text := btrim(coalesce(p_segredo, ''));
+begin
+  if v_eu.funcao <> 'admin' then
+    raise exception 'Apenas administradores configuram a integração.' using errcode = '42501';
+  end if;
+  if v_s <> '' and char_length(v_s) not between 16 and 4000 then
+    raise exception 'O segredo dos eventos precisa ter pelo menos 16 caracteres.' using errcode = '22023';
+  end if;
+  insert into public.integracoes_api (empresa_id, atualizado_por) values (v_eu.empresa_id, v_eu.id) on conflict (empresa_id) do nothing;
+  select eventos_vault_id into v_id from public.integracoes_api where empresa_id = v_eu.empresa_id for update;
+  if v_s = '' then
+    if v_id is not null then delete from vault.secrets where id = v_id; end if;
+    update public.integracoes_api set eventos_vault_id = null, eventos_segredo_em = null where empresa_id = v_eu.empresa_id;
+  elsif v_id is null then
+    v_id := vault.create_secret(v_s, 'ligazap_eventos_agenda_' || v_eu.empresa_id::text, 'Segredo dos eventos do sistema de agenda');
+    update public.integracoes_api set eventos_vault_id = v_id, eventos_segredo_em = now() where empresa_id = v_eu.empresa_id;
+  else
+    perform vault.update_secret(v_id, v_s);
+    update public.integracoes_api set eventos_segredo_em = now() where empresa_id = v_eu.empresa_id;
+  end if;
+  insert into public.config_registros (empresa_id, usuario_id, usuario_nome, secao, acao, item, alteracoes)
+  values (v_eu.empresa_id, v_eu.id, v_eu.nome, 'integracoes_api', 'alterou', 'Eventos do sistema do hospital',
+          jsonb_build_object('segredo', jsonb_build_object('de', '•••', 'para', case when v_s = '' then 'removido' else 'novo segredo' end)));
+end $$;
+
+-- Para o BACKEND (service_role): segredo que confere a assinatura dos eventos
+create or replace function public.segredo_eventos_agenda(p_empresa_id uuid)
+returns text language sql stable security definer set search_path = '' as $$
+  select d.decrypted_secret from public.integracoes_api i join vault.decrypted_secrets d on d.id = i.eventos_vault_id
+  where i.empresa_id = p_empresa_id
+$$;
+
+-- Para o BACKEND (service_role): evento do sistema do hospital com uma mensagem pronta para o paciente.
+-- Modo gratuito: só sai como mensagem automática na conversa com a janela de 24 h aberta (texto livre fora dela a
+-- Meta não aceita). Sem contato, com opt-out ou com a janela fechada, só registra. Repetido = 'duplicado' (nada muda).
+create or replace function public.receber_evento_agenda(p_empresa_id uuid, p_evento_id text, p_tipo text, p_telefone text, p_mensagem text)
+returns text language plpgsql security definer set search_path = '' as $$
+declare
+  v_d    text := regexp_replace(coalesce(p_telefone, ''), '\D', '', 'g');
+  v_num  text; v_vars text[]; v_c public.contatos; v_at uuid; v_res text; v_id bigint;
+begin
+  if p_empresa_id is null or not exists (select 1 from public.empresas where id = p_empresa_id) then
+    raise exception 'Empresa não encontrada.' using errcode = '22023';
+  end if;
+  insert into public.integracao_eventos_recebidos (empresa_id, evento_id, tipo, resultado)
+  values (p_empresa_id, left(btrim(coalesce(p_evento_id, '')), 80), left(coalesce(p_tipo, ''), 60), 'sem_mensagem')
+  on conflict (empresa_id, evento_id) do nothing returning id into v_id;
+  if v_id is null then return 'duplicado'; end if;
+
+  if btrim(coalesce(p_mensagem, '')) = '' then
+    v_res := 'sem_mensagem';
+  else
+    -- telefone do Brasil (+55 DDD número), com e sem o nono dígito
+    if v_d ~ '^55[0-9]{10,11}$' then
+      v_num := substr(v_d, 3);
+      v_vars := array[v_num];
+      if char_length(v_num) = 11 and substr(v_num, 3, 1) = '9' then v_vars := v_vars || (substr(v_num, 1, 2) || substr(v_num, 4)); end if;
+      if char_length(v_num) = 10 then v_vars := v_vars || (substr(v_num, 1, 2) || '9' || substr(v_num, 3)); end if;
+      select * into v_c from public.contatos where empresa_id = p_empresa_id and ddi = '55' and numero_telefone = any (v_vars) limit 1;
+    end if;
+    if v_c.id is null then
+      v_res := 'sem_contato';
+    elsif v_c.opt_out_em is not null then
+      v_res := 'opt_out';
+    else
+      select a.id into v_at from public.atendimentos a
+       where a.empresa_id = p_empresa_id and a.contato_id = v_c.id and a.ultima_msg_cliente_em > now() - interval '24 hours'
+       order by a.ultima_msg_cliente_em desc limit 1;
+      v_res := case when v_at is not null and privado.fn_enviar_automatica(v_at, left(p_mensagem, 4096), null::public.usuarios)
+                    then 'enviado' else 'janela_fechada' end;
+    end if;
+  end if;
+  update public.integracao_eventos_recebidos set resultado = v_res where id = v_id;
+  return v_res;
+end $$;
 
 -- Há trabalho para o conector? (pg_cron só chama o backend quando sim)
 create or replace function privado.fn_ha_integracao_pendente()
@@ -7369,7 +7470,8 @@ grant execute on function
   public.remarcar_consulta(uuid, uuid, timestamptz), public.simular_assistente(jsonb, text),
   public.atender_solicitacao(uuid, uuid, timestamptz, text), public.recusar_solicitacao(uuid, text),
   public.metricas_assistente(date, date),
-  public.ler_integracao(), public.salvar_integracao(jsonb), public.definir_segredo_integracao(text)
+  public.ler_integracao(), public.salvar_integracao(jsonb), public.definir_segredo_integracao(text),
+  public.definir_segredo_eventos_agenda(text)
 to authenticated;
 
 -- O trigger de cadastro em auth.users é disparado pelo serviço de Auth
@@ -7390,6 +7492,10 @@ grant execute on function public.agente_pausa_estado(text, text), public.agente_
 revoke all on function public.marca_publica(text) from public, anon, authenticated;
 grant execute on function public.marca_publica(text) to service_role;
 -- Conector de API: só o backend lê o segredo e aplica o que veio do sistema do hospital
+revoke all on function public.segredo_eventos_agenda(uuid), public.receber_evento_agenda(uuid, text, text, text, text)
+  from public, anon, authenticated;
+grant execute on function public.segredo_eventos_agenda(uuid), public.receber_evento_agenda(uuid, text, text, text, text)
+  to service_role;
 revoke all on function public.segredo_integracao(uuid), public.integracao_aplicar_catalogo(uuid, text, jsonb),
   public.integracao_aplicar_ocupados(uuid, timestamptz, timestamptz, jsonb), public.integracao_aplicar_grade(uuid, jsonb)
   from public, anon, authenticated;
@@ -7436,6 +7542,7 @@ alter table public.solicitacoes_agendamento enable row level security;
 alter table public.assistente_eventos    enable row level security;  -- sem políticas: só pela RPC metricas_assistente
 alter table public.integracoes_api       enable row level security;  -- sem políticas: só pelas RPCs (admin) e o backend
 alter table public.integracao_registros  enable row level security;  -- sem políticas: só pela RPC ler_integracao
+alter table public.integracao_eventos_recebidos enable row level security;  -- sem políticas: só o backend (RPC) e o resumo de ler_integracao
 alter table public.pausas_dispensas      enable row level security;
 alter table public.pausas_adiamentos     enable row level security;
 alter table public.agentes_pausa         enable row level security;
