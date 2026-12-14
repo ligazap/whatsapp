@@ -994,7 +994,7 @@ test('eventos da agenda: assinatura válida chega ao banco com telefone e mensag
   assert.equal(r.status, 200);
   assert.deepEqual(r.body, { ok: true, resultado: 'enviado' });
   assert.deepEqual(recebido, { p_empresa_id: EMP_UUID, p_evento_id: 'ev-1', p_tipo: 'appointment.authorization_requested',
-    p_telefone: '+5584999990001', p_mensagem: 'Pedimos a autorização.' });
+    p_telefone: '+5584999990001', p_mensagem: 'Pedimos a autorização.', p_dados: null });
   const diario = db.tabelas.webhook_registros.at(-1);
   assert.equal(diario.origem, 'agenda-eventos');
   assert.equal(diario.detalhe, 'appointment.authorization_requested: enviado');
@@ -1031,4 +1031,15 @@ test('eventos da agenda: sem mensagem vai nulo; evento inválido = 400; erro do 
   ev = eventoAgenda();
   r = await postarEvento(ev.corpo, ev.assinatura);
   assert.equal(r.status, 500);
+});
+
+test('eventos da agenda: o lembrete do dia leva ao banco só o id, o protocolo e o início do agendamento', async () => {
+  let recebido;
+  db.rpcRespostas = { segredo_eventos_agenda: SEG_EV, receber_evento_agenda: (a) => { recebido = a; return 'enviado'; } };
+  let ev = eventoAgenda({ id: 'ag-77', protocolo: 'ONC-2026-000077', inicio: '2026-12-15T13:00:00.000Z', prontuario: 'PR-1' }, { event_type: 'appointment.same_day_reminder' });
+  assert.equal((await postarEvento(ev.corpo, ev.assinatura)).status, 200);
+  assert.deepEqual(recebido.p_dados, { id: 'ag-77', protocolo: 'ONC-2026-000077', inicio: '2026-12-15T13:00:00.000Z' });
+  ev = eventoAgenda({}, { event_type: 'appointment.reminder' });
+  await postarEvento(ev.corpo, ev.assinatura);
+  assert.equal(recebido.p_dados, null, 'outros eventos não guardam dados');
 });

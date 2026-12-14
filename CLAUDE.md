@@ -538,6 +538,8 @@ select jobname, schedule, active from cron.job;
   deduplica. Segredo por empresa no Vault (`integracoes_api.eventos_vault_id`; RPCs `definir_segredo_eventos_agenda` admin e
   `segredo_eventos_agenda` service_role). Registro `integracao_eventos_recebidos` (sem telefone nem texto; RLS sem políticas;
   30 dias). Tela: bloco "Eventos do sistema do hospital" em Integração da agenda. Contrato: `docs/INTEGRACAO-AGENDA.md` seção 4B.
+  Lembrete do dia (`appointment.same_day_reminder`): `p_dados` (id, protocolo, início) → `integracao_lembretes_dia`; a resposta 1/2
+  é tratada no gatilho de mensagens por `privado.fn_processar_lembrete_dia` (confirma/cancela a consulta ligada pelo `externo_id`, senão equipe).
 - ✅ Conector: **remarcação em um aviso só** (dez/2026). Com `remarcarAgendamento` configurada, o `cancelada` da consulta antiga
   (o que tem um `remarcada` com `dados.anterior_id` = ela) é marcado processado sem envio; `anterior_externo_id` é lido de
   `consultas` na hora do envio e o `remarcada` espera enquanto a antiga tem evento pendente. Sem a operação, nada muda.

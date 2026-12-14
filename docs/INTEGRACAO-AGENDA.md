@@ -227,6 +227,17 @@ X-LigaSystem-Signature: t=<unix>,v1=<hex de HMAC-SHA256(segredo, t + "." + corpo
 - Registro `integracao_eventos_recebidos` (30 dias) e diário `webhook_registros` (`origem = 'agenda-eventos'`) guardam só o
   tipo e o resultado, nunca telefone ou texto. A tela mostra o resumo de 7 dias.
 
+**Lembrete do dia (`appointment.same_day_reminder`):** o LigaSystem manda, horas antes, só para quem ainda não confirmou, com
+"Responda 1 para confirmar ou 2 se não puder vir". O backend repassa ao banco só `id`, `protocolo` e `inicio` do agendamento
+(`p_dados`). Com a mensagem enviada, a conversa espera a resposta por 12 h (`integracao_lembretes_dia`, 30 dias):
+- **Consulta ligada** (a consulta do LigaZap com `externo_id` = `id` do agendamento lá, do mesmo contato): `1` confirma e `2`
+  cancela (motivo "Paciente avisou pelo lembrete do dia que não vem"). O evento `status`/`cancelada` vai ao sistema do
+  hospital pelo conector (`atualizarStatus`/`cancelarAgendamento`), como qualquer mudança feita aqui.
+- **Sem consulta ligada** (agendamento feito direto no sistema do hospital): o paciente recebe a confirmação de recebimento e a
+  conversa vai para a equipe com o resumo e o protocolo, para registrar lá (no LigaSystem: confirmar, ou *Liberar vaga* na aba
+  Lembrete do dia).
+- Outras mensagens não mudam nada; cada lembrete vale para uma resposta. A tela mostra o resumo de 7 dias.
+
 ## 5. Trocar o assistente por regras por uma IA paga (depois)
 
 O ponto de troca é **uma função**: `privado.fn_assistente_passo(empresa, contato, estado, texto, simular, atendimento)`.

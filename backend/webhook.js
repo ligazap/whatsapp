@@ -284,6 +284,13 @@ export function assinaturaAgendaValida(rawBody, cabecalho, segredo, agora = Date
   return segredoIgual(partes.v1, esperada);
 }
 
+/** Só o que o banco precisa guardar: no lembrete do dia, o id do agendamento lá, o protocolo e o início (nada do paciente). */
+export function dadosDoEvento(tipo, dados) {
+  if (tipo !== 'appointment.same_day_reminder' || !dados?.id) return null;
+  const t = (v, n) => (v == null ? null : String(v).slice(0, n));
+  return { id: t(dados.id, 100), protocolo: t(dados.protocolo, 40), inicio: t(dados.inicio, 40) };
+}
+
 /**
  * Evento do sistema do hospital com mensagem pronta (`data.mensagem_whatsapp`) para o paciente (`data.paciente.telefone`).
  * A empresa vem da URL (?empresa=<id>) e o segredo de cada empresa fica no Vault (RPC segredo_eventos_agenda).
@@ -310,6 +317,7 @@ async function receberEventoAgenda({ query = {}, headers = {}, rawBody = '', cor
   const mensagem = typeof dados.mensagem_whatsapp === 'string' ? dados.mensagem_whatsapp : null;
   const { data: resultado, error: e2 } = await db().rpc('receber_evento_agenda', {
     p_empresa_id: empresa, p_evento_id: eventoId, p_tipo: tipo, p_telefone: telefone ? String(telefone) : null, p_mensagem: mensagem,
+    p_dados: dadosDoEvento(tipo, dados),
   });
   // 500 faz o sistema do hospital tentar de novo; o banco deduplica pelo event_id
   if (e2) return { status: 500, body: 'Erro interno', detalhe: `${tipo}: erro: ${e2.message}`.slice(0, 300) };

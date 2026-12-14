@@ -130,6 +130,9 @@ function renderizarEventos(d) {
   const r = d.eventos_recebidos ?? {};
   const partes = RESULTADOS_EVENTO.filter(([k]) => r[k]).map(([k, txt]) => `${Number(r[k])} ${txt}`);
   $('int-ev-resumo').textContent = partes.length ? `Últimos 7 dias: ${partes.join(' · ')}.` : 'Nenhum evento recebido nos últimos 7 dias.';
+  const ld = d.lembretes_dia ?? {};
+  if (Number(ld.enviados)) $('int-ev-resumo').textContent += ` Lembrete do dia: ${Number(ld.enviados)} enviado(s), ${Number(ld.confirmaram)} confirmaram, ${
+    Number(ld.cancelaram)} avisaram que não vêm, ${Number(ld.equipe)} com a equipe.`;
 }
 
 async function gerarSegredoEventos() {

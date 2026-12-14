@@ -1312,6 +1312,25 @@ create table if not exists public.integracao_eventos_recebidos (
   unique (empresa_id, evento_id)
 );
 
+-- Lembrete do dia do sistema do hospital (appointment.same_day_reminder): a conversa espera a resposta 1 (confirma)
+-- ou 2 (não vem) por 12 h. Com a consulta ligada (externo_id), confirma ou cancela aqui e o conector leva ao sistema;
+-- sem ela, vai para a equipe. Só o banco grava. 30 dias.
+create table if not exists public.integracao_lembretes_dia (
+  id             bigint generated always as identity primary key,
+  empresa_id     uuid not null references public.empresas (id) on delete cascade,
+  atendimento_id uuid not null references public.atendimentos (id) on delete cascade,
+  consulta_id    uuid references public.consultas (id) on delete set null,
+  externo_id     text not null check (char_length(externo_id) between 1 and 100),
+  protocolo      text check (protocolo is null or char_length(protocolo) <= 40),
+  inicio         timestamptz,
+  enviado_em     timestamptz not null default now(),
+  resposta       text check (resposta is null or resposta in ('confirmou', 'cancelou', 'equipe')),
+  respondido_em  timestamptz,
+  unique (empresa_id, externo_id)
+);
+create index if not exists integracao_lembretes_dia_at_idx on public.integracao_lembretes_dia (atendimento_id) where resposta is null;
+create index if not exists integracao_lembretes_dia_consulta_idx on public.integracao_lembretes_dia (consulta_id);
+
 -- Diário das chamadas do conector: só operação, situação HTTP, tempo e um resumo do erro. Nunca dados do paciente. 30 dias.
 create table if not exists public.integracao_registros (
   id          bigint generated always as identity primary key,
@@ -3127,6 +3146,10 @@ begin
   if new.remetente_tipo = 'cliente' and privado.fn_processar_lembrete(new.atendimento_id, new.dados, new.id) then
     return new;
   end if;
+  -- Resposta 1/2 ao lembrete do dia do sistema do hospital
+  if new.remetente_tipo = 'cliente' and privado.fn_processar_lembrete_dia(new.atendimento_id, v_txt) then
+    return new;
+  end if;
   -- Assistente virtual de agendamento: enquanto conversa com ele, a conversa fica fora da fila da equipe
   if new.remetente_tipo = 'cliente' and privado.fn_processar_assistente(new.atendimento_id, v_txt, new.id) then
     return new;
@@ -4587,6 +4610,7 @@ begin
   -- Diário do conector de API: 30 dias
   delete from public.integracao_registros where criado_em < now() - interval '30 days';
   delete from public.integracao_eventos_recebidos where recebido_em < now() - interval '30 days';
+  delete from public.integracao_lembretes_dia where enviado_em < now() - interval '30 days';
   delete from public.solicitacoes_agendamento where status <> 'pendente' and coalesce(atendido_em, criado_em) < now() - interval '1 year';
 end $$;
 
@@ -5472,6 +5496,9 @@ begin
     'eventos_recebidos', (select coalesce(jsonb_object_agg(r.resultado, r.n), '{}') from (
                             select resultado, count(*) as n from public.integracao_eventos_recebidos
                              where empresa_id = v_eu.empresa_id and recebido_em > now() - interval '7 days' group by resultado) r),
+    'lembretes_dia', (select jsonb_build_object('enviados', count(*), 'confirmaram', count(*) filter (where resposta = 'confirmou'),
+                              'cancelaram', count(*) filter (where resposta = 'cancelou'), 'equipe', count(*) filter (where resposta = 'equipe'))
+                         from public.integracao_lembretes_dia where empresa_id = v_eu.empresa_id and enviado_em > now() - interval '7 days'),
     'operacoes', v_ops, 'valores', coalesce(v_i.valores, '{}'), 'timeout_s', coalesce(v_i.timeout_s, 8),
     'sincronizar_catalogo', coalesce(v_i.sincronizar_catalogo, false), 'sincronizar_ocupados', coalesce(v_i.sincronizar_ocupados, false),
     'ocupados_dias', coalesce(v_i.ocupados_dias, 30), 'catalogo_em', v_i.catalogo_em, 'ocupados_em', v_i.ocupados_em,
@@ -5621,11 +5648,13 @@ $$;
 -- Para o BACKEND (service_role): evento do sistema do hospital com uma mensagem pronta para o paciente.
 -- Modo gratuito: só sai como mensagem automática na conversa com a janela de 24 h aberta (texto livre fora dela a
 -- Meta não aceita). Sem contato, com opt-out ou com a janela fechada, só registra. Repetido = 'duplicado' (nada muda).
-create or replace function public.receber_evento_agenda(p_empresa_id uuid, p_evento_id text, p_tipo text, p_telefone text, p_mensagem text)
+drop function if exists public.receber_evento_agenda(uuid, text, text, text, text);
+create or replace function public.receber_evento_agenda(p_empresa_id uuid, p_evento_id text, p_tipo text, p_telefone text, p_mensagem text,
+  p_dados jsonb default null)
 returns text language plpgsql security definer set search_path = '' as $$
 declare
   v_d    text := regexp_replace(coalesce(p_telefone, ''), '\D', '', 'g');
-  v_num  text; v_vars text[]; v_c public.contatos; v_at uuid; v_res text; v_id bigint;
+  v_num  text; v_vars text[]; v_c public.contatos; v_at uuid; v_res text; v_id bigint; v_ext text; v_ini timestamptz;
 begin
   if p_empresa_id is null or not exists (select 1 from public.empresas where id = p_empresa_id) then
     raise exception 'Empresa não encontrada.' using errcode = '22023';
@@ -5659,7 +5688,78 @@ begin
     end if;
   end if;
   update public.integracao_eventos_recebidos set resultado = v_res where id = v_id;
+  -- Lembrete do dia: a conversa passa a esperar a resposta 1 ou 2 (ver fn_processar_lembrete_dia)
+  v_ext := left(btrim(coalesce(p_dados ->> 'id', '')), 100);
+  if v_res = 'enviado' and p_tipo = 'appointment.same_day_reminder' and v_ext <> '' then
+    if coalesce(p_dados ->> 'inicio', '') ~ '^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}' then
+      begin v_ini := (p_dados ->> 'inicio')::timestamptz; exception when others then v_ini := null; end;
+    end if;
+    insert into public.integracao_lembretes_dia (empresa_id, atendimento_id, consulta_id, externo_id, protocolo, inicio)
+    values (p_empresa_id, v_at,
+            (select q.id from public.consultas q where q.empresa_id = p_empresa_id and q.externo_id = v_ext and q.contato_id = v_c.id),
+            v_ext, left(nullif(btrim(coalesce(p_dados ->> 'protocolo', '')), ''), 40), v_ini)
+    on conflict (empresa_id, externo_id) do update
+       set atendimento_id = excluded.atendimento_id, consulta_id = excluded.consulta_id, inicio = excluded.inicio,
+           enviado_em = now(), resposta = null, respondido_em = null;
+  end if;
   return v_res;
+end $$;
+
+-- Resposta ao lembrete do dia: "1" confirma, "2" avisa que não vem. true = tratado (não segue para assistente/menu/fila).
+-- Com a consulta ligada: confirma ou cancela aqui (o evento vai ao sistema do hospital pelo conector). Sem ela: a
+-- equipe recebe a conversa com o resumo e registra no sistema do hospital.
+create or replace function privado.fn_processar_lembrete_dia(p_atendimento_id uuid, p_texto text)
+returns boolean language plpgsql security definer set search_path = '' as $$
+declare
+  v_n   int := case when coalesce(p_texto, '') ~ '^\s*1\s*$' then 1 when coalesce(p_texto, '') ~ '^\s*2\s*$' then 2 end;
+  v_l   public.integracao_lembretes_dia;
+  v_c   public.consultas;
+  v_emp public.empresas;
+  v_h   text;
+begin
+  if v_n is null then return false; end if;
+  select * into v_l from public.integracao_lembretes_dia
+   where atendimento_id = p_atendimento_id and resposta is null and enviado_em > now() - interval '12 hours'
+     and (inicio is null or inicio > now())
+   order by enviado_em desc limit 1 for update;
+  if not found then return false; end if;
+  select * into v_emp from public.empresas where id = v_l.empresa_id;
+  v_h := case when v_l.inicio is null then '' else ' das ' || to_char(v_l.inicio at time zone coalesce(v_emp.fuso, 'America/Fortaleza'), 'HH24:MI') end;
+  if v_l.consulta_id is not null then
+    select * into v_c from public.consultas where id = v_l.consulta_id and status in ('agendada', 'confirmada') and inicio > now() for update;
+  end if;
+
+  if v_c.id is not null and v_n = 1 then
+    if v_c.status = 'agendada' then
+      update public.consultas set status = 'confirmada', status_em = now() where id = v_c.id returning * into v_c;
+      perform privado.fn_agenda_evento(v_c, 'status');
+    end if;
+    update public.integracao_lembretes_dia set resposta = 'confirmou', respondido_em = now() where id = v_l.id;
+    perform privado.fn_enviar_automatica(p_atendimento_id, '✅ Presença confirmada para hoje' || v_h || '. Até já!', null::public.usuarios);
+    perform privado.fn_registrar_sistema(p_atendimento_id, 'Paciente confirmou pelo lembrete do dia a consulta ' || v_c.codigo);
+    return true;
+  elsif v_c.id is not null then
+    v_c := privado.fn_agenda_cancelar(v_c.id, v_c.empresa_id, 'Paciente avisou pelo lembrete do dia que não vem');
+    update public.integracao_lembretes_dia set resposta = 'cancelou', respondido_em = now() where id = v_l.id;
+    perform privado.fn_enviar_automatica(p_atendimento_id,
+      'Tudo bem, cancelamos o seu horário de hoje' || v_h || ' e a vaga vai para outro paciente. Para marcar outro dia, é só responder aqui.', null::public.usuarios);
+    perform privado.fn_registrar_sistema(p_atendimento_id, 'Paciente avisou pelo lembrete do dia que não vem: consulta ' || v_c.codigo || ' cancelada');
+    return true;
+  end if;
+
+  -- Sem a consulta ligada: a equipe registra no sistema do hospital
+  update public.integracao_lembretes_dia set resposta = 'equipe', respondido_em = now() where id = v_l.id;
+  perform privado.fn_registrar_sistema(p_atendimento_id, 'Lembrete do dia: o paciente ' ||
+    case v_n when 1 then 'confirmou presença' else 'avisou que não vem' end || coalesce(' (protocolo ' || v_l.protocolo || ')', '') ||
+    '. Registre no sistema do hospital.');
+  update public.atendimentos set
+         assistente_resumo = left('Lembrete do dia: o paciente ' || case v_n when 1 then 'confirmou presença' else 'avisou que não vem' end ||
+           ' no atendimento' || v_h || coalesce(' (protocolo ' || v_l.protocolo || ')', '') || '. Registre no sistema do hospital.', 2000),
+         departamento_id = coalesce(departamento_id, v_emp.assistente_departamento_id)
+   where id = p_atendimento_id;
+  perform privado.fn_enviar_automatica(p_atendimento_id, case v_n when 1 then '✅ Obrigado! Avisamos a recepção que você vem.'
+    else 'Tudo bem, avisamos a recepção que você não vem hoje. Para marcar outro dia, é só responder aqui.' end, null::public.usuarios);
+  return false;    -- segue para a fila da equipe
 end $$;
 
 -- Há trabalho para o conector? (pg_cron só chama o backend quando sim)
@@ -7492,9 +7592,9 @@ grant execute on function public.agente_pausa_estado(text, text), public.agente_
 revoke all on function public.marca_publica(text) from public, anon, authenticated;
 grant execute on function public.marca_publica(text) to service_role;
 -- Conector de API: só o backend lê o segredo e aplica o que veio do sistema do hospital
-revoke all on function public.segredo_eventos_agenda(uuid), public.receber_evento_agenda(uuid, text, text, text, text)
+revoke all on function public.segredo_eventos_agenda(uuid), public.receber_evento_agenda(uuid, text, text, text, text, jsonb)
   from public, anon, authenticated;
-grant execute on function public.segredo_eventos_agenda(uuid), public.receber_evento_agenda(uuid, text, text, text, text)
+grant execute on function public.segredo_eventos_agenda(uuid), public.receber_evento_agenda(uuid, text, text, text, text, jsonb)
   to service_role;
 revoke all on function public.segredo_integracao(uuid), public.integracao_aplicar_catalogo(uuid, text, jsonb),
   public.integracao_aplicar_ocupados(uuid, timestamptz, timestamptz, jsonb), public.integracao_aplicar_grade(uuid, jsonb)
@@ -7543,6 +7643,7 @@ alter table public.assistente_eventos    enable row level security;  -- sem pol�
 alter table public.integracoes_api       enable row level security;  -- sem políticas: só pelas RPCs (admin) e o backend
 alter table public.integracao_registros  enable row level security;  -- sem políticas: só pela RPC ler_integracao
 alter table public.integracao_eventos_recebidos enable row level security;  -- sem políticas: só o backend (RPC) e o resumo de ler_integracao
+alter table public.integracao_lembretes_dia enable row level security;  -- sem políticas: só o banco (RPC e gatilho) e o resumo de ler_integracao
 alter table public.pausas_dispensas      enable row level security;
 alter table public.pausas_adiamentos     enable row level security;
 alter table public.agentes_pausa         enable row level security;
