@@ -239,6 +239,14 @@ X-LigaSystem-Signature: t=<unix>,v1=<hex de HMAC-SHA256(segredo, t + "." + corpo
   Lembrete do dia).
 - Outras mensagens não mudam nada; cada lembrete vale para uma resposta. A tela mostra o resumo de 7 dias.
 
+**Avisos com resposta livre** (`discharge.followup_needed` retorno pós-alta, `callback.unreachable` ligação sem sucesso,
+`appointment.companion_reminder` acompanhante obrigatório): a mensagem do hospital pede uma resposta escrita. O backend repassa
+ao banco só o tipo, o id e um **resumo** do assunto (procedimento, prazo, assunto do pedido; nunca nome ou telefone). Com a
+mensagem enviada, a **primeira resposta do paciente em até 48 h** vai direto para a equipe (sem menu de boas-vindas nem
+assistente), com o resumo na conversa e uma confirmação ao paciente ("A equipe do hospital continua com você por aqui")
+(`integracao_avisos`, 30 dias). A equipe registra no sistema do hospital (abas Retorno pós-alta, Pedidos de ligação e
+Acompanhante). Fora da janela de 24 h o aviso não sai (modo gratuito): resultado `janela_fechada`.
+
 ## 5. Trocar o assistente por regras por uma IA paga (depois)
 
 O ponto de troca é **uma função**: `privado.fn_assistente_passo(empresa, contato, estado, texto, simular, atendimento)`.

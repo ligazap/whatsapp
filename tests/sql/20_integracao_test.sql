@@ -1855,6 +1855,44 @@ select teste.falha('ofertas: painel não lê a tabela', $$select * from public.i
 select teste.falha('ofertas: painel não conclui oferta', $$select public.concluir_oferta_agenda(gen_random_uuid(), 1, 'aceita', null)$$, 'permission denied');
 reset role;
 
+-- Avisos com resposta livre (retorno pós-alta, ligação sem sucesso, acompanhante): a resposta vai para a equipe com o resumo
+set role service_role;
+select public.receber_evento_agenda(:'emp', 'ev-av-1', 'appointment.companion_reminder', :'ev_tel', 'Venha com um acompanhante.',
+  jsonb_build_object('tipo', 'acompanhante', 'id', 'AG-AV-1', 'resumo', 'Acompanhante obrigatório: Colonoscopia.')) as av_r1 \gset
+select public.receber_evento_agenda(:'emp', 'ev-av-x', 'appointment.reminder', :'ev_tel', 'Lembrete.',
+  jsonb_build_object('tipo', 'acompanhante', 'id', 'AG-AV-X', 'resumo', 'x')) as av_rx \gset
+select public.receber_evento_agenda(:'emp', 'ev-av-y', 'callback.unreachable', :'ev_tel', 'Tentamos ligar.',
+  jsonb_build_object('tipo', 'ligacao_sem_sucesso', 'id', 'LG-AV-Y')) as av_ry \gset
+reset role;
+select teste.ok('avisos: guardado só o do tipo certo e com resumo', :'av_r1' = 'enviado'
+  and exists (select 1 from public.integracao_avisos where externo_id = 'AG-AV-1' and atendimento_id = :'ev_at' and respondido_em is null)
+  and not exists (select 1 from public.integracao_avisos where externo_id in ('AG-AV-X', 'LG-AV-Y')));
+update public.integracao_avisos set enviado_em = now() - interval '49 hours' where externo_id = 'AG-AV-1';
+insert into public.mensagens (atendimento_id, empresa_id, remetente_tipo, conteudo) values (:'ev_at', :'emp', 'cliente', 'Bom dia');
+select teste.ok('avisos: depois de 48 h a resposta não conta', (select respondido_em is null from public.integracao_avisos where externo_id = 'AG-AV-1'));
+set role service_role;
+select public.receber_evento_agenda(:'emp', 'ev-av-2', 'discharge.followup_needed', :'ev_tel', 'Marque o seu retorno.',
+  jsonb_build_object('tipo', 'retorno_pos_alta', 'id', 'RT-AV-2', 'resumo', 'Retorno pós-alta: marcar Consulta até 29/12/2026.')) as av_r2 \gset
+reset role;
+insert into public.mensagens (atendimento_id, empresa_id, remetente_tipo, conteudo) values (:'ev_at', :'emp', 'cliente', 'Pode ser sexta de manhã');
+insert into public.mensagens (atendimento_id, empresa_id, remetente_tipo, conteudo) values (:'ev_at', :'emp', 'cliente', 'Obrigada');
+select teste.ok('avisos: a resposta vai para a equipe com o resumo, uma confirmação só',
+  (select respondido_em is not null from public.integracao_avisos where externo_id = 'RT-AV-2')
+  and (select assistente_resumo like 'Retorno pós-alta: marcar Consulta até 29/12/2026.%' from public.atendimentos where id = :'ev_at')
+  and (select count(*) from public.mensagens where atendimento_id = :'ev_at' and conteudo like '✅ Recebemos! A equipe do hospital%') = 1
+  and exists (select 1 from public.mensagens where atendimento_id = :'ev_at' and remetente_tipo = 'sistema'
+                and conteudo like 'Retorno pós-alta: marcar Consulta%respondeu ao aviso%'));
+set role service_role;
+select public.receber_evento_agenda(:'emp', 'ev-av-2', 'discharge.followup_needed', :'ev_tel', 'Marque o seu retorno.',
+  jsonb_build_object('tipo', 'retorno_pos_alta', 'id', 'RT-AV-2', 'resumo', 'x')) as av_r3 \gset
+reset role;
+select teste.ok('avisos: o mesmo evento não reabre o aviso', :'av_r3' = 'duplicado'
+  and (select respondido_em is not null from public.integracao_avisos where externo_id = 'RT-AV-2'));
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select teste.falha('avisos: painel não lê a tabela', $$select * from public.integracao_avisos$$, 'permission denied');
+reset role;
+
 set role service_role;
 select teste.falha('eventos: empresa inexistente é recusada',
   $$select public.receber_evento_agenda(gen_random_uuid(), 'ev-x', 'a.b', '+5511999999999', 'oi')$$, 'Empresa não encontrada');

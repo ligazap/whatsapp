@@ -1360,6 +1360,21 @@ create table if not exists public.integracao_ofertas (
 create index if not exists integracao_ofertas_at_idx on public.integracao_ofertas (atendimento_id);
 create index if not exists integracao_ofertas_pendentes_idx on public.integracao_ofertas (empresa_id) where resposta is not null and processado_em is null;
 
+-- Avisos do sistema do hospital que pedem resposta livre (retorno pós-alta, ligação sem sucesso, acompanhante obrigatório):
+-- a primeira resposta do paciente em até 48 h vai direto para a equipe, com o resumo do aviso. Só o banco grava. 30 dias.
+create table if not exists public.integracao_avisos (
+  id              bigint generated always as identity primary key,
+  empresa_id      uuid not null references public.empresas (id) on delete cascade,
+  atendimento_id  uuid not null references public.atendimentos (id) on delete cascade,
+  tipo            text not null check (tipo in ('retorno_pos_alta', 'ligacao_sem_sucesso', 'acompanhante')),
+  externo_id      text not null check (char_length(externo_id) between 1 and 100),
+  resumo          text not null check (char_length(resumo) between 1 and 500),
+  enviado_em      timestamptz not null default now(),
+  respondido_em   timestamptz,
+  unique (empresa_id, tipo, externo_id)
+);
+create index if not exists integracao_avisos_at_idx on public.integracao_avisos (atendimento_id) where respondido_em is null;
+
 -- Diário das chamadas do conector: só operação, situação HTTP, tempo e um resumo do erro. Nunca dados do paciente. 30 dias.
 create table if not exists public.integracao_registros (
   id          bigint generated always as identity primary key,
@@ -3183,6 +3198,10 @@ begin
   if new.remetente_tipo = 'cliente' and privado.fn_processar_lembrete_dia(new.atendimento_id, v_txt) then
     return new;
   end if;
+  -- Resposta livre a um aviso do sistema do hospital (retorno pós-alta, ligação sem sucesso, acompanhante): vai para a equipe
+  if new.remetente_tipo = 'cliente' then
+    perform privado.fn_processar_aviso_agenda(new.atendimento_id, v_txt);
+  end if;
   -- Assistente virtual de agendamento: enquanto conversa com ele, a conversa fica fora da fila da equipe
   if new.remetente_tipo = 'cliente' and privado.fn_processar_assistente(new.atendimento_id, v_txt, new.id) then
     return new;
@@ -4645,6 +4664,7 @@ begin
   delete from public.integracao_eventos_recebidos where recebido_em < now() - interval '30 days';
   delete from public.integracao_lembretes_dia where enviado_em < now() - interval '30 days';
   delete from public.integracao_ofertas where enviado_em < now() - interval '30 days';
+  delete from public.integracao_avisos where enviado_em < now() - interval '30 days';
   delete from public.solicitacoes_agendamento where status <> 'pendente' and coalesce(atendido_em, criado_em) < now() - interval '1 year';
 end $$;
 
@@ -5752,6 +5772,15 @@ begin
            responder_ate = excluded.responder_ate, enviado_em = now(), resposta = null, respondido_em = null, resultado = null,
            processado_em = null, tentativas = 0, proxima_tentativa_em = null, erro = null;
   end if;
+  -- Aviso com resposta livre: a próxima mensagem do paciente vai para a equipe com o resumo (ver fn_processar_aviso_agenda)
+  if v_res = 'enviado' and p_tipo in ('discharge.followup_needed', 'callback.unreachable', 'appointment.companion_reminder')
+     and v_tof in ('retorno_pos_alta', 'ligacao_sem_sucesso', 'acompanhante') and v_ext <> ''
+     and btrim(coalesce(p_dados ->> 'resumo', '')) <> '' then
+    insert into public.integracao_avisos (empresa_id, atendimento_id, tipo, externo_id, resumo)
+    values (p_empresa_id, v_at, v_tof, v_ext, left(btrim(p_dados ->> 'resumo'), 500))
+    on conflict (empresa_id, tipo, externo_id) do update
+       set atendimento_id = excluded.atendimento_id, resumo = excluded.resumo, enviado_em = now(), respondido_em = null;
+  end if;
   return v_res;
 end $$;
 
@@ -5892,6 +5921,35 @@ begin
    where id = p_atendimento_id;
   perform privado.fn_enviar_automatica(p_atendimento_id, case v_n when 1 then '✅ Obrigado! Avisamos a recepção que você vem.'
     else 'Tudo bem, avisamos a recepção que você não vem hoje. Para marcar outro dia, é só responder aqui.' end, null::public.usuarios);
+  return false;    -- segue para a fila da equipe
+end $$;
+
+-- Resposta a um aviso do sistema do hospital que pede resposta livre (integracao_avisos): a primeira mensagem do paciente em
+-- até 48 h vai direto para a equipe (sem menu nem assistente), com o resumo do aviso na conversa. Devolve false: segue para a
+-- fila. Avisos mais novos têm a vez; só um por resposta.
+create or replace function privado.fn_processar_aviso_agenda(p_atendimento_id uuid, p_texto text)
+returns boolean language plpgsql security definer set search_path = '' as $$
+declare
+  v_a   public.integracao_avisos;
+  v_emp public.empresas;
+begin
+  if btrim(coalesce(p_texto, '')) = '' then return false; end if;
+  select * into v_a from public.integracao_avisos
+   where atendimento_id = p_atendimento_id and respondido_em is null and enviado_em > now() - interval '48 hours'
+   order by enviado_em desc limit 1 for update;
+  if not found then return false; end if;
+  update public.integracao_avisos set respondido_em = now()
+   where atendimento_id = p_atendimento_id and respondido_em is null;
+  select * into v_emp from public.empresas where id = v_a.empresa_id;
+  perform privado.fn_registrar_sistema(p_atendimento_id, v_a.resumo || ' O paciente respondeu ao aviso: siga com ele por aqui.');
+  update public.atendimentos set
+         assistente_resumo = left(v_a.resumo || ' O paciente respondeu ao aviso.', 2000),
+         departamento_id = coalesce(departamento_id, v_emp.assistente_departamento_id),
+         -- sem departamento definido: não abre o menu de boas-vindas (a conversa já tem assunto)
+         menu_status = case when departamento_id is null and v_emp.assistente_departamento_id is null
+                            then coalesce(menu_status, 'escolhido') else menu_status end
+   where id = p_atendimento_id;
+  perform privado.fn_enviar_automatica(p_atendimento_id, '✅ Recebemos! A equipe do hospital continua com você por aqui.', null::public.usuarios);
   return false;    -- segue para a fila da equipe
 end $$;
 
@@ -7783,6 +7841,7 @@ alter table public.integracao_registros  enable row level security;  -- sem pol�
 alter table public.integracao_eventos_recebidos enable row level security;  -- sem políticas: só o backend (RPC) e o resumo de ler_integracao
 alter table public.integracao_lembretes_dia enable row level security;  -- sem políticas: só o banco (RPC e gatilho) e o resumo de ler_integracao
 alter table public.integracao_ofertas enable row level security;        -- sem políticas: só o banco (RPC e gatilho) e o backend
+alter table public.integracao_avisos enable row level security;         -- sem políticas: só o banco (RPC e gatilho)
 alter table public.pausas_dispensas      enable row level security;
 alter table public.pausas_adiamentos     enable row level security;
 alter table public.agentes_pausa         enable row level security;

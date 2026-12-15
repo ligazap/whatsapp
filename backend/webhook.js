@@ -293,8 +293,25 @@ const OFERTAS = {
   'standby.slot_available': (d) => ({ tipo: 'sobreaviso', id: d.sobreaviso_id, responder_ate: d.vaga?.inicio, slot_token: d.slot_token }),
 };
 
+// Avisos que pedem resposta livre: a próxima mensagem do paciente vai para a equipe com este resumo (fn_processar_aviso_agenda).
+// O resumo leva só o assunto (procedimento, prazo, assunto do pedido), nunca nome ou telefone do paciente.
+const diaBR = (d) => (/^\d{4}-\d{2}-\d{2}/.test(String(d ?? '')) ? String(d).slice(0, 10).split('-').reverse().join('/') : null);
+const ASSUNTO_LIGACAO = { agendamento: 'agendamento', resultado: 'resultado de exame', financeiro: 'financeiro', documentos: 'documentos', outro: 'outro assunto' };
+const AVISOS = {
+  'discharge.followup_needed': (d) => ({ tipo: 'retorno_pos_alta', id: d.retorno_id,
+    resumo: `Retorno pós-alta: marcar ${d.procedimento ?? 'a consulta de retorno'}${diaBR(d.prazo) ? ` até ${diaBR(d.prazo)}` : ''} (aba Retorno pós-alta do sistema do hospital).` }),
+  'callback.unreachable': (d) => ({ tipo: 'ligacao_sem_sucesso', id: d.pedido_id,
+    resumo: `Pedido de ligação (${ASSUNTO_LIGACAO[d.assunto] ?? 'outro assunto'}): ${d.tentativas ?? 3} tentativas sem sucesso; o hospital pediu para o paciente responder por escrito.` }),
+  'appointment.companion_reminder': (d) => ({ tipo: 'acompanhante', id: d.id,
+    resumo: `Acompanhante obrigatório: ${d.procedimento ?? 'procedimento'}${d.inicio_local ? ` em ${d.inicio_local}` : ''}, acompanhante de ${d.acompanhante?.idade_minima ?? 18} anos ou mais${d.acompanhante?.motivo ? ` (${d.acompanhante.motivo})` : ''}. Registre o acompanhante no sistema do hospital (aba Acompanhante).` }),
+};
+
 export function dadosDoEvento(tipo, dados) {
   const t = (v, n) => (v == null ? null : String(v).slice(0, n));
+  if (AVISOS[tipo] && dados && typeof dados === 'object') {
+    const a = AVISOS[tipo](dados);
+    return a.id ? { tipo: a.tipo, id: t(a.id, 100), resumo: t(a.resumo, 500) } : null;
+  }
   if (OFERTAS[tipo] && dados && typeof dados === 'object') {
     const o = OFERTAS[tipo](dados);
     if (!o.id) return null;
