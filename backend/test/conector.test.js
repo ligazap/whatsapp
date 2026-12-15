@@ -292,3 +292,69 @@ test('rota do backend exige o segredo do banco', async () => {
   assert.equal(ok.status, 200);
   assert.equal(ok.body.integracoes, 0);
 });
+
+// ---------------------------------------------------------------- respostas às ofertas de vaga
+function oferta(id, extra = {}) {
+  return { id, empresa_id: EMP, tipo: 'lista_espera', externo_id: `OF-${id}`, slot_token: null, telefone: '+5584999990000',
+    resposta: 'aceitar', tentativas: 0, proxima_tentativa_em: null, processado_em: null, ...extra };
+}
+function comOfertas(...lista) {
+  db.tabelas.integracao_ofertas = lista;
+  db.tabelas.integracoes_api[0].operacoes.responderOferta = {
+    metodo: 'POST', caminho: '/ofertas/responder',
+    corpo: { tipo: '{{tipo}}', id: '{{id}}', resposta: '{{resposta}}', telefone: '{{telefone}}', slot_token: '{{slot_token}}' },
+  };
+  const concluidas = [];
+  db.rpcRespostas.concluir_oferta_agenda = (a) => {
+    concluidas.push(a);
+    const o = db.tabelas.integracao_ofertas.find((x) => x.id === a.p_id);
+    Object.assign(o, { resultado: a.p_resultado, processado_em: new Date().toISOString() });
+    return true;
+  };
+  return concluidas;
+}
+
+test('oferta: "1" vai ao hospital e o resultado volta ao paciente com a mensagem de lá', async () => {
+  const concluidas = comOfertas(oferta(1), oferta(2, { resposta: null }), oferta(3, { tipo: 'sobreaviso', resposta: 'aceitar', slot_token: 'tok-9' }));
+  resposta = (url, op) => (JSON.parse(op.body).tipo === 'sobreaviso'
+    ? { status: 200, corpo: { resultado: 'encerrada', mensagem_whatsapp: 'Essa vaga já foi.' } }
+    : { status: 200, corpo: { resultado: 'aceita', mensagem_whatsapp: '✅ Pronto! Protocolo X.' } });
+  await sincronizarIntegracoes(db, { opcoes });
+  const enviadas = chamadas.filter((c) => c.url.endsWith('/ofertas/responder'));
+  assert.equal(enviadas.length, 2);                                     // a sem resposta ainda não vai
+  assert.deepEqual(enviadas[0].corpo, { tipo: 'lista_espera', id: 'OF-1', resposta: 'aceitar', telefone: '+5584999990000' });
+  assert.equal(enviadas[1].corpo.slot_token, 'tok-9');
+  assert.deepEqual(concluidas.map((c) => [c.p_id, c.p_resultado, c.p_mensagem]),
+    [[1, 'aceita', '✅ Pronto! Protocolo X.'], [3, 'encerrada', 'Essa vaga já foi.']]);
+});
+
+test('oferta: sem "resultado" na resposta, 2xx vale como feito, com a mensagem padrão', async () => {
+  const concluidas = comOfertas(oferta(1, { resposta: 'recusar' }));
+  resposta = () => ({ status: 200 });
+  await sincronizarIntegracoes(db, { opcoes });
+  assert.deepEqual([concluidas[0].p_resultado, concluidas[0].p_mensagem], ['recusada', 'Tudo bem, registramos a sua resposta.']);
+});
+
+test('oferta: erro 5xx tenta de novo; 4xx não se repete e avisa o paciente', async () => {
+  const concluidas = comOfertas(oferta(1), oferta(2, { tipo: 'antecipacao' }));
+  resposta = (url, op) => (JSON.parse(op.body).tipo === 'antecipacao' ? { status: 400, corpo: { mensagem: 'VALIDACAO: id' } } : { status: 503 });
+  await sincronizarIntegracoes(db, { opcoes });
+  const [o1, o2] = db.tabelas.integracao_ofertas;
+  assert.equal(o1.processado_em, null);
+  assert.equal(o1.tentativas, 1);
+  assert.ok(new Date(o1.proxima_tentativa_em) > new Date());
+  assert.match(o1.erro, /HTTP 503/);
+  assert.equal(o2.resultado, 'falhou');
+  assert.deepEqual(concluidas.map((c) => [c.p_id, c.p_resultado]), [[2, 'falhou']]);
+  o1.proxima_tentativa_em = null;
+  o1.tentativas = 4;
+  await sincronizarIntegracoes(db, { opcoes });                       // 5ª tentativa: esgotou
+  assert.equal(o1.resultado, 'falhou');
+});
+
+test('oferta: sem a operação configurada, nada é enviado', async () => {
+  comOfertas(oferta(1));
+  delete db.tabelas.integracoes_api[0].operacoes.responderOferta;
+  await sincronizarIntegracoes(db, { opcoes });
+  assert.equal(chamadas.filter((c) => c.url.endsWith('/ofertas/responder')).length, 0);
+});

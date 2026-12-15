@@ -285,9 +285,22 @@ export function assinaturaAgendaValida(rawBody, cabecalho, segredo, agora = Date
 }
 
 /** Só o que o banco precisa guardar: no lembrete do dia, o id do agendamento lá, o protocolo e o início (nada do paciente). */
+// Ofertas de vaga do sistema do hospital: a conversa passa a esperar "1" ou "2" (fn_processar_oferta)
+const OFERTAS = {
+  'waitlist.slot_offered': (d) => ({ tipo: 'lista_espera', id: d.oferta_id, responder_ate: d.responder_ate }),
+  'appointment.earlier_slot_offered': (d) => ({ tipo: 'antecipacao', id: d.oferta_id, responder_ate: d.responder_ate }),
+  // a vaga do sobreaviso vale até o horário dela; o slot_token vai junto para marcar
+  'standby.slot_available': (d) => ({ tipo: 'sobreaviso', id: d.sobreaviso_id, responder_ate: d.vaga?.inicio, slot_token: d.slot_token }),
+};
+
 export function dadosDoEvento(tipo, dados) {
-  if (tipo !== 'appointment.same_day_reminder' || !dados?.id) return null;
   const t = (v, n) => (v == null ? null : String(v).slice(0, n));
+  if (OFERTAS[tipo] && dados && typeof dados === 'object') {
+    const o = OFERTAS[tipo](dados);
+    if (!o.id) return null;
+    return { tipo: o.tipo, id: t(o.id, 100), responder_ate: t(o.responder_ate, 40), slot_token: t(o.slot_token, 2000) };
+  }
+  if (tipo !== 'appointment.same_day_reminder' || !dados?.id) return null;
   return { id: t(dados.id, 100), protocolo: t(dados.protocolo, 40), inicio: t(dados.inicio, 40) };
 }
 

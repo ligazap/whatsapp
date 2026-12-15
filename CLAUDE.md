@@ -108,7 +108,7 @@ avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy co
 
 ### Testes (rode antes de todo commit que mexa no código)
 ```bash
-tests/sql/run.sh                 # banco: 368 de segurança + 430 de integração (Postgres local do hook)
+tests/sql/run.sh                 # banco: 368 de segurança + 462 de integração (Postgres local do hook)
 cd backend && npm test           # webhook + conector: 86 testes, com Supabase falso e Meta simulada
 ```
 O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem. O job `contrato-ligasystem`

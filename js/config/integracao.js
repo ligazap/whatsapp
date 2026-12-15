@@ -25,6 +25,7 @@ const AJUDA = [
   ['cancelarAgendamento', 'Consulta cancelada.', 'externo_id, codigo, motivo'],
   ['atualizarStatus', 'Confirmada, realizada ou falta.', 'externo_id, codigo, status (use {{status|status}} para traduzir)'],
   ['enviarPedido', 'Pedido de agendamento (modo solicitação ou sem horário livre).', 'codigo, telefone, paciente_nome, paciente_nascimento, paciente_cpf, especialidade_id/_nome, convenio_id/_nome, preferencia_dia, preferencia_periodo, motivo, criado_local'],
+  ['responderOferta', 'Resposta "1" (aceitar) ou "2" (recusar) do paciente à oferta de vaga que o sistema do hospital mandou (lista de espera, vaga mais cedo, sobreaviso). A resposta pode trazer resultado e mensagem_whatsapp, que vai ao paciente.', 'tipo (lista_espera, antecipacao, sobreaviso), id (da oferta), resposta (aceitar ou recusar), telefone, slot_token'],
   ['listarEspecialidades', 'Campos esperados: id, nome e, se houver, tipo ("consulta" ou "exame").', '—'],
   ['listarConvenios', 'Campos esperados: id e nome.', '—'],
   ['listarProfissionais', 'Campos esperados: id, nome, especialidade_id (o id da especialidade lá) e registro.', '—'],
