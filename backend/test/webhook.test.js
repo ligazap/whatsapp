@@ -1060,3 +1060,27 @@ test('eventos da agenda: ofertas de vaga levam ao banco o tipo, o id, o prazo e 
   await postarEvento(ev.corpo, ev.assinatura);
   assert.equal(recebido.p_dados, null, 'oferta sem id não guarda dados');
 });
+
+test('eventos da agenda: avisos de resposta livre levam o tipo, o id e um resumo sem nome nem telefone do paciente', async () => {
+  let recebido;
+  db.rpcRespostas = { segredo_eventos_agenda: SEG_EV, receber_evento_agenda: (a) => { recebido = a; return 'enviado'; } };
+  const paciente = { nome: 'Maria Teste', telefone: '+5584999990001', prontuario: 'PR-1' };
+  let ev = eventoAgenda({ retorno_id: 'rt-1', procedimento: 'Consulta - Oncologia', prazo: '2026-12-29', paciente, mensagem_whatsapp: 'Olá' },
+    { event_type: 'discharge.followup_needed' });
+  await postarEvento(ev.corpo, ev.assinatura);
+  assert.deepEqual(recebido.p_dados, { tipo: 'retorno_pos_alta', id: 'rt-1',
+    resumo: 'Retorno pós-alta: marcar Consulta - Oncologia até 29/12/2026 (aba Retorno pós-alta do sistema do hospital).' });
+  ev = eventoAgenda({ pedido_id: 'lg-1', assunto: 'resultado', tentativas: 3, paciente, mensagem_whatsapp: 'Olá' }, { event_type: 'callback.unreachable' });
+  await postarEvento(ev.corpo, ev.assinatura);
+  assert.equal(recebido.p_dados.tipo, 'ligacao_sem_sucesso');
+  assert.match(recebido.p_dados.resumo, /resultado de exame\): 3 tentativas/);
+  ev = eventoAgenda({ id: 'ag-9', procedimento: 'Colonoscopia', inicio_local: '16/12/2026 08:00', paciente,
+    acompanhante: { idade_minima: 18, motivo: 'Sedação', informado: false }, mensagem_whatsapp: 'Olá' }, { event_type: 'appointment.companion_reminder' });
+  await postarEvento(ev.corpo, ev.assinatura);
+  assert.equal(recebido.p_dados.tipo, 'acompanhante');
+  assert.match(recebido.p_dados.resumo, /Colonoscopia em 16\/12\/2026 08:00, acompanhante de 18 anos ou mais \(Sedação\)/);
+  for (const r of [recebido.p_dados.resumo]) assert.ok(!r.includes('Maria') && !r.includes('99990001'), 'sem dados do paciente');
+  ev = eventoAgenda({ paciente }, { event_type: 'callback.unreachable' });
+  await postarEvento(ev.corpo, ev.assinatura);
+  assert.equal(recebido.p_dados, null, 'aviso sem id não guarda dados');
+});

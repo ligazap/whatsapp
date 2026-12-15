@@ -108,8 +108,8 @@ avise o usuário antes de seguir (credencial expirada, host bloqueado, deploy co
 
 ### Testes (rode antes de todo commit que mexa no código)
 ```bash
-tests/sql/run.sh                 # banco: 368 de segurança + 462 de integração (Postgres local do hook)
-cd backend && npm test           # webhook + conector: 86 testes, com Supabase falso e Meta simulada
+tests/sql/run.sh                 # banco: 368 de segurança + 467 de integração (Postgres local do hook)
+cd backend && npm test           # webhook + conector: 96 testes, com Supabase falso e Meta simulada
 ```
 O CI (`ci-pages.yml`) roda os dois conjuntos a cada push e só publica o front se passarem. O job `contrato-ligasystem`
 roda o teste de contrato da API do LigaSystem (`ligazap/agendamento`) com este `backend/conector.js`; não trava a publicação.
@@ -540,6 +540,9 @@ select jobname, schedule, active from cron.job;
   30 dias). Tela: bloco "Eventos do sistema do hospital" em Integração da agenda. Contrato: `docs/INTEGRACAO-AGENDA.md` seção 4B.
   Lembrete do dia (`appointment.same_day_reminder`): `p_dados` (id, protocolo, início) → `integracao_lembretes_dia`; a resposta 1/2
   é tratada no gatilho de mensagens por `privado.fn_processar_lembrete_dia` (confirma/cancela a consulta ligada pelo `externo_id`, senão equipe).
+  Avisos com resposta livre (`discharge.followup_needed`, `callback.unreachable`, `appointment.companion_reminder`): o backend
+  (`AVISOS` em `webhook.js`) manda tipo, id e resumo sem dados do paciente → `integracao_avisos`; a primeira resposta em 48 h vai
+  para a equipe com o resumo (`privado.fn_processar_aviso_agenda`, depois do lembrete do dia no gatilho de mensagens).
 - ✅ Conector: **remarcação em um aviso só** (dez/2026). Com `remarcarAgendamento` configurada, o `cancelada` da consulta antiga
   (o que tem um `remarcada` com `dados.anterior_id` = ela) é marcado processado sem envio; `anterior_externo_id` é lido de
   `consultas` na hora do envio e o `remarcada` espera enquanto a antiga tem evento pendente. Sem a operação, nada muda.
