@@ -1088,4 +1088,23 @@ test('eventos da agenda: avisos de resposta livre levam o tipo, o id e um resumo
   ev = eventoAgenda({ paciente }, { event_type: 'callback.unreachable' });
   await postarEvento(ev.corpo, ev.assinatura);
   assert.equal(recebido.p_dados, null, 'aviso sem id não guarda dados');
+  // convites: a resposta vai à equipe com o assunto (rastreamento e reativação usam o id do evento)
+  ev = eventoAgenda({ paciente, rastreamento: { programa: 'mama', exame: 'Mamografia' }, mensagem_whatsapp: 'Responda para agendar.' }, { event_type: 'screening.invitation' });
+  await postarEvento(ev.corpo, ev.assinatura);
+  assert.equal(recebido.p_dados.tipo, 'rastreamento');
+  assert.equal(recebido.p_dados.id, recebido.p_evento_id);
+  assert.match(recebido.p_dados.resumo, /Convite do rastreamento: Mamografia \(mama\)/);
+  ev = eventoAgenda({ pendencia_id: 'vc-1', prazo: '2026-12-30T10:00:00Z', procedimento: 'Consulta - Hematologia', paciente, mensagem_whatsapp: 'Olá' }, { event_type: 'lab.critical_followup' });
+  await postarEvento(ev.corpo, ev.assinatura);
+  assert.deepEqual([recebido.p_dados.tipo, recebido.p_dados.id], ['valor_critico', 'vc-1']);
+  assert.match(recebido.p_dados.resumo, /marcar Consulta - Hematologia até 30\/12\/2026/);
+  ev = eventoAgenda({ agendamento_id: 'ag-77', protocolo: 'AG-77', procedimento: 'Tomografia', paciente, mensagem_whatsapp: 'Laudo pronto' }, { event_type: 'report.ready' });
+  await postarEvento(ev.corpo, ev.assinatura);
+  assert.deepEqual([recebido.p_dados.tipo, recebido.p_dados.id], ['laudo', 'ag-77']);
+  for (const [tp, d] of [['patient.reactivation', { especialidade: 'Cardiologia' }], ['task_force.invitation', { waitlist_id: 'w-1', mutirao: { procedimento: 'Catarata', data: '2027-01-10' } }],
+    ['fit_in_request.declined', { pedido: { codigo: 'PE-1', procedimento: 'Consulta' } }]]) {
+    ev = eventoAgenda({ ...d, paciente, mensagem_whatsapp: 'Olá' }, { event_type: tp });
+    await postarEvento(ev.corpo, ev.assinatura);
+    assert.ok(recebido.p_dados?.id && !recebido.p_dados.resumo.includes('Maria') && !recebido.p_dados.resumo.includes('99990001'), tp);
+  }
 });

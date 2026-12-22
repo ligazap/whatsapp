@@ -1936,6 +1936,19 @@ insert into public.mensagens (atendimento_id, empresa_id, remetente_tipo, conteu
 select teste.ok('pedidos da conversa: sem a operação pedidoConversa, "meus agendamentos" não vira pedido',
   not exists (select 1 from public.integracao_pedidos_conversa where atendimento_id = :'ev_at'));
 
+-- Laudo pronto sem a operação: a resposta vai à equipe com o resumo (e o "Recebemos" automático), sem pedido
+set role service_role;
+select public.receber_evento_agenda(:'emp', 'ev-laudo-conv-1', 'report.ready', :'ev_tel', 'Laudo pronto. Responda aqui para combinar o envio.',
+  jsonb_build_object('tipo', 'laudo', 'id', 'AG-LD-1', 'resumo', 'Laudo pronto: Tomografia (protocolo AG-9).')) as ld_r1 \gset
+reset role;
+insert into public.mensagens (atendimento_id, empresa_id, remetente_tipo, conteudo) values (:'ev_at', :'emp', 'cliente', 'Podem mandar por e-mail?');
+select teste.ok('laudo sem a operação: resumo para a equipe, "Recebemos" ao paciente e nenhum pedido', :'ld_r1' = 'enviado'
+  and (select tipo from public.integracao_avisos where externo_id = 'AG-LD-1') = 'laudo'
+  and (select respondido_em is not null from public.integracao_avisos where externo_id = 'AG-LD-1')
+  and (select assistente_resumo like 'Laudo pronto: Tomografia%' from public.atendimentos where id = :'ev_at')
+  and exists (select 1 from public.mensagens where atendimento_id = :'ev_at' and conteudo like '✅ Recebemos! A equipe do hospital%')
+  and not exists (select 1 from public.integracao_pedidos_conversa where atendimento_id = :'ev_at'));
+
 -- Pedidos da conversa com a operação pedidoConversa: portal, CPF depois de "mais de um paciente", indicação e falta
 update public.integracoes_api set operacoes = operacoes || '{"pedidoConversa": {"metodo": "POST", "caminho": "/conversa"}}' where empresa_id = :'emp';
 insert into public.mensagens (atendimento_id, empresa_id, remetente_tipo, conteudo) values (:'ev_at', :'emp', 'cliente', '  Meus Agendamentos ');
@@ -1985,7 +1998,22 @@ select teste.ok('falta com a operação: a resposta vira pedido da busca ativa c
   and exists (select 1 from public.mensagens where atendimento_id = :'ev_at' and remetente_tipo = 'sistema' and conteudo like '%registrada na busca ativa%'));
 select teste.ok('pedidos da conversa: há trabalho para o conector', privado.fn_ha_integracao_pendente());
 update public.integracao_pedidos_conversa set resultado = 'registrada', processado_em = now() where atendimento_id = :'ev_at' and processado_em is null;
+-- Resposta a um convite (rastreamento, sem id no evento: vale o id do evento) com a operação: vai ao hospital com assunto e referência
+set role service_role;
+select public.receber_evento_agenda(:'emp', 'ev-rastr-conv-1', 'screening.invitation', :'ev_tel', 'Responda esta mensagem para agendar.',
+  jsonb_build_object('tipo', 'rastreamento', 'id', 'ev-rastr-conv-1', 'resumo', 'Convite do rastreamento: Mamografia (mama).')) as rs_r1 \gset
+reset role;
+insert into public.mensagens (atendimento_id, empresa_id, remetente_tipo, conteudo) values (:'ev_at', :'emp', 'cliente', 'Quero agendar a mamografia');
+select teste.ok('convite com a operação: a resposta vira pedido "resposta" com assunto e referência, segue para a equipe com o resumo e quem responde é o hospital',
+  :'rs_r1' = 'enviado'
+  and exists (select 1 from public.integracao_pedidos_conversa where atendimento_id = :'ev_at' and tipo = 'resposta' and assunto = 'rastreamento'
+                and referencia = 'ev-rastr-conv-1' and texto = 'Quero agendar a mamografia' and processado_em is null)
+  and (select assistente_resumo like 'Convite do rastreamento: Mamografia%' from public.atendimentos where id = :'ev_at')
+  and exists (select 1 from public.mensagens where atendimento_id = :'ev_at' and remetente_tipo = 'sistema' and conteudo like '%aba Respostas do WhatsApp%'));
+update public.integracao_pedidos_conversa set resultado = 'registrada', processado_em = now() where atendimento_id = :'ev_at' and processado_em is null;
 update public.integracoes_api set operacoes = operacoes - 'pedidoConversa' where empresa_id = :'emp';
+select teste.falha('pedidos da conversa: tipo desconhecido é recusado pelo banco',
+  $$insert into public.integracao_pedidos_conversa (empresa_id, atendimento_id, tipo, telefone) select empresa_id, id, 'outro', '+5584999990000' from public.atendimentos limit 1$$, 'check');
 select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
 set role authenticated;
 select teste.falha('pedidos da conversa: painel não lê a tabela', $$select * from public.integracao_pedidos_conversa$$, 'permission denied');

@@ -307,13 +307,28 @@ const AVISOS = {
     resumo: `Falta: ${d.procedimento?.nome ?? 'atendimento'}${d.inicio_local ? ` em ${d.inicio_local}` : ''}${d.protocolo ? ` (protocolo ${d.protocolo})` : ''}. Combine a remarcação com o paciente (aba Faltosos do sistema do hospital).` }),
   'appointment.companion_reminder': (d) => ({ tipo: 'acompanhante', id: d.id,
     resumo: `Acompanhante obrigatório: ${d.procedimento ?? 'procedimento'}${d.inicio_local ? ` em ${d.inicio_local}` : ''}, acompanhante de ${d.acompanhante?.idade_minima ?? 18} anos ou mais${d.acompanhante?.motivo ? ` (${d.acompanhante.motivo})` : ''}. Registre o acompanhante no sistema do hospital (aba Acompanhante).` }),
+  // Convites que pedem "responda esta mensagem": a resposta vai à equipe com o assunto e, com a operação pedidoConversa,
+  // fica na aba Respostas do WhatsApp do sistema do hospital. Rastreamento e reativação não têm id: vale o do evento.
+  'screening.invitation': (d) => ({ tipo: 'rastreamento', id: null, idDoEvento: true,
+    resumo: `Convite do rastreamento: ${d.rastreamento?.exame ?? 'exame preventivo'}${d.rastreamento?.programa ? ` (${d.rastreamento.programa})` : ''}. Combine o agendamento com o paciente (aba Rastreamento do sistema do hospital).` }),
+  'patient.reactivation': (d) => ({ tipo: 'reativacao', id: null, idDoEvento: true,
+    resumo: `Convite de retorno${d.especialidade ? ` (${d.especialidade})` : ''}: o paciente não vem há algum tempo. Combine o agendamento (aba Reativação de pacientes do sistema do hospital).` }),
+  'task_force.invitation': (d) => ({ tipo: 'mutirao', id: d.waitlist_id ?? null,
+    resumo: `Convite do mutirão de ${d.mutirao?.procedimento ?? 'atendimento'}${diaBR(d.mutirao?.data) ? ` em ${diaBR(d.mutirao.data)}` : ''}: confirme a vaga com o paciente (aba Mutirão do sistema do hospital).` }),
+  'lab.critical_followup': (d) => ({ tipo: 'valor_critico', id: d.pendencia_id ?? null,
+    resumo: `Consulta pelo resultado do exame: marcar ${d.procedimento ?? 'a consulta'}${diaBR(d.prazo) ? ` até ${diaBR(d.prazo)}` : ''} (aba Consulta por valor crítico do sistema do hospital).` }),
+  'fit_in_request.declined': (d) => ({ tipo: 'encaixe_recusado', id: d.pedido?.codigo ?? null,
+    resumo: `Encaixe recusado${d.pedido?.codigo ? ` (pedido ${d.pedido.codigo})` : ''}: ofereça outro horário${d.pedido?.procedimento ? ` de ${d.pedido.procedimento}` : ''} ou a lista de espera (aba Pedidos de encaixe do sistema do hospital).` }),
+  'report.ready': (d) => ({ tipo: 'laudo', id: d.agendamento_id ?? null,
+    resumo: `Laudo pronto: ${d.procedimento ?? 'exame'}${d.protocolo ? ` (protocolo ${d.protocolo})` : ''}. Combine a retirada ou o envio com o paciente (aba Laudos do sistema do hospital).` }),
 };
 
-export function dadosDoEvento(tipo, dados) {
+export function dadosDoEvento(tipo, dados, eventoId = null) {
   const t = (v, n) => (v == null ? null : String(v).slice(0, n));
   if (AVISOS[tipo] && dados && typeof dados === 'object') {
     const a = AVISOS[tipo](dados);
-    return a.id ? { tipo: a.tipo, id: t(a.id, 100), resumo: t(a.resumo, 500) } : null;
+    const id = a.id ?? (a.idDoEvento ? eventoId : null);   // convite sem id próprio: vale o id do evento
+    return id ? { tipo: a.tipo, id: t(id, 100), resumo: t(a.resumo, 500) } : null;
   }
   if (OFERTAS[tipo] && dados && typeof dados === 'object') {
     const o = OFERTAS[tipo](dados);
@@ -350,7 +365,7 @@ async function receberEventoAgenda({ query = {}, headers = {}, rawBody = '', cor
   const mensagem = typeof dados.mensagem_whatsapp === 'string' ? dados.mensagem_whatsapp : null;
   const { data: resultado, error: e2 } = await db().rpc('receber_evento_agenda', {
     p_empresa_id: empresa, p_evento_id: eventoId, p_tipo: tipo, p_telefone: telefone ? String(telefone) : null, p_mensagem: mensagem,
-    p_dados: dadosDoEvento(tipo, dados),
+    p_dados: dadosDoEvento(tipo, dados, eventoId),
   });
   // 500 faz o sistema do hospital tentar de novo; o banco deduplica pelo event_id
   if (e2) return { status: 500, body: 'Erro interno', detalhe: `${tipo}: erro: ${e2.message}`.slice(0, 300) };

@@ -1377,7 +1377,7 @@ create index if not exists integracao_avisos_at_idx on public.integracao_avisos 
 -- Falta (appointment.no_show): a resposta do paciente também vai à busca ativa do sistema do hospital (pedidoConversa).
 alter table public.integracao_avisos drop constraint if exists integracao_avisos_tipo_check;
 alter table public.integracao_avisos add constraint integracao_avisos_tipo_check
-  check (tipo in ('retorno_pos_alta', 'ligacao_sem_sucesso', 'acompanhante', 'falta'));
+  check (tipo in ('retorno_pos_alta', 'ligacao_sem_sucesso', 'acompanhante', 'falta', 'rastreamento', 'reativacao', 'mutirao', 'valor_critico', 'encaixe_recusado', 'laudo'));
 
 -- Pedidos do paciente na conversa que o sistema do hospital atende: link do portal ("meus agendamentos", "meus dados"),
 -- código de indicação e a resposta à mensagem de falta. Com a operação pedidoConversa do conector, o backend leva o pedido e
@@ -1401,6 +1401,14 @@ create table if not exists public.integracao_pedidos_conversa (
   check ((processado_em is null) = (resultado is null))
 );
 create index if not exists integracao_pedidos_conversa_at_idx on public.integracao_pedidos_conversa (atendimento_id);
+-- Resposta a um convite do hospital (rastreamento, reativação, mutirão...): assunto e referência do aviso
+alter table public.integracao_pedidos_conversa add column if not exists assunto text
+  check (assunto is null or assunto ~ '^[a-z_]{1,40}$');
+alter table public.integracao_pedidos_conversa add column if not exists referencia text
+  check (referencia is null or char_length(referencia) between 1 and 100);
+alter table public.integracao_pedidos_conversa drop constraint if exists integracao_pedidos_conversa_tipo_check;
+alter table public.integracao_pedidos_conversa add constraint integracao_pedidos_conversa_tipo_check
+  check (tipo in ('portal', 'indicacao', 'faltoso', 'resposta'));
 create index if not exists integracao_pedidos_conversa_emp_idx on public.integracao_pedidos_conversa (empresa_id) where processado_em is null;
 
 -- Diário das chamadas do conector: só operação, situação HTTP, tempo e um resumo do erro. Nunca dados do paciente. 30 dias.
@@ -5815,8 +5823,10 @@ begin
            processado_em = null, tentativas = 0, proxima_tentativa_em = null, erro = null;
   end if;
   -- Aviso com resposta livre: a próxima mensagem do paciente vai para a equipe com o resumo (ver fn_processar_aviso_agenda)
-  if v_res = 'enviado' and p_tipo in ('discharge.followup_needed', 'callback.unreachable', 'appointment.companion_reminder', 'appointment.no_show')
-     and v_tof in ('retorno_pos_alta', 'ligacao_sem_sucesso', 'acompanhante', 'falta') and v_ext <> ''
+  if v_res = 'enviado' and p_tipo in ('discharge.followup_needed', 'callback.unreachable', 'appointment.companion_reminder', 'appointment.no_show',
+                                      'screening.invitation', 'patient.reactivation', 'task_force.invitation', 'lab.critical_followup',
+                                      'fit_in_request.declined', 'report.ready')
+     and v_tof in ('retorno_pos_alta', 'ligacao_sem_sucesso', 'acompanhante', 'falta', 'rastreamento', 'reativacao', 'mutirao', 'valor_critico', 'encaixe_recusado', 'laudo') and v_ext <> ''
      and btrim(coalesce(p_dados ->> 'resumo', '')) <> '' then
     insert into public.integracao_avisos (empresa_id, atendimento_id, tipo, externo_id, resumo)
     values (p_empresa_id, v_at, v_tof, v_ext, left(btrim(p_dados ->> 'resumo'), 500))
@@ -5985,19 +5995,22 @@ begin
   update public.integracao_avisos set respondido_em = now()
    where atendimento_id = p_atendimento_id and respondido_em is null;
   select * into v_emp from public.empresas where id = v_a.empresa_id;
-  -- Falta com a operação pedidoConversa: a resposta entra na busca ativa do hospital, que responde ao paciente
-  if v_a.tipo = 'falta' and exists (select 1 from public.integracoes_api i where i.empresa_id = v_a.empresa_id and i.ativo
+  -- Com a operação pedidoConversa: a resposta à falta entra na busca ativa do hospital e a resposta a um convite (rastreamento,
+  -- reativação, mutirão, valor crítico, encaixe recusado, laudo) na aba Respostas do WhatsApp; o hospital responde ao paciente
+  if v_a.tipo in ('falta', 'rastreamento', 'reativacao', 'mutirao', 'valor_critico', 'encaixe_recusado', 'laudo') and exists (select 1 from public.integracoes_api i where i.empresa_id = v_a.empresa_id and i.ativo
                                        and i.base_url is not null and i.operacoes ? 'pedidoConversa') then
     select '+' || c.ddi || c.numero_telefone into v_tel
       from public.atendimentos a join public.contatos c on c.id = a.contato_id where a.id = p_atendimento_id;
     if v_tel ~ '^\+[0-9]{10,15}$' then
-      insert into public.integracao_pedidos_conversa (empresa_id, atendimento_id, tipo, telefone, texto)
-      values (v_a.empresa_id, p_atendimento_id, 'faltoso', v_tel, left(btrim(p_texto), 1000));
+      insert into public.integracao_pedidos_conversa (empresa_id, atendimento_id, tipo, telefone, texto, assunto, referencia)
+      values (v_a.empresa_id, p_atendimento_id, case when v_a.tipo = 'falta' then 'faltoso' else 'resposta' end, v_tel, left(btrim(p_texto), 1000),
+              case when v_a.tipo <> 'falta' then v_a.tipo end, case when v_a.tipo <> 'falta' then left(v_a.externo_id, 100) end);
       v_api := true;
     end if;
   end if;
   perform privado.fn_registrar_sistema(p_atendimento_id, v_a.resumo || ' O paciente respondeu ao aviso: siga com ele por aqui.'
-    || case when v_api then ' A resposta foi registrada na busca ativa do sistema do hospital.' else '' end);
+    || case when v_api and v_a.tipo = 'falta' then ' A resposta foi registrada na busca ativa do sistema do hospital.'
+            when v_api then ' A resposta foi registrada no sistema do hospital (aba Respostas do WhatsApp).' else '' end);
   update public.atendimentos set
          assistente_resumo = left(v_a.resumo || ' O paciente respondeu ao aviso.', 2000),
          departamento_id = coalesce(departamento_id, v_emp.assistente_departamento_id),

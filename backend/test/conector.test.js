@@ -440,6 +440,17 @@ test('pedido da conversa: 5xx tenta de novo; 4xx não se repete e avisa o pacien
   assert.equal(p1.resultado, 'falhou');
 });
 
+test('pedido da conversa: a resposta ao convite leva assunto e referência; complementada sem mensagem não escreve ao paciente', async () => {
+  const concluidos = comPedidosConversa(pedidoConv(1, { tipo: 'resposta', texto: 'Quero agendar', assunto: 'rastreamento', referencia: 'ev-9' }));
+  db.tabelas.integracoes_api[0].operacoes.pedidoConversa.corpo = { tipo: '{{tipo}}', telefone: '{{telefone}}', texto: '{{texto}}',
+    assunto: '{{assunto}}', referencia: '{{referencia}}' };
+  resposta = () => ({ status: 200, corpo: { resultado: 'complementada', mensagem_whatsapp: null } });
+  await sincronizarIntegracoes(db, { opcoes });
+  const [env] = chamadas.filter((c) => c.url.endsWith('/conversa'));
+  assert.deepEqual(env.corpo, { tipo: 'resposta', telefone: '+5584999990000', texto: 'Quero agendar', assunto: 'rastreamento', referencia: 'ev-9' });
+  assert.deepEqual(concluidos.map((c) => [c.p_resultado, c.p_mensagem]), [['complementada', null]]);
+});
+
 test('pedido da conversa: sem a operação configurada, nada é enviado', async () => {
   comPedidosConversa(pedidoConv(1));
   delete db.tabelas.integracoes_api[0].operacoes.pedidoConversa;
