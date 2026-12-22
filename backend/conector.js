@@ -22,7 +22,7 @@
 import dns from 'node:dns/promises';
 import net from 'node:net';
 
-export const OPERACOES = ['criarAgendamento', 'remarcarAgendamento', 'cancelarAgendamento', 'atualizarStatus', 'enviarPedido', 'responderOferta', 'pedidoConversa',
+export const OPERACOES = ['criarAgendamento', 'remarcarAgendamento', 'cancelarAgendamento', 'atualizarStatus', 'enviarPedido', 'responderOferta', 'pedidoConversa', 'lerConfiguracao',
   'listarEspecialidades', 'listarConvenios', 'listarProfissionais', 'listarGrade', 'listarOcupados'];
 
 const CAMPOS_PADRAO = {
@@ -461,6 +461,30 @@ async function processarPedidos(ctx, fuso) {
   return enviados;
 }
 
+// Configuração automática: o sistema do hospital informa as operações (GET /configuracao) e o banco as confere e substitui.
+// A URL base, a autenticação e o segredo nunca vêm de lá.
+async function atualizarConfiguracao(ctx) {
+  const { db, cfg } = ctx;
+  if (!cfg.operacoes.lerConfiguracao) return null;
+  let resumo = null;
+  try {
+    const r = await executar(ctx, 'lerConfiguracao', {});
+    const ops = r.json && typeof r.json === 'object' && !Array.isArray(r.json) ? r.json.operacoes : null;
+    if (!ops || typeof ops !== 'object' || Array.isArray(ops)) throw new Error('A resposta não traz "operacoes".');
+    const { data, error } = await db.rpc('integracao_aplicar_configuracao', { p_empresa_id: cfg.empresa_id, p_operacoes: ops });
+    if (error) throw new Error(error.message);
+    resumo = data;
+    if (data?.alterou) {
+      const { data: nova } = await db.from('integracoes_api').select('operacoes').eq('empresa_id', cfg.empresa_id).maybeSingle();
+      if (nova?.operacoes) cfg.operacoes = nova.operacoes;     // a rodada já usa as operações novas
+    }
+  } catch (e) {
+    if (!ctx.erros.at(-1)?.startsWith('lerConfiguracao')) ctx.erros.push(`lerConfiguracao: ${e.message}`);   // a chamada HTTP já registrou
+  }
+  await db.from('integracoes_api').update({ config_em: new Date().toISOString() }).eq('empresa_id', cfg.empresa_id);
+  return resumo;
+}
+
 async function sincronizarCatalogo(ctx) {
   const { db, cfg } = ctx;
   const resumo = {};
@@ -527,6 +551,7 @@ export async function sincronizarIntegracoes(db, { empresaId = null, opcoes = {}
     cfg.operacoes ??= {};
     const { ctx, fuso } = await contexto(db, cfg, opcoes);
     const r = { empresa_id: cfg.empresa_id };
+    if (cfg.operacoes.lerConfiguracao && (cfg.sincronizar_ja || vencido(cfg.config_em, 60))) r.configuracao = await atualizarConfiguracao(ctx);
     if (cfg.sincronizar_catalogo && (cfg.sincronizar_ja || vencido(cfg.catalogo_em, 60))) r.catalogo = await sincronizarCatalogo(ctx);
     if (cfg.sincronizar_ocupados && (cfg.sincronizar_ja || vencido(cfg.ocupados_em, 5))) r.ocupados = await sincronizarOcupados(ctx, fuso);
     r.eventos = await processarEventos(ctx, fuso);

@@ -5557,12 +5557,13 @@ end $$;
 -- Conector de API sem código (admin configura; o backend executa)
 -- ---------------------------------------------------------------------------
 alter table public.integracoes_api add column if not exists ativado_em timestamptz;   -- só eventos depois daqui vão para a API
+alter table public.integracoes_api add column if not exists config_em timestamptz;    -- última leitura da configuração automática (lerConfiguracao)
 
 -- Operações que o conector entende (ver docs/INTEGRACAO-AGENDA.md, seção "Conector sem código")
 create or replace function privado.fn_integracao_operacoes()
 returns text[] language sql immutable set search_path = '' as $$
   select array['criarAgendamento', 'remarcarAgendamento', 'cancelarAgendamento', 'atualizarStatus', 'enviarPedido', 'responderOferta',
-               'pedidoConversa', 'listarEspecialidades', 'listarConvenios', 'listarProfissionais', 'listarGrade', 'listarOcupados']
+               'pedidoConversa', 'lerConfiguracao', 'listarEspecialidades', 'listarConvenios', 'listarProfissionais', 'listarGrade', 'listarOcupados']
 $$;
 
 -- Configuração para a tela (admin): nunca devolve o segredo, só se ele existe e quando mudou
@@ -5602,6 +5603,27 @@ begin
                   from (select * from public.integracao_registros r0 where r0.empresa_id = v_eu.empresa_id order by r0.id desc limit 30) r));
 end $$;
 
+-- Confere as operações do conector (salvas pela tela ou trazidas do sistema do hospital por lerConfiguracao)
+create or replace function privado.fn_validar_operacoes(v_ops jsonb)
+returns void language plpgsql immutable set search_path = '' as $$
+declare k text; o jsonb;
+begin
+  for k, o in select * from jsonb_each(v_ops) loop
+    if not k = any (privado.fn_integracao_operacoes()) then
+      raise exception 'Operação desconhecida: %.', k using errcode = '22023';
+    end if;
+    if jsonb_typeof(o) <> 'object' or coalesce(o ->> 'metodo', '') not in ('GET', 'POST', 'PUT', 'PATCH', 'DELETE')
+       or coalesce(o ->> 'caminho', '') !~ '^/\S*$' or char_length(o ->> 'caminho') > 300 or o ->> 'caminho' ~ '(://|\.\.|@)' then
+      raise exception 'Operação %: informe "metodo" (GET, POST, PUT, PATCH ou DELETE) e "caminho" começando com /, sem "://", ".." ou "@".', k
+        using errcode = '22023';
+    end if;
+    if (o ? 'query' and jsonb_typeof(o -> 'query') <> 'object') or (o ? 'campos' and jsonb_typeof(o -> 'campos') <> 'object')
+       or (o ? 'lista' and jsonb_typeof(o -> 'lista') <> 'string') then
+      raise exception 'Operação %: "query" e "campos" são objetos e "lista" é um texto.', k using errcode = '22023';
+    end if;
+  end loop;
+end $$;
+
 create or replace function public.salvar_integracao(p jsonb)
 returns void language plpgsql security definer set search_path = '' as $$
 declare
@@ -5619,20 +5641,7 @@ begin
   if jsonb_typeof(v_ops) <> 'object' or jsonb_typeof(v_val) <> 'object' then
     raise exception 'Operações e valores precisam ser objetos JSON.' using errcode = '22023';
   end if;
-  for k, o in select * from jsonb_each(v_ops) loop
-    if not k = any (privado.fn_integracao_operacoes()) then
-      raise exception 'Operação desconhecida: %.', k using errcode = '22023';
-    end if;
-    if jsonb_typeof(o) <> 'object' or coalesce(o ->> 'metodo', '') not in ('GET', 'POST', 'PUT', 'PATCH', 'DELETE')
-       or coalesce(o ->> 'caminho', '') !~ '^/\S*$' or char_length(o ->> 'caminho') > 300 or o ->> 'caminho' ~ '(://|\.\.|@)' then
-      raise exception 'Operação %: informe "metodo" (GET, POST, PUT, PATCH ou DELETE) e "caminho" começando com /, sem "://", ".." ou "@".', k
-        using errcode = '22023';
-    end if;
-    if (o ? 'query' and jsonb_typeof(o -> 'query') <> 'object') or (o ? 'campos' and jsonb_typeof(o -> 'campos') <> 'object')
-       or (o ? 'lista' and jsonb_typeof(o -> 'lista') <> 'string') then
-      raise exception 'Operação %: "query" e "campos" são objetos e "lista" é um texto.', k using errcode = '22023';
-    end if;
-  end loop;
+  perform privado.fn_validar_operacoes(v_ops);
   if v_ativo and (v_url is null or v_ops = '{}'::jsonb) then
     raise exception 'Para ligar, informe a URL base e pelo menos uma operação.' using errcode = '22023';
   end if;
@@ -6092,6 +6101,39 @@ begin
   return true;
 end $$;
 
+-- Para o BACKEND: configuração automática. Com a operação lerConfiguracao, o sistema do hospital informa as operações
+-- (GET /configuracao) e elas substituem as salvas, conferidas pelas mesmas regras da tela. A URL base, a autenticação e o
+-- segredo nunca mudam por aqui. A própria lerConfiguracao fica sempre. Devolve as operações que entraram e as que saíram.
+create or replace function public.integracao_aplicar_configuracao(p_empresa_id uuid, p_operacoes jsonb)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_i    public.integracoes_api;
+  v_ops  jsonb;
+  v_novas text[];
+  v_sairam text[];
+begin
+  if jsonb_typeof(p_operacoes) is distinct from 'object' or p_operacoes = '{}'::jsonb then
+    raise exception 'Operações inválidas.' using errcode = '22023';
+  end if;
+  select * into v_i from public.integracoes_api where empresa_id = p_empresa_id for update;
+  if not found or not (v_i.operacoes ? 'lerConfiguracao') then return null; end if;
+  -- ignora o que esta versão do LigaZap ainda não conhece (o hospital pode estar à frente)
+  select coalesce(jsonb_object_agg(k, o), '{}') into v_ops from jsonb_each(p_operacoes) as e(k, o)
+   where k = any (privado.fn_integracao_operacoes()) and k <> 'lerConfiguracao';
+  v_ops := v_ops || jsonb_build_object('lerConfiguracao', v_i.operacoes -> 'lerConfiguracao');
+  perform privado.fn_validar_operacoes(v_ops);
+  if v_ops = v_i.operacoes then return jsonb_build_object('alterou', false); end if;
+  select coalesce(array_agg(k order by k), '{}') into v_novas from jsonb_object_keys(v_ops) k where not v_i.operacoes ? k;
+  select coalesce(array_agg(k order by k), '{}') into v_sairam from jsonb_object_keys(v_i.operacoes) k where not v_ops ? k;
+  update public.integracoes_api set operacoes = v_ops, atualizado_em = now() where empresa_id = p_empresa_id;
+  insert into public.config_registros (empresa_id, usuario_id, usuario_nome, secao, acao, item, alteracoes)
+  values (p_empresa_id, null, 'Sistema do hospital (configuração automática)', 'integracoes_api', 'alterou',
+          'Integração com o sistema do hospital', jsonb_build_object('operacoes',
+            jsonb_strip_nulls(jsonb_build_object('novas', nullif(to_jsonb(v_novas), '[]'::jsonb), 'sairam', nullif(to_jsonb(v_sairam), '[]'::jsonb),
+                                                 'alteradas', 'sim'))));
+  return jsonb_build_object('alterou', true, 'novas', to_jsonb(v_novas), 'sairam', to_jsonb(v_sairam));
+end $$;
+
 -- Há trabalho para o conector? (pg_cron só chama o backend quando sim)
 create or replace function privado.fn_ha_integracao_pendente()
 returns boolean language sql stable security definer set search_path = '' as $$
@@ -6100,6 +6142,7 @@ returns boolean language sql stable security definer set search_path = '' as $$
     where i.ativo and i.base_url is not null and (
       i.sincronizar_ja
       or (i.sincronizar_catalogo and coalesce(i.catalogo_em, '-infinity') < now() - interval '1 hour')
+      or (i.operacoes ? 'lerConfiguracao' and coalesce(i.config_em, '-infinity') < now() - interval '1 hour')
       or (i.sincronizar_ocupados and i.operacoes ? 'listarOcupados' and coalesce(i.ocupados_em, '-infinity') < now() - interval '5 minutes')
       or exists (select 1 from public.agenda_eventos e where e.empresa_id = i.empresa_id and e.processado_em is null
                  and e.criado_em >= i.ativado_em and e.tentativas < 10 and coalesce(e.proxima_tentativa_em, '-infinity') <= now())
@@ -7934,6 +7977,8 @@ grant execute on function public.segredo_eventos_agenda(uuid), public.receber_ev
 revoke all on function public.concluir_oferta_agenda(uuid, bigint, text, text) from public, anon, authenticated;
 grant execute on function public.concluir_oferta_agenda(uuid, bigint, text, text) to service_role;
 revoke all on function public.concluir_pedido_conversa(uuid, bigint, text, text) from public, anon, authenticated;
+revoke all on function public.integracao_aplicar_configuracao(uuid, jsonb) from public, anon, authenticated;
+grant execute on function public.integracao_aplicar_configuracao(uuid, jsonb) to service_role;
 grant execute on function public.concluir_pedido_conversa(uuid, bigint, text, text) to service_role;
 revoke all on function public.segredo_integracao(uuid), public.integracao_aplicar_catalogo(uuid, text, jsonb),
   public.integracao_aplicar_ocupados(uuid, timestamptz, timestamptz, jsonb), public.integracao_aplicar_grade(uuid, jsonb)

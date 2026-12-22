@@ -352,6 +352,41 @@ test('oferta: erro 5xx tenta de novo; 4xx não se repete e avisa o paciente', as
   assert.equal(o1.resultado, 'falhou');
 });
 
+// ---------------------------------------------------------------- configuração automática (lerConfiguracao)
+test('configuração automática: lê as operações no hospital, o banco aplica e a rodada já usa as novas', async () => {
+  const cfg = db.tabelas.integracoes_api[0];
+  cfg.operacoes.lerConfiguracao = { metodo: 'GET', caminho: '/configuracao' };
+  cfg.config_em = null;
+  let aplicada;
+  db.rpcRespostas.integracao_aplicar_configuracao = (a) => {
+    aplicada = a;
+    cfg.operacoes = { ...a.p_operacoes, lerConfiguracao: cfg.operacoes.lerConfiguracao };
+    return { alterou: true, novas: ['pedidoConversa'], sairam: [] };
+  };
+  resposta = (url) => (url.endsWith('/configuracao')
+    ? { status: 200, corpo: { instrucoes: 'x', base_url: 'https://outro.exemplo', operacoes: { pedidoConversa: { metodo: 'POST', caminho: '/conversa' } } } }
+    : { status: 200, corpo: [] });
+  const [r] = await sincronizarIntegracoes(db, { opcoes });
+  assert.deepEqual(aplicada.p_operacoes, { pedidoConversa: { metodo: 'POST', caminho: '/conversa' } });   // só as operações, nunca a URL
+  assert.equal(r.configuracao.alterou, true);
+  assert.ok(cfg.config_em);
+  const n = chamadas.filter((c) => c.url.endsWith('/configuracao')).length;
+  await sincronizarIntegracoes(db, { opcoes });                       // dentro da hora: não lê de novo
+  assert.equal(chamadas.filter((c) => c.url.endsWith('/configuracao')).length, n);
+});
+
+test('configuração automática: resposta sem "operacoes" vira erro e não mexe no banco', async () => {
+  const cfg = db.tabelas.integracoes_api[0];
+  cfg.operacoes.lerConfiguracao = { metodo: 'GET', caminho: '/configuracao' };
+  cfg.config_em = null;
+  let chamou = false;
+  db.rpcRespostas.integracao_aplicar_configuracao = () => { chamou = true; return null; };
+  resposta = (url) => (url.endsWith('/configuracao') ? { status: 200, corpo: { outra: 1 } } : { status: 200, corpo: [] });
+  const [r] = await sincronizarIntegracoes(db, { opcoes });
+  assert.equal(chamou, false);
+  assert.ok(r.erros >= 1);
+});
+
 // ---------------------------------------------------------------- pedidos da conversa (portal, indicação, falta)
 function pedidoConv(id, extra = {}) {
   return { id, empresa_id: EMP, tipo: 'portal', telefone: '+5584999990000', cpf: null, codigo: null, texto: null,

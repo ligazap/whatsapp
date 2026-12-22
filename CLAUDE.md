@@ -124,8 +124,12 @@ se o arquivo está em dia. O `tailwind.css` vem depois do `style.css` (a mesma o
    `create or replace`, `add column if not exists`.
 2. Acrescente testes em `tests/sql/10_rls_test.sql` ou `20_integracao_test.sql`. Os stubs do
    Supabase, Vault, pg_net e pg_cron ficam em `tests/sql/00_supabase_stub.sql`.
-3. Rode os testes. Com a confirmação do usuário, aplique no Supabase (projeto `lcrypjoyqcjriplgoawh`).
-   Aplique **antes** do front ou backend novo entrar no ar.
+3. Rode os testes. **Quem aplica em produção é o CI:** ao mesclar na `main` uma mudança em `sql/schema.sql` ou
+   `sql/integracao.sql`, o job `banco` (`scripts/aplicar-banco.sh`) aplica os dois, nessa ordem, no projeto
+   `lcrypjoyqcjriplgoawh` e confere RLS, grants de anon e funções `fn_*`; só depois o front é publicado. O token fica no
+   segredo `SUPABASE_ACCESS_TOKEN` do repositório (sem ele, o job só avisa). Para reaplicar: Actions → "Testes e
+   publicação" → Run workflow. A mescla do PR é a confirmação do usuário. O backend (Vercel) publica ao mesmo tempo:
+   mudança que o backend novo exige no banco deve ser compatível com o banco antigo por alguns minutos.
 4. Rode `get_advisors` (security e performance) se o conector do Supabase estiver disponível.
 
 ### Mudou o backend?
