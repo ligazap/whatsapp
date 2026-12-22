@@ -22,7 +22,7 @@
 import dns from 'node:dns/promises';
 import net from 'node:net';
 
-export const OPERACOES = ['criarAgendamento', 'remarcarAgendamento', 'cancelarAgendamento', 'atualizarStatus', 'enviarPedido', 'responderOferta',
+export const OPERACOES = ['criarAgendamento', 'remarcarAgendamento', 'cancelarAgendamento', 'atualizarStatus', 'enviarPedido', 'responderOferta', 'pedidoConversa',
   'listarEspecialidades', 'listarConvenios', 'listarProfissionais', 'listarGrade', 'listarOcupados'];
 
 const CAMPOS_PADRAO = {
@@ -379,6 +379,51 @@ async function processarOfertas(ctx) {
   return feitas;
 }
 
+// Pedidos da conversa (link do portal, código de indicação, resposta à falta): o hospital devolve resultado e mensagem_whatsapp.
+const MAX_TENTATIVAS_CONVERSA = 5;
+const MENSAGEM_CONVERSA_FALHOU = {
+  portal: 'Não conseguimos gerar o link do portal agora. A recepção vai falar com você.',
+  indicacao: 'Não conseguimos registrar o código agora. A recepção vai falar com você.',
+  faltoso: '✅ Recebemos! A equipe do hospital continua com você por aqui.',
+};
+async function concluirPedidoConversa(db, empresaId, id, resultado, mensagem) {
+  const { error } = await db.rpc('concluir_pedido_conversa', { p_empresa_id: empresaId, p_id: id, p_resultado: resultado, p_mensagem: mensagem ?? null });
+  if (error) throw new Error(error.message);
+}
+
+async function processarPedidosConversa(ctx) {
+  const { db, cfg } = ctx;
+  if (!cfg.operacoes.pedidoConversa) return 0;
+  const agora = Date.now();
+  const { data } = await db.from('integracao_pedidos_conversa')
+    .select('id, tipo, telefone, cpf, codigo, texto, tentativas, proxima_tentativa_em')
+    .eq('empresa_id', cfg.empresa_id).is('processado_em', null).lt('tentativas', MAX_TENTATIVAS_CONVERSA).order('id').limit(50);
+  let feitos = 0;
+  for (const p of data ?? []) {
+    if (p.proxima_tentativa_em && new Date(p.proxima_tentativa_em).getTime() > agora) continue;
+    try {
+      const r = await executar(ctx, 'pedidoConversa', { tipo: p.tipo, telefone: p.telefone, cpf: p.cpf, codigo: p.codigo, texto: p.texto });
+      const j = r.json && typeof r.json === 'object' && !Array.isArray(r.json) ? r.json : {};
+      const resultado = typeof j.resultado === 'string' && /^[a-z_]{1,40}$/.test(j.resultado) ? j.resultado : 'feito';
+      const msg = [j.mensagem_whatsapp, j.mensagem].find((m) => typeof m === 'string' && m.trim()) ?? null;
+      await concluirPedidoConversa(db, cfg.empresa_id, p.id, resultado, msg);
+      feitos += 1;
+    } catch (e) {
+      const n = (p.tentativas ?? 0) + 1;
+      const definitivo = e.status >= 400 && e.status < 500 && ![408, 429].includes(e.status);
+      if (definitivo || n >= MAX_TENTATIVAS_CONVERSA) {
+        await db.from('integracao_pedidos_conversa').update({ tentativas: n, erro: String(e.message).slice(0, 300) }).eq('id', p.id);
+        await concluirPedidoConversa(db, cfg.empresa_id, p.id, 'falhou', MENSAGEM_CONVERSA_FALHOU[p.tipo] ?? null);
+      } else {
+        await db.from('integracao_pedidos_conversa').update({
+          tentativas: n, erro: String(e.message).slice(0, 300), proxima_tentativa_em: new Date(Date.now() + 2 ** n * 60000).toISOString(),
+        }).eq('id', p.id);
+      }
+    }
+  }
+  return feitos;
+}
+
 async function processarPedidos(ctx, fuso) {
   const { db, cfg } = ctx;
   if (!cfg.operacoes.enviarPedido) return 0;
@@ -487,6 +532,7 @@ export async function sincronizarIntegracoes(db, { empresaId = null, opcoes = {}
     r.eventos = await processarEventos(ctx, fuso);
     r.pedidos = await processarPedidos(ctx, fuso);
     r.ofertas = await processarOfertas(ctx);
+    r.pedidos_conversa = await processarPedidosConversa(ctx);
     r.erros = ctx.erros.length;
     await db.from('integracoes_api').update({
       sincronizar_ja: false,

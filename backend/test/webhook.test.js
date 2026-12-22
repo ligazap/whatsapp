@@ -1080,6 +1080,11 @@ test('eventos da agenda: avisos de resposta livre levam o tipo, o id e um resumo
   assert.equal(recebido.p_dados.tipo, 'acompanhante');
   assert.match(recebido.p_dados.resumo, /Colonoscopia em 16\/12\/2026 08:00, acompanhante de 18 anos ou mais \(Sedação\)/);
   for (const r of [recebido.p_dados.resumo]) assert.ok(!r.includes('Maria') && !r.includes('99990001'), 'sem dados do paciente');
+  ev = eventoAgenda({ id: 'ag-10', protocolo: 'AG-2026-000010', procedimento: { codigo: 'C1', nome: 'Consulta - Oncologia' }, inicio_local: '20/12/2026 09:00',
+    paciente, mensagem_whatsapp: 'Sentimos a sua falta.' }, { event_type: 'appointment.no_show' });
+  await postarEvento(ev.corpo, ev.assinatura);
+  assert.deepEqual(recebido.p_dados, { tipo: 'falta', id: 'ag-10',
+    resumo: 'Falta: Consulta - Oncologia em 20/12/2026 09:00 (protocolo AG-2026-000010). Combine a remarcação com o paciente (aba Faltosos do sistema do hospital).' });
   ev = eventoAgenda({ paciente }, { event_type: 'callback.unreachable' });
   await postarEvento(ev.corpo, ev.assinatura);
   assert.equal(recebido.p_dados, null, 'aviso sem id não guarda dados');

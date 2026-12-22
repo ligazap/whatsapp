@@ -1893,6 +1893,77 @@ set role authenticated;
 select teste.falha('avisos: painel não lê a tabela', $$select * from public.integracao_avisos$$, 'permission denied');
 reset role;
 
+-- Falta (appointment.no_show): sem a operação pedidoConversa, a resposta vai só para a equipe
+set role service_role;
+select public.receber_evento_agenda(:'emp', 'ev-fa-1', 'appointment.no_show', :'ev_tel', 'Sentimos a sua falta. Responda aqui.',
+  jsonb_build_object('tipo', 'falta', 'id', 'FA-1', 'resumo', 'Falta: Consulta em 20/12/2026 (protocolo AG-1).')) as fa_r1 \gset
+reset role;
+insert into public.mensagens (atendimento_id, empresa_id, remetente_tipo, conteudo) values (:'ev_at', :'emp', 'cliente', 'Tive um imprevisto');
+select teste.ok('falta: sem a operação, a resposta vai para a equipe com o resumo e nenhum pedido é criado', :'fa_r1' = 'enviado'
+  and (select respondido_em is not null from public.integracao_avisos where externo_id = 'FA-1')
+  and (select assistente_resumo like 'Falta: Consulta em 20/12/2026%' from public.atendimentos where id = :'ev_at')
+  and not exists (select 1 from public.integracao_pedidos_conversa where atendimento_id = :'ev_at'));
+select count(*) as pc_m0 from public.mensagens where atendimento_id = :'ev_at' \gset
+insert into public.mensagens (atendimento_id, empresa_id, remetente_tipo, conteudo) values (:'ev_at', :'emp', 'cliente', 'Meus agendamentos');
+select teste.ok('pedidos da conversa: sem a operação pedidoConversa, "meus agendamentos" não vira pedido',
+  not exists (select 1 from public.integracao_pedidos_conversa where atendimento_id = :'ev_at'));
+
+-- Pedidos da conversa com a operação pedidoConversa: portal, CPF depois de "mais de um paciente", indicação e falta
+update public.integracoes_api set operacoes = operacoes || '{"pedidoConversa": {"metodo": "POST", "caminho": "/conversa"}}' where empresa_id = :'emp';
+insert into public.mensagens (atendimento_id, empresa_id, remetente_tipo, conteudo) values (:'ev_at', :'emp', 'cliente', '  Meus Agendamentos ');
+select teste.ok('pedidos da conversa: "meus agendamentos" vira pedido do portal com o telefone do contato e avisa que está gerando',
+  exists (select 1 from public.integracao_pedidos_conversa where atendimento_id = :'ev_at' and tipo = 'portal' and telefone ~ '^\+55' and processado_em is null)
+  and exists (select 1 from public.mensagens where atendimento_id = :'ev_at' and conteudo like '⏳ Um instante: já enviamos aqui o link%'));
+insert into public.mensagens (atendimento_id, empresa_id, remetente_tipo, conteudo) values (:'ev_at', :'emp', 'cliente', 'portal');
+select teste.ok('pedidos da conversa: repetido em andamento não duplica',
+  (select count(*) from public.integracao_pedidos_conversa where atendimento_id = :'ev_at') = 1
+  and exists (select 1 from public.mensagens where atendimento_id = :'ev_at' and conteudo like '⏳ Já estamos cuidando%'));
+select id as pc1 from public.integracao_pedidos_conversa where atendimento_id = :'ev_at' and tipo = 'portal' \gset
+set role service_role;
+select public.concluir_pedido_conversa(:'emp', :pc1, 'varios_pacientes', 'Há mais de um paciente com este número. Envie o CPF do titular.') as pc_c1 \gset
+select public.concluir_pedido_conversa(:'emp', :pc1, 'enviado', 'outra') as pc_c2 \gset
+select teste.falha('pedidos da conversa: resultado inválido é recusado', $$select public.concluir_pedido_conversa(gen_random_uuid(), 1, 'Não!', null)$$, 'Resultado inválido');
+reset role;
+insert into public.mensagens (atendimento_id, empresa_id, remetente_tipo, conteudo) values (:'ev_at', :'emp', 'cliente', '123.456.789-09');
+select teste.ok('pedidos da conversa: conclui uma vez com a mensagem do hospital; o CPF logo depois vira o pedido do titular',
+  :'pc_c1'::boolean and not :'pc_c2'::boolean
+  and exists (select 1 from public.mensagens where atendimento_id = :'ev_at' and conteudo like 'Há mais de um paciente%')
+  and exists (select 1 from public.integracao_pedidos_conversa where atendimento_id = :'ev_at' and tipo = 'portal' and cpf = '12345678909' and processado_em is null));
+select id as pc2 from public.integracao_pedidos_conversa where atendimento_id = :'ev_at' and cpf = '12345678909' \gset
+set role service_role;
+select public.concluir_pedido_conversa(:'emp', :pc2, 'nao_encontrado', 'Não encontramos um cadastro.') as pc_c3 \gset
+reset role;
+select teste.ok('pedidos da conversa: concluído apaga o CPF; sem cadastro, a equipe recebe o resumo',
+  (select cpf is null and resultado = 'nao_encontrado' from public.integracao_pedidos_conversa where id = :pc2)
+  and (select assistente_resumo like 'Link do portal: o sistema do hospital não atendeu o pedido (nao_encontrado)%' from public.atendimentos where id = :'ev_at'));
+insert into public.mensagens (atendimento_id, empresa_id, remetente_tipo, conteudo) values (:'ev_at', :'emp', 'cliente', '98765432100');
+insert into public.mensagens (atendimento_id, empresa_id, remetente_tipo, conteudo) values (:'ev_at', :'emp', 'cliente', 'Código de indicação: abc123');
+insert into public.mensagens (atendimento_id, empresa_id, remetente_tipo, conteudo) values (:'ev_at', :'emp', 'cliente', 'quero saber do código do meu exame');
+select teste.ok('pedidos da conversa: CPF fora do pedido não conta; "Código de indicação: abc123" vira indicação ABC123; frase comum não vira pedido',
+  not exists (select 1 from public.integracao_pedidos_conversa where atendimento_id = :'ev_at' and cpf = '98765432100')
+  and exists (select 1 from public.integracao_pedidos_conversa where atendimento_id = :'ev_at' and tipo = 'indicacao' and codigo = 'ABC123')
+  and (select count(*) from public.integracao_pedidos_conversa where atendimento_id = :'ev_at') = 3);
+update public.integracao_pedidos_conversa set resultado = 'registrada', processado_em = now() where atendimento_id = :'ev_at' and processado_em is null;
+set role service_role;
+select public.receber_evento_agenda(:'emp', 'ev-fa-2', 'appointment.no_show', :'ev_tel', 'Sentimos a sua falta. Responda aqui.',
+  jsonb_build_object('tipo', 'falta', 'id', 'FA-2', 'resumo', 'Falta: Exame em 21/12/2026 (protocolo AG-2).')) as fa_r2 \gset
+reset role;
+select count(*) as fa_ack0 from public.mensagens where atendimento_id = :'ev_at' and conteudo like '✅ Recebemos! A equipe do hospital%' \gset
+insert into public.mensagens (atendimento_id, empresa_id, remetente_tipo, conteudo) values (:'ev_at', :'emp', 'cliente', 'Desculpe, quero remarcar');
+select teste.ok('falta com a operação: a resposta vira pedido da busca ativa com o texto, segue para a equipe e quem responde é o hospital',
+  exists (select 1 from public.integracao_pedidos_conversa where atendimento_id = :'ev_at' and tipo = 'faltoso' and texto = 'Desculpe, quero remarcar' and processado_em is null)
+  and (select assistente_resumo like 'Falta: Exame em 21/12/2026%' from public.atendimentos where id = :'ev_at')
+  and (select count(*) from public.mensagens where atendimento_id = :'ev_at' and conteudo like '✅ Recebemos! A equipe do hospital%') = :fa_ack0
+  and exists (select 1 from public.mensagens where atendimento_id = :'ev_at' and remetente_tipo = 'sistema' and conteudo like '%registrada na busca ativa%'));
+select teste.ok('pedidos da conversa: há trabalho para o conector', privado.fn_ha_integracao_pendente());
+update public.integracao_pedidos_conversa set resultado = 'registrada', processado_em = now() where atendimento_id = :'ev_at' and processado_em is null;
+update public.integracoes_api set operacoes = operacoes - 'pedidoConversa' where empresa_id = :'emp';
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select teste.falha('pedidos da conversa: painel não lê a tabela', $$select * from public.integracao_pedidos_conversa$$, 'permission denied');
+select teste.falha('pedidos da conversa: painel não conclui pedido', $$select public.concluir_pedido_conversa(gen_random_uuid(), 1, 'enviado', null)$$, 'permission denied');
+reset role;
+
 set role service_role;
 select teste.falha('eventos: empresa inexistente é recusada',
   $$select public.receber_evento_agenda(gen_random_uuid(), 'ev-x', 'a.b', '+5511999999999', 'oi')$$, 'Empresa não encontrada');

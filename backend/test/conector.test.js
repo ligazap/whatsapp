@@ -352,6 +352,66 @@ test('oferta: erro 5xx tenta de novo; 4xx não se repete e avisa o paciente', as
   assert.equal(o1.resultado, 'falhou');
 });
 
+// ---------------------------------------------------------------- pedidos da conversa (portal, indicação, falta)
+function pedidoConv(id, extra = {}) {
+  return { id, empresa_id: EMP, tipo: 'portal', telefone: '+5584999990000', cpf: null, codigo: null, texto: null,
+    tentativas: 0, proxima_tentativa_em: null, processado_em: null, ...extra };
+}
+function comPedidosConversa(...lista) {
+  db.tabelas.integracao_pedidos_conversa = lista;
+  db.tabelas.integracoes_api[0].operacoes.pedidoConversa = {
+    metodo: 'POST', caminho: '/conversa',
+    corpo: { tipo: '{{tipo}}', telefone: '{{telefone}}', cpf: '{{cpf}}', codigo: '{{codigo}}', texto: '{{texto}}' },
+  };
+  const concluidos = [];
+  db.rpcRespostas.concluir_pedido_conversa = (a) => {
+    concluidos.push(a);
+    Object.assign(db.tabelas.integracao_pedidos_conversa.find((x) => x.id === a.p_id), { resultado: a.p_resultado, processado_em: new Date().toISOString() });
+    return true;
+  };
+  return concluidos;
+}
+
+test('pedido da conversa: vai ao hospital só com o preenchido e a mensagem de lá volta ao paciente', async () => {
+  const concluidos = comPedidosConversa(pedidoConv(1), pedidoConv(2, { tipo: 'indicacao', codigo: 'ABC123' }),
+    pedidoConv(3, { tipo: 'faltoso', texto: 'Quero remarcar' }));
+  resposta = (url, op) => {
+    const b = JSON.parse(op.body);
+    return b.tipo === 'portal' ? { status: 200, corpo: { resultado: 'enviado', mensagem_whatsapp: 'Seu link: https://x/portal/l/abc' } }
+      : b.tipo === 'indicacao' ? { status: 200, corpo: { resultado: 'codigo_invalido', mensagem_whatsapp: 'Não encontramos o código.' } }
+      : { status: 200 };
+  };
+  await sincronizarIntegracoes(db, { opcoes });
+  const enviados = chamadas.filter((c) => c.url.endsWith('/conversa'));
+  assert.deepEqual(enviados.map((c) => c.corpo), [{ tipo: 'portal', telefone: '+5584999990000' },
+    { tipo: 'indicacao', telefone: '+5584999990000', codigo: 'ABC123' }, { tipo: 'faltoso', telefone: '+5584999990000', texto: 'Quero remarcar' }]);
+  assert.deepEqual(concluidos.map((c) => [c.p_id, c.p_resultado, c.p_mensagem]),
+    [[1, 'enviado', 'Seu link: https://x/portal/l/abc'], [2, 'codigo_invalido', 'Não encontramos o código.'], [3, 'feito', null]]);
+});
+
+test('pedido da conversa: 5xx tenta de novo; 4xx não se repete e avisa o paciente', async () => {
+  const concluidos = comPedidosConversa(pedidoConv(1), pedidoConv(2, { tipo: 'indicacao', codigo: 'ABC123' }));
+  resposta = (url, op) => (JSON.parse(op.body).tipo === 'indicacao' ? { status: 400, corpo: { mensagem: 'VALIDACAO: codigo' } } : { status: 503 });
+  await sincronizarIntegracoes(db, { opcoes });
+  const [p1, p2] = db.tabelas.integracao_pedidos_conversa;
+  assert.equal(p1.processado_em, null);
+  assert.equal(p1.tentativas, 1);
+  assert.match(p1.erro, /HTTP 503/);
+  assert.equal(p2.resultado, 'falhou');
+  assert.deepEqual(concluidos.map((c) => [c.p_id, c.p_resultado, c.p_mensagem]), [[2, 'falhou', 'Não conseguimos registrar o código agora. A recepção vai falar com você.']]);
+  p1.proxima_tentativa_em = null;
+  p1.tentativas = 4;
+  await sincronizarIntegracoes(db, { opcoes });
+  assert.equal(p1.resultado, 'falhou');
+});
+
+test('pedido da conversa: sem a operação configurada, nada é enviado', async () => {
+  comPedidosConversa(pedidoConv(1));
+  delete db.tabelas.integracoes_api[0].operacoes.pedidoConversa;
+  await sincronizarIntegracoes(db, { opcoes });
+  assert.equal(chamadas.filter((c) => c.url.endsWith('/conversa')).length, 0);
+});
+
 test('oferta: sem a operação configurada, nada é enviado', async () => {
   comOfertas(oferta(1));
   delete db.tabelas.integracoes_api[0].operacoes.responderOferta;
