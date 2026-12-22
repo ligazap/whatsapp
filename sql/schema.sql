@@ -1374,6 +1374,34 @@ create table if not exists public.integracao_avisos (
   unique (empresa_id, tipo, externo_id)
 );
 create index if not exists integracao_avisos_at_idx on public.integracao_avisos (atendimento_id) where respondido_em is null;
+-- Falta (appointment.no_show): a resposta do paciente também vai à busca ativa do sistema do hospital (pedidoConversa).
+alter table public.integracao_avisos drop constraint if exists integracao_avisos_tipo_check;
+alter table public.integracao_avisos add constraint integracao_avisos_tipo_check
+  check (tipo in ('retorno_pos_alta', 'ligacao_sem_sucesso', 'acompanhante', 'falta'));
+
+-- Pedidos do paciente na conversa que o sistema do hospital atende: link do portal ("meus agendamentos", "meus dados"),
+-- código de indicação e a resposta à mensagem de falta. Com a operação pedidoConversa do conector, o backend leva o pedido e
+-- devolve ao paciente a mensagem do resultado (public.concluir_pedido_conversa), que apaga o CPF e o texto. Só o banco e o
+-- backend gravam. 30 dias.
+create table if not exists public.integracao_pedidos_conversa (
+  id                   bigint generated always as identity primary key,
+  empresa_id           uuid not null references public.empresas (id) on delete cascade,
+  atendimento_id       uuid not null references public.atendimentos (id) on delete cascade,
+  tipo                 text not null check (tipo in ('portal', 'indicacao', 'faltoso')),
+  telefone             text not null check (telefone ~ '^\+[0-9]{10,15}$'),
+  cpf                  text check (cpf is null or cpf ~ '^[0-9]{11}$'),
+  codigo               text check (codigo is null or codigo ~ '^[A-Z0-9]{3,20}$'),
+  texto                text check (texto is null or char_length(texto) <= 1000),
+  criado_em            timestamptz not null default now(),
+  resultado            text check (resultado is null or resultado ~ '^[a-z_]{1,40}$'),
+  processado_em        timestamptz,
+  tentativas           smallint not null default 0,
+  proxima_tentativa_em timestamptz,
+  erro                 text check (erro is null or char_length(erro) <= 300),
+  check ((processado_em is null) = (resultado is null))
+);
+create index if not exists integracao_pedidos_conversa_at_idx on public.integracao_pedidos_conversa (atendimento_id);
+create index if not exists integracao_pedidos_conversa_emp_idx on public.integracao_pedidos_conversa (empresa_id) where processado_em is null;
 
 -- Diário das chamadas do conector: só operação, situação HTTP, tempo e um resumo do erro. Nunca dados do paciente. 30 dias.
 create table if not exists public.integracao_registros (
@@ -3198,7 +3226,11 @@ begin
   if new.remetente_tipo = 'cliente' and privado.fn_processar_lembrete_dia(new.atendimento_id, v_txt) then
     return new;
   end if;
-  -- Resposta livre a um aviso do sistema do hospital (retorno pós-alta, ligação sem sucesso, acompanhante): vai para a equipe
+  -- Pedido que o sistema do hospital atende (link do portal, código de indicação)
+  if new.remetente_tipo = 'cliente' and privado.fn_processar_pedido_conversa(new.atendimento_id, v_txt) then
+    return new;
+  end if;
+  -- Resposta livre a um aviso do sistema do hospital (retorno pós-alta, ligação sem sucesso, acompanhante, falta): vai para a equipe
   if new.remetente_tipo = 'cliente' then
     perform privado.fn_processar_aviso_agenda(new.atendimento_id, v_txt);
   end if;
@@ -4665,6 +4697,7 @@ begin
   delete from public.integracao_lembretes_dia where enviado_em < now() - interval '30 days';
   delete from public.integracao_ofertas where enviado_em < now() - interval '30 days';
   delete from public.integracao_avisos where enviado_em < now() - interval '30 days';
+  delete from public.integracao_pedidos_conversa where criado_em < now() - interval '30 days';
   delete from public.solicitacoes_agendamento where status <> 'pendente' and coalesce(atendido_em, criado_em) < now() - interval '1 year';
 end $$;
 
@@ -5529,7 +5562,7 @@ alter table public.integracoes_api add column if not exists ativado_em timestamp
 create or replace function privado.fn_integracao_operacoes()
 returns text[] language sql immutable set search_path = '' as $$
   select array['criarAgendamento', 'remarcarAgendamento', 'cancelarAgendamento', 'atualizarStatus', 'enviarPedido', 'responderOferta',
-               'listarEspecialidades', 'listarConvenios', 'listarProfissionais', 'listarGrade', 'listarOcupados']
+               'pedidoConversa', 'listarEspecialidades', 'listarConvenios', 'listarProfissionais', 'listarGrade', 'listarOcupados']
 $$;
 
 -- Configuração para a tela (admin): nunca devolve o segredo, só se ele existe e quando mudou
@@ -5773,8 +5806,8 @@ begin
            processado_em = null, tentativas = 0, proxima_tentativa_em = null, erro = null;
   end if;
   -- Aviso com resposta livre: a próxima mensagem do paciente vai para a equipe com o resumo (ver fn_processar_aviso_agenda)
-  if v_res = 'enviado' and p_tipo in ('discharge.followup_needed', 'callback.unreachable', 'appointment.companion_reminder')
-     and v_tof in ('retorno_pos_alta', 'ligacao_sem_sucesso', 'acompanhante') and v_ext <> ''
+  if v_res = 'enviado' and p_tipo in ('discharge.followup_needed', 'callback.unreachable', 'appointment.companion_reminder', 'appointment.no_show')
+     and v_tof in ('retorno_pos_alta', 'ligacao_sem_sucesso', 'acompanhante', 'falta') and v_ext <> ''
      and btrim(coalesce(p_dados ->> 'resumo', '')) <> '' then
     insert into public.integracao_avisos (empresa_id, atendimento_id, tipo, externo_id, resumo)
     values (p_empresa_id, v_at, v_tof, v_ext, left(btrim(p_dados ->> 'resumo'), 500))
@@ -5932,6 +5965,8 @@ returns boolean language plpgsql security definer set search_path = '' as $$
 declare
   v_a   public.integracao_avisos;
   v_emp public.empresas;
+  v_tel text;
+  v_api boolean := false;
 begin
   if btrim(coalesce(p_texto, '')) = '' then return false; end if;
   select * into v_a from public.integracao_avisos
@@ -5941,7 +5976,19 @@ begin
   update public.integracao_avisos set respondido_em = now()
    where atendimento_id = p_atendimento_id and respondido_em is null;
   select * into v_emp from public.empresas where id = v_a.empresa_id;
-  perform privado.fn_registrar_sistema(p_atendimento_id, v_a.resumo || ' O paciente respondeu ao aviso: siga com ele por aqui.');
+  -- Falta com a operação pedidoConversa: a resposta entra na busca ativa do hospital, que responde ao paciente
+  if v_a.tipo = 'falta' and exists (select 1 from public.integracoes_api i where i.empresa_id = v_a.empresa_id and i.ativo
+                                       and i.base_url is not null and i.operacoes ? 'pedidoConversa') then
+    select '+' || c.ddi || c.numero_telefone into v_tel
+      from public.atendimentos a join public.contatos c on c.id = a.contato_id where a.id = p_atendimento_id;
+    if v_tel ~ '^\+[0-9]{10,15}$' then
+      insert into public.integracao_pedidos_conversa (empresa_id, atendimento_id, tipo, telefone, texto)
+      values (v_a.empresa_id, p_atendimento_id, 'faltoso', v_tel, left(btrim(p_texto), 1000));
+      v_api := true;
+    end if;
+  end if;
+  perform privado.fn_registrar_sistema(p_atendimento_id, v_a.resumo || ' O paciente respondeu ao aviso: siga com ele por aqui.'
+    || case when v_api then ' A resposta foi registrada na busca ativa do sistema do hospital.' else '' end);
   update public.atendimentos set
          assistente_resumo = left(v_a.resumo || ' O paciente respondeu ao aviso.', 2000),
          departamento_id = coalesce(departamento_id, v_emp.assistente_departamento_id),
@@ -5949,8 +5996,100 @@ begin
          menu_status = case when departamento_id is null and v_emp.assistente_departamento_id is null
                             then coalesce(menu_status, 'escolhido') else menu_status end
    where id = p_atendimento_id;
-  perform privado.fn_enviar_automatica(p_atendimento_id, '✅ Recebemos! A equipe do hospital continua com você por aqui.', null::public.usuarios);
+  if not v_api then    -- com a API, quem responde é o sistema do hospital
+    perform privado.fn_enviar_automatica(p_atendimento_id, '✅ Recebemos! A equipe do hospital continua com você por aqui.', null::public.usuarios);
+  end if;
   return false;    -- segue para a fila da equipe
+end $$;
+
+-- Pedido do paciente que o sistema do hospital atende (integracao_pedidos_conversa), só com a operação pedidoConversa:
+--  - "meus agendamentos", "meus dados", "portal"...: o link pessoal do portal do paciente;
+--  - "código de indicação ABC123", "cupom ABC123": registra a indicação no atendimento particular;
+--  - o CPF (11 números) logo depois de "mais de um paciente com este número": o link do titular.
+-- true = tratado (não segue para assistente/menu/fila); o backend leva ao hospital e responde ao paciente.
+create or replace function privado.fn_processar_pedido_conversa(p_atendimento_id uuid, p_texto text)
+returns boolean language plpgsql security definer set search_path = '' as $$
+declare
+  v_t    text := privado.fn_assistente_norm(p_texto);
+  v_at   public.atendimentos;
+  v_tel  text;
+  v_tipo text;
+  v_cpf  text;
+  v_cod  text;
+  v_m    text[];
+begin
+  if btrim(coalesce(p_texto, '')) = '' or char_length(p_texto) > 80 then return false; end if;
+  select * into v_at from public.atendimentos where id = p_atendimento_id;
+  if not exists (select 1 from public.integracoes_api i where i.empresa_id = v_at.empresa_id and i.ativo and i.base_url is not null
+                   and i.operacoes ? 'pedidoConversa') then
+    return false;
+  end if;
+  if p_texto ~ '^\s*[0-9.\s-]+\s*$' and char_length(regexp_replace(p_texto, '\D', '', 'g')) = 11
+     and exists (select 1 from public.integracao_pedidos_conversa p
+                  where p.atendimento_id = p_atendimento_id and p.tipo = 'portal' and p.resultado = 'varios_pacientes'
+                    and p.processado_em > now() - interval '30 minutes'
+                    and not exists (select 1 from public.integracao_pedidos_conversa q where q.atendimento_id = p_atendimento_id and q.id > p.id)) then
+    v_tipo := 'portal';
+    v_cpf := regexp_replace(p_texto, '\D', '', 'g');
+  elsif v_t in ('portal', 'portal do paciente', 'meu portal', 'link do portal', 'acessar o portal', 'meus agendamentos',
+                'minhas consultas', 'meus exames', 'meus laudos', 'meus resultados', 'meus dados') then
+    v_tipo := 'portal';
+  else
+    v_m := regexp_match(v_t, '^(?:meu )?(?:codigo de indicacao|codigo indicacao|cupom|indicacao)(?: e)? ([a-z0-9]{3,20})$');
+    if v_m is not null then
+      v_tipo := 'indicacao';
+      v_cod := upper(v_m[1]);
+    end if;
+  end if;
+  if v_tipo is null then return false; end if;
+  if exists (select 1 from public.integracao_pedidos_conversa p where p.atendimento_id = p_atendimento_id and p.tipo = v_tipo
+               and p.processado_em is null and p.criado_em > now() - interval '10 minutes') then
+    perform privado.fn_enviar_automatica(p_atendimento_id, '⏳ Já estamos cuidando do seu pedido e respondemos aqui.', null::public.usuarios);
+    return true;
+  end if;
+  select '+' || c.ddi || c.numero_telefone into v_tel from public.contatos c where c.id = v_at.contato_id;
+  if v_tel is null or v_tel !~ '^\+[0-9]{10,15}$' then return false; end if;
+  insert into public.integracao_pedidos_conversa (empresa_id, atendimento_id, tipo, telefone, cpf, codigo)
+  values (v_at.empresa_id, p_atendimento_id, v_tipo, v_tel, v_cpf, v_cod);
+  perform privado.fn_registrar_sistema(p_atendimento_id, case v_tipo
+    when 'portal' then 'O paciente pediu o link do portal: pedido enviado ao sistema do hospital.'
+    else 'O paciente informou o código de indicação ' || v_cod || ': pedido enviado ao sistema do hospital.' end);
+  perform privado.fn_enviar_automatica(p_atendimento_id, case v_tipo
+    when 'portal' then '⏳ Um instante: já enviamos aqui o link do seu portal.'
+    else '⏳ Um instante: estamos registrando o código ' || v_cod || '.' end, null::public.usuarios);
+  return true;
+end $$;
+
+-- Para o BACKEND: o resultado do pedido da conversa no sistema do hospital. Grava (apagando o CPF e o texto), responde ao
+-- paciente com a mensagem de lá e registra na conversa; se não deu certo, deixa o resumo para a equipe. Só a primeira vale.
+create or replace function public.concluir_pedido_conversa(p_empresa_id uuid, p_id bigint, p_resultado text, p_mensagem text)
+returns boolean language plpgsql security definer set search_path = '' as $$
+declare
+  v_p   public.integracao_pedidos_conversa;
+  v_emp public.empresas;
+  v_nome text;
+begin
+  if p_resultado is null or p_resultado !~ '^[a-z_]{1,40}$' then
+    raise exception 'Resultado inválido.' using errcode = '22023';
+  end if;
+  update public.integracao_pedidos_conversa set resultado = p_resultado, processado_em = now(), erro = null, proxima_tentativa_em = null,
+         cpf = null, texto = null
+   where id = p_id and empresa_id = p_empresa_id and processado_em is null
+  returning * into v_p;
+  if not found then return false; end if;
+  if btrim(coalesce(p_mensagem, '')) <> '' then
+    perform privado.fn_enviar_automatica(v_p.atendimento_id, left(p_mensagem, 4096), null::public.usuarios);
+  end if;
+  v_nome := case v_p.tipo when 'portal' then 'Link do portal' when 'indicacao' then 'Código de indicação' else 'Resposta à falta' end;
+  perform privado.fn_registrar_sistema(v_p.atendimento_id, v_nome || ': resultado no sistema do hospital = ' || p_resultado || '.');
+  if v_p.tipo <> 'faltoso' and p_resultado in ('nao_encontrado', 'cadastro_incompleto', 'indisponivel', 'falhou') then
+    select * into v_emp from public.empresas where id = v_p.empresa_id;
+    update public.atendimentos set
+           assistente_resumo = left(v_nome || ': o sistema do hospital não atendeu o pedido (' || p_resultado || '). Fale com o paciente.', 2000),
+           departamento_id = coalesce(departamento_id, v_emp.assistente_departamento_id)
+     where id = v_p.atendimento_id;
+  end if;
+  return true;
 end $$;
 
 -- Há trabalho para o conector? (pg_cron só chama o backend quando sim)
@@ -5968,7 +6107,9 @@ returns boolean language sql stable security definer set search_path = '' as $$
                  and s.integracao_enviado_em is null and s.criado_em >= i.ativado_em and s.integracao_tentativas < 10))
       or (i.operacoes ? 'responderOferta' and exists (select 1 from public.integracao_ofertas o where o.empresa_id = i.empresa_id
                  and o.resposta is not null and o.processado_em is null and o.tentativas < 5
-                 and coalesce(o.proxima_tentativa_em, '-infinity') <= now()))))
+                 and coalesce(o.proxima_tentativa_em, '-infinity') <= now()))
+      or (i.operacoes ? 'pedidoConversa' and exists (select 1 from public.integracao_pedidos_conversa p where p.empresa_id = i.empresa_id
+                 and p.processado_em is null and p.tentativas < 5 and coalesce(p.proxima_tentativa_em, '-infinity') <= now()))))
 $$;
 
 -- Para o BACKEND: catálogo vindo do sistema do hospital. Liga por externo_id (ou pelo mesmo nome, na primeira vez),
@@ -7792,6 +7933,8 @@ grant execute on function public.segredo_eventos_agenda(uuid), public.receber_ev
   to service_role;
 revoke all on function public.concluir_oferta_agenda(uuid, bigint, text, text) from public, anon, authenticated;
 grant execute on function public.concluir_oferta_agenda(uuid, bigint, text, text) to service_role;
+revoke all on function public.concluir_pedido_conversa(uuid, bigint, text, text) from public, anon, authenticated;
+grant execute on function public.concluir_pedido_conversa(uuid, bigint, text, text) to service_role;
 revoke all on function public.segredo_integracao(uuid), public.integracao_aplicar_catalogo(uuid, text, jsonb),
   public.integracao_aplicar_ocupados(uuid, timestamptz, timestamptz, jsonb), public.integracao_aplicar_grade(uuid, jsonb)
   from public, anon, authenticated;
@@ -7842,6 +7985,7 @@ alter table public.integracao_eventos_recebidos enable row level security;  -- s
 alter table public.integracao_lembretes_dia enable row level security;  -- sem políticas: só o banco (RPC e gatilho) e o resumo de ler_integracao
 alter table public.integracao_ofertas enable row level security;        -- sem políticas: só o banco (RPC e gatilho) e o backend
 alter table public.integracao_avisos enable row level security;         -- sem políticas: só o banco (RPC e gatilho)
+alter table public.integracao_pedidos_conversa enable row level security; -- sem políticas: só o banco (RPC e gatilho) e o backend
 alter table public.pausas_dispensas      enable row level security;
 alter table public.pausas_adiamentos     enable row level security;
 alter table public.agentes_pausa         enable row level security;

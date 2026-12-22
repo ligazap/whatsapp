@@ -302,6 +302,9 @@ const AVISOS = {
     resumo: `Retorno pós-alta: marcar ${d.procedimento ?? 'a consulta de retorno'}${diaBR(d.prazo) ? ` até ${diaBR(d.prazo)}` : ''} (aba Retorno pós-alta do sistema do hospital).` }),
   'callback.unreachable': (d) => ({ tipo: 'ligacao_sem_sucesso', id: d.pedido_id,
     resumo: `Pedido de ligação (${ASSUNTO_LIGACAO[d.assunto] ?? 'outro assunto'}): ${d.tentativas ?? 3} tentativas sem sucesso; o hospital pediu para o paciente responder por escrito.` }),
+  // a resposta à falta também vai para a busca ativa do hospital (operação pedidoConversa)
+  'appointment.no_show': (d) => ({ tipo: 'falta', id: d.id,
+    resumo: `Falta: ${d.procedimento?.nome ?? 'atendimento'}${d.inicio_local ? ` em ${d.inicio_local}` : ''}${d.protocolo ? ` (protocolo ${d.protocolo})` : ''}. Combine a remarcação com o paciente (aba Faltosos do sistema do hospital).` }),
   'appointment.companion_reminder': (d) => ({ tipo: 'acompanhante', id: d.id,
     resumo: `Acompanhante obrigatório: ${d.procedimento ?? 'procedimento'}${d.inicio_local ? ` em ${d.inicio_local}` : ''}, acompanhante de ${d.acompanhante?.idade_minima ?? 18} anos ou mais${d.acompanhante?.motivo ? ` (${d.acompanhante.motivo})` : ''}. Registre o acompanhante no sistema do hospital (aba Acompanhante).` }),
 };
