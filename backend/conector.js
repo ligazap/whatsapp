@@ -385,6 +385,7 @@ const MENSAGEM_CONVERSA_FALHOU = {
   portal: 'Não conseguimos gerar o link do portal agora. A recepção vai falar com você.',
   indicacao: 'Não conseguimos registrar o código agora. A recepção vai falar com você.',
   faltoso: '✅ Recebemos! A equipe do hospital continua com você por aqui.',
+  resposta: '✅ Recebemos! A equipe do hospital continua com você por aqui.',
 };
 async function concluirPedidoConversa(db, empresaId, id, resultado, mensagem) {
   const { error } = await db.rpc('concluir_pedido_conversa', { p_empresa_id: empresaId, p_id: id, p_resultado: resultado, p_mensagem: mensagem ?? null });
@@ -396,13 +397,14 @@ async function processarPedidosConversa(ctx) {
   if (!cfg.operacoes.pedidoConversa) return 0;
   const agora = Date.now();
   const { data } = await db.from('integracao_pedidos_conversa')
-    .select('id, tipo, telefone, cpf, codigo, texto, tentativas, proxima_tentativa_em')
+    .select('id, tipo, telefone, cpf, codigo, texto, assunto, referencia, tentativas, proxima_tentativa_em')
     .eq('empresa_id', cfg.empresa_id).is('processado_em', null).lt('tentativas', MAX_TENTATIVAS_CONVERSA).order('id').limit(50);
   let feitos = 0;
   for (const p of data ?? []) {
     if (p.proxima_tentativa_em && new Date(p.proxima_tentativa_em).getTime() > agora) continue;
     try {
-      const r = await executar(ctx, 'pedidoConversa', { tipo: p.tipo, telefone: p.telefone, cpf: p.cpf, codigo: p.codigo, texto: p.texto });
+      const r = await executar(ctx, 'pedidoConversa', { tipo: p.tipo, telefone: p.telefone, cpf: p.cpf, codigo: p.codigo, texto: p.texto,
+        assunto: p.assunto, referencia: p.referencia });
       const j = r.json && typeof r.json === 'object' && !Array.isArray(r.json) ? r.json : {};
       const resultado = typeof j.resultado === 'string' && /^[a-z_]{1,40}$/.test(j.resultado) ? j.resultado : 'feito';
       const msg = [j.mensagem_whatsapp, j.mensagem].find((m) => typeof m === 'string' && m.trim()) ?? null;
