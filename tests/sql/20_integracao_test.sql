@@ -1893,6 +1893,34 @@ set role authenticated;
 select teste.falha('avisos: painel não lê a tabela', $$select * from public.integracao_avisos$$, 'permission denied');
 reset role;
 
+-- Configuração automática (lerConfiguracao): o sistema do hospital informa as operações
+set role service_role;
+select public.integracao_aplicar_configuracao(:'emp', '{"pedidoConversa": {"metodo": "POST", "caminho": "/conversa"}}') is null as cfg_a0 \gset
+reset role;
+select teste.ok('configuração automática: sem a operação lerConfiguracao, nada muda', :'cfg_a0'::boolean);
+select operacoes as cfg_ops0 from public.integracoes_api where empresa_id = :'emp' \gset
+update public.integracoes_api set operacoes = operacoes || '{"lerConfiguracao": {"metodo": "GET", "caminho": "/configuracao"}}' where empresa_id = :'emp';
+set role service_role;
+select public.integracao_aplicar_configuracao(:'emp', (:'cfg_ops0'::jsonb - 'listarOcupados')
+  || '{"pedidoConversa": {"metodo": "POST", "caminho": "/conversa"}, "operacaoDoFuturo": {"metodo": "GET", "caminho": "/x"}}') as cfg_a1 \gset
+select public.integracao_aplicar_configuracao(:'emp', (:'cfg_ops0'::jsonb - 'listarOcupados')
+  || '{"pedidoConversa": {"metodo": "POST", "caminho": "/conversa"}}') as cfg_a2 \gset
+select teste.falha('configuração automática: caminho perigoso é recusado',
+  $$select public.integracao_aplicar_configuracao((select empresa_id from public.integracoes_api limit 1), '{"listarConvenios": {"metodo": "GET", "caminho": "https://outro.exemplo/x"}}')$$, 'caminho');
+reset role;
+select teste.ok('configuração automática: troca as operações (entra pedidoConversa, sai listarOcupados, ignora a desconhecida), mantém lerConfiguracao, registra e não repete',
+  (:'cfg_a1'::jsonb ->> 'alterou')::boolean and :'cfg_a1'::jsonb -> 'novas' ? 'pedidoConversa' and :'cfg_a1'::jsonb -> 'sairam' ? 'listarOcupados'
+  and (select operacoes ? 'pedidoConversa' and operacoes ? 'lerConfiguracao' and not operacoes ? 'operacaoDoFuturo' and not operacoes ? 'listarOcupados'
+         and base_url = 'https://api.hospital.exemplo/v1' from public.integracoes_api where empresa_id = :'emp')
+  and not (:'cfg_a2'::jsonb ->> 'alterou')::boolean
+  and exists (select 1 from public.config_registros where empresa_id = :'emp' and usuario_nome like 'Sistema do hospital%'), :'cfg_a1');
+select teste.ok('configuração automática: há trabalho para o conector de hora em hora', privado.fn_ha_integracao_pendente());
+update public.integracoes_api set operacoes = :'cfg_ops0'::jsonb, config_em = null where empresa_id = :'emp';
+select set_config('request.jwt.claim.sub', teste.uid('ana@loja-a.com'), false);
+set role authenticated;
+select teste.falha('configuração automática: o painel não aplica', $$select public.integracao_aplicar_configuracao(gen_random_uuid(), '{}')$$, 'permission denied');
+reset role;
+
 -- Falta (appointment.no_show): sem a operação pedidoConversa, a resposta vai só para a equipe
 set role service_role;
 select public.receber_evento_agenda(:'emp', 'ev-fa-1', 'appointment.no_show', :'ev_tel', 'Sentimos a sua falta. Responda aqui.',
